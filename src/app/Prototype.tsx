@@ -10524,6 +10524,7 @@ function PedidosSdaPage({
   anomaliasVolume: { quando: string; ator: string; qty: number; media: number; vezes: number; modo: "BLOQUEAR" | "AVISAR" }[];
 }) {
   const [recusing, setRecusing] = useState<PedidoSda | null>(null);
+  const [abaFila, setAbaFila] = useState<"fila" | "guarda">("fila");
   const [buscaPedido, setBuscaPedido] = useState("");
   const [situacaoFiltro, setSituacaoFiltro] = useState("Todas as situações");
   const [filaFiltro, setFilaFiltro] = useState("Todas as filas");
@@ -10643,6 +10644,22 @@ function PedidosSdaPage({
           </Link>
         </div>
       </section>
+      <div className="dash-tabs">
+        <button
+          className={`dash-tab ${abaFila === "fila" ? "active" : ""}`}
+          onClick={() => setAbaFila("fila")}
+        >
+          Fila de pedidos
+        </button>
+        <button
+          className={`dash-tab ${abaFila === "guarda" ? "active" : ""}`}
+          onClick={() => setAbaFila("guarda")}
+        >
+          Guarda de volume{anomaliasVolume.length > 0 ? ` (${anomaliasVolume.length})` : ""}
+        </button>
+      </div>
+      {abaFila === "fila" && (
+      <>
       <form className="filters-card" onSubmit={(e) => e.preventDefault()}>
           <div className="filters-header">
             <button type="button" className="filters-toggle" onClick={() => setFiltersExpanded((v) => !v)}>
@@ -10793,8 +10810,11 @@ function PedidosSdaPage({
       <div className="panel-foot">
         <span>Exibindo {rows.length} de {pedidos.length} registros · estoque central como origem única</span>
       </div>
+      </>
+      )}
 
-      <section className="panel">
+      {abaFila === "guarda" && (
+      <section className="panel panel-guarda">
         <div className="panel-head">
           <div>
             <h2>Guarda de volume — pedidos anômalos</h2>
@@ -10883,6 +10903,7 @@ function PedidosSdaPage({
           </span>
         </div>
       </section>
+      )}
       {atending && (
         <ModalShell
           title={`Atender pedido de ${atending.ator}`}
