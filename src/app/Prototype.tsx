@@ -81,6 +81,8 @@ type PrototypeContext = {
   setEstilos: React.Dispatch<React.SetStateAction<EstiloNumeracao[]>>;
   estocadores: Estocador[];
   setEstocadores: React.Dispatch<React.SetStateAction<Estocador[]>>;
+  atendentes: Record<string, Atendente[]>;
+  setAtendentes: React.Dispatch<React.SetStateAction<Record<string, Atendente[]>>>;
   trilhaTransicao: EventoTransicao[];
   registraEventoTransicao: (
     ator: string,
@@ -1242,6 +1244,7 @@ export default function Prototype() {
   });
   const [estilos, setEstilos] = useState<EstiloNumeracao[]>(estilosSeed);
   const [estocadores, setEstocadores] = useState<Estocador[]>(estocadoresBase);
+  const [atendentes, setAtendentes] = useState(atendentesSeed);
   const [trilhaTransicao, setTrilhaTransicao] = useState<EventoTransicao[]>(trilhaTransicaoSeed);
   const [pedidosFabrica, setPedidosFabrica] = useState<PedidoFabrica[]>(pedidosFabricaSeed);
   const [expanded, setExpanded] = useState<number | null>(null);
@@ -1483,6 +1486,8 @@ export default function Prototype() {
               setEstilos,
               estocadores,
               setEstocadores,
+              atendentes,
+              setAtendentes,
               trilhaTransicao,
               registraEventoTransicao: (
                 ator: string,
@@ -1673,7 +1678,19 @@ export function ModulePage({ page }: { page: Page }) {
             auditoriaMatriz={context.auditoriaMatriz}
           />
         );
-      if (sub === "novo") return <HabilitacaoNovoPage notify={context.notify} role={context.role} perfis={context.perfis} regras={context.regras} />;
+      if (sub === "novo")
+        return (
+          <HabilitacaoNovoPage
+            notify={context.notify}
+            role={context.role}
+            perfis={context.perfis}
+            regras={context.regras}
+            estocadores={context.estocadores}
+            atendentes={context.atendentes}
+            setAtendentes={context.setAtendentes}
+            registraEventoEstocador={context.registraEventoEstocador}
+          />
+        );
       if (sub === "regras")
         return (
           <EstocadoresRegrasPage
@@ -1707,6 +1724,8 @@ export function ModulePage({ page }: { page: Page }) {
           role={context.role}
           estocadores={context.estocadores}
           setEstocadores={context.setEstocadores}
+          atendentes={context.atendentes}
+          setAtendentes={context.setAtendentes}
           auditoriaEstocadores={context.auditoriaEstocadores}
           registraEventoEstocador={context.registraEventoEstocador}
           registraEventoTransicao={context.registraEventoTransicao}
@@ -5395,6 +5414,8 @@ function EstocadoresPage({
   role,
   estocadores,
   setEstocadores,
+  atendentes,
+  setAtendentes,
   auditoriaEstocadores,
   registraEventoEstocador,
   registraEventoTransicao,
@@ -5403,6 +5424,8 @@ function EstocadoresPage({
   role: Role;
   estocadores: Estocador[];
   setEstocadores: React.Dispatch<React.SetStateAction<Estocador[]>>;
+  atendentes: Record<string, Atendente[]>;
+  setAtendentes: React.Dispatch<React.SetStateAction<Record<string, Atendente[]>>>;
   auditoriaEstocadores: Record<string, RegistroAuditoria[]>;
   registraEventoEstocador: (nome: string, evento: string, detalhe?: string) => void;
   registraEventoTransicao: (
@@ -5412,8 +5435,10 @@ function EstocadoresPage({
     motivo?: string,
   ) => void;
 }) {
+  const navigate = useNavigate();
   const holderList = estocadores;
   const setHolderList = setEstocadores;
+  const [searchParams, setSearchParams] = useSearchParams();
   const [searchH, setSearchH] = useState("");
   const [filterPerfilH, setFilterPerfilH] = useState("Todos os perfis");
   const [filterCanalH, setFilterCanalH] = useState("Todos os canais");
@@ -5426,16 +5451,15 @@ function EstocadoresPage({
   const [ligarPre, setLigarPre] = useState<{ custodias: number; itens: number } | null>(null);
   const [revertendo, setRevertendo] = useState<Estocador | null>(null);
   const [motivoReversao, setMotivoReversao] = useState("");
-  // RN-001-2: gestão real de atendentes (vínculo por CPF, exclusão lógica)
-  const [atendentes, setAtendentes] = useState(atendentesSeed);
-  const [atendendo, setAtendendo] = useState<Estocador | null>(null);
-  const [atendenteBusca, setAtendenteBusca] = useState("");
-  const [atendenteSelecionado, setAtendenteSelecionado] = useState<{ cpf: string; nome: string; usuario: string } | null>(null);
-  const [atendenteErro, setAtendenteErro] = useState("");
-  const [atendenteListaAberta, setAtendenteListaAberta] = useState(false);
+  // RN-001-2: atendentes no contexto global — o vínculo acontece na página dedicada
+  // (/habilitacao/novo?modo=ATENDENTE) e a ficha lê/consulta (desativação lógica)
   const [desativando, setDesativando] = useState<string | null>(null);
-  const [detalheNome, setDetalheNome] = useState<string | null>(null);
+  const [detalheNome, setDetalheNome] = useState<string | null>(() => searchParams.get("estocador"));
   const detalheAtual = detalheNome ? holderList.find((h) => h.name === detalheNome) ?? null : null;
+  function fecharFicha() {
+    setDetalheNome(null);
+    setSearchParams({}, { replace: true });
+  }
   const rows = holderList.filter((h) => {
     if (filterPerfilH !== "Todos os perfis" && h.perfil !== filterPerfilH) return false;
     if (filterCanalH === "Ligado no novo" && h.canal !== "NOVO") return false;
@@ -5526,63 +5550,8 @@ function EstocadoresPage({
     registraEventoLocal(est.name, est.active ? "Suspenso" : "Reativado");
     notify(est.active ? "Estocador suspenso com sucesso." : "Estocador reativado com sucesso.");
   }
-  // RN-001-2: confirmação do vínculo de atendente — resolve na base legado, ERR-017 p/ duplicado,
-  // reativação quando o CPF já existe DESATIVADO na mesma PJ
-  function confirmarAtendente() {
-    if (!atendendo) return;
-    const existentes = atendentes[atendendo.name] ?? [];
-    const escolhido =
-      atendenteSelecionado ??
-      PFS_BASE_LEGADO.find(
-        (p) =>
-          p.cpf.replace(/\D/g, "").includes(atendenteBusca.replace(/\D/g, "")) ||
-          p.nome.toLowerCase() === atendenteBusca.trim().toLowerCase(),
-      );
-    const digitos = (atendenteSelecionado?.cpf ?? atendenteBusca).replace(/\D/g, "");
-    if (!escolhido) {
-      setAtendenteErro(
-        digitos.length === 0
-          ? "Informe o CPF do atendente."
-          : digitos.length < 11
-            ? "CPF incompleto — selecione uma pessoa da base do portal."
-            : "Pessoa não encontrada na base do portal",
-      );
-      return;
-    }
-    const jaAtivo = existentes.find((a) => a.cpf === escolhido.cpf && a.situacao === "ATIVO");
-    if (jaAtivo) {
-      setAtendenteErro("Atendente já vinculado a esta PJ");
-      notify("Atendente já vinculado a esta PJ");
-      return;
-    }
-    const desativado = existentes.find((a) => a.cpf === escolhido.cpf && a.situacao === "DESATIVADO");
-    if (desativado) {
-      setAtendentes((prev) => ({
-        ...prev,
-        [atendendo.name]: (prev[atendendo.name] ?? []).map((a) =>
-          a.cpf === escolhido.cpf ? { ...a, situacao: "ATIVO" } : a,
-        ),
-      }));
-      registraEventoLocal(atendendo.name, "Atendente reativado", `${escolhido.nome} — vínculo por CPF`);
-      notify(`Atendente reativado — opera em nome da ${atendendo.name}.`);
-    } else {
-      setAtendentes((prev) => ({
-        ...prev,
-        [atendendo.name]: [
-          ...(prev[atendendo.name] ?? []),
-          { cpf: escolhido.cpf, nome: escolhido.nome, usuario: escolhido.usuario, situacao: "ATIVO" },
-        ],
-      }));
-      registraEventoLocal(atendendo.name, "Atendente habilitado", `${escolhido.nome} — vínculo por CPF`);
-      notify(`Atendente habilitado — opera em nome da ${atendendo.name}.`);
-    }
-    setAtendendo(null);
-    setAtendenteBusca("");
-    setAtendenteSelecionado(null);
-    setAtendenteErro("");
-    setAtendenteListaAberta(false);
-  }
-  // Exclusão lógica (RN-001-2): a PF permanece no cadastro — só o vínculo desativa
+  // Exclusão lógica (RN-001-2): a PF permanece no cadastro — só o vínculo desativa.
+  // Consultiva: permanece na ficha; o vínculo (habilitar) acontece na página dedicada.
   function desativarAtendente(est: Estocador, cpf: string) {
     setAtendentes((prev) => ({
       ...prev,
@@ -5591,7 +5560,7 @@ function EstocadoresPage({
       ),
     }));
     const nome = (atendentes[est.name] ?? []).find((a) => a.cpf === cpf)?.nome ?? "";
-    registraEventoLocal(est.name, "Atendente desativado", `${nome} — exclusão lógica`);
+    registraEventoEstocador(est.name, "Atendente desativado", `${nome} — exclusão lógica`);
     notify("Atendente desativado — exclusão lógica; a pessoa permanece no cadastro.");
     setDesativando(null);
   }
@@ -5997,113 +5966,11 @@ function EstocadoresPage({
           </div>
         </ModalShell>
       )}
-      {atendendo && (
-        <ModalShell
-          title="Habilitar atendente"
-          subtitle={`${atendendo.name} · vínculo por CPF na base do portal (RN-001-2)`}
-          onClose={() => {
-            setAtendendo(null);
-            setAtendenteBusca("");
-            setAtendenteSelecionado(null);
-            setAtendenteErro("");
-            setAtendenteListaAberta(false);
-          }}
-        >
-          <div className="modal-body atend-modal">
-            <label className="scan-input">
-              <span>BUSCAR PESSOA FÍSICA POR CPF OU NOME</span>
-              <div className="autocomplete-box">
-                <input
-                  value={atendenteSelecionado?.nome ?? atendenteBusca}
-                  placeholder="Ex.: Fernanda, 045 ou 023.***.***-90"
-                  onChange={(e) => {
-                    setAtendenteBusca(e.target.value);
-                    setAtendenteSelecionado(null);
-                    setAtendenteErro("");
-                    setAtendenteListaAberta(true);
-                  }}
-                  onFocus={() => setAtendenteListaAberta(true)}
-                  onBlur={() => {
-                    window.setTimeout(() => setAtendenteListaAberta(false), 150);
-                  }}
-                />
-                {atendenteListaAberta && (
-                  <div className="autocomplete-menu">
-                    {(() => {
-                      const digitos = atendenteBusca.replace(/\D/g, "");
-                      const q = atendenteBusca.trim().toLowerCase();
-                      const encontradas = PFS_BASE_LEGADO.filter(
-                        (p) =>
-                          (digitos.length > 0 && p.cpf.replace(/\D/g, "").includes(digitos)) ||
-                          (q.length > 0 && p.nome.toLowerCase().includes(q)),
-                      );
-                      if (encontradas.length === 0) {
-                        return <div className="autocomplete-empty">Nenhuma pessoa encontrada na base do portal</div>;
-                      }
-                      return encontradas.map((p) => (
-                        <button
-                          type="button"
-                          key={p.cpf}
-                          className="autocomplete-item"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => {
-                            setAtendenteSelecionado(p);
-                            setAtendenteBusca(p.cpf);
-                            setAtendenteErro("");
-                            setAtendenteListaAberta(false);
-                          }}
-                        >
-                          <span>{p.nome}</span>
-                          <span className="autocomplete-rotulo">CPF {p.cpf}</span>
-                        </button>
-                      ));
-                    })()}
-                  </div>
-                )}
-              </div>
-              {atendenteErro && <span className="field-error">{atendenteErro}</span>}
-            </label>
-            {atendenteSelecionado && (
-              <div className="allocation-note">
-                <Icon name="users" />
-                <div>
-                  <span>PESSOA SELECIONADA NA BASE LEGADO</span>
-                  <strong>
-                    {atendenteSelecionado.nome} · CPF {atendenteSelecionado.cpf} · {atendenteSelecionado.usuario}
-                  </strong>
-                </div>
-              </div>
-            )}
-            <p className="modal-copy">
-              O atendente fica autorizado a operar em nome da{" "}
-              <strong>{atendendo.name}</strong> — o vínculo é por CPF e a desativação é lógica: a
-              pessoa permanece no cadastro.
-            </p>
-          </div>
-          <div className="modal-actions">
-            <button
-              className="btn secondary"
-              onClick={() => {
-                setAtendendo(null);
-                setAtendenteBusca("");
-                setAtendenteSelecionado(null);
-                setAtendenteErro("");
-                setAtendenteListaAberta(false);
-              }}
-            >
-              Cancelar
-            </button>
-            <button className="btn primary" onClick={confirmarAtendente}>
-              Confirmar vínculo
-            </button>
-          </div>
-        </ModalShell>
-      )}
       {detalheAtual && (
         <ModalShell
           title="Ficha do estocador"
           subtitle={`${detalheAtual.doc} · ${detalheAtual.city}`}
-          onClose={() => setDetalheNome(null)}
+          onClose={() => fecharFicha()}
         >
           <div className="modal-body">
             <div className="tag-detail-list">
@@ -6164,13 +6031,14 @@ function EstocadoresPage({
                     <strong>Atendentes</strong>
                     <span>Usuários autorizados a operar em nome da loja</span>
                   </div>
-                  <button className="btn secondary" onClick={() => {
-                    setAtendendo(detalheAtual);
-                    setAtendenteBusca("");
-                    setAtendenteSelecionado(null);
-                    setAtendenteErro("");
-                    setAtendenteListaAberta(false);
-                  }}>
+                  <button
+                    className="btn secondary"
+                    onClick={() =>
+                      navigate(
+                        `/habilitacao/novo?modo=ATENDENTE&estocador=${encodeURIComponent(detalheAtual.name)}`,
+                      )
+                    }
+                  >
                     <Icon name="plus" /> Habilitar atendente
                   </button>
                 </div>
@@ -6227,14 +6095,14 @@ function EstocadoresPage({
             </Link>
           </div>
           <div className="modal-actions">
-            <button className="btn secondary" onClick={() => setDetalheNome(null)}>
+            <button className="btn secondary" onClick={fecharFicha}>
               Fechar
             </button>
             {detalheAtual.canal === "NOVO" && (
               <button
                 className="btn secondary"
                 onClick={() => {
-                  setDetalheNome(null);
+                  fecharFicha();
                   setRevertendo(detalheAtual);
                   setMotivoReversao("");
                 }}
@@ -7642,17 +7510,246 @@ const municipiosRS = [
   "Tramandaí", "Vacaria", "Venâncio Aires",
 ];
 
+// RN-001-2: página dedicada do vínculo de atendente — acessada por deep link na ficha do
+// estocador (/habilitacao/novo?modo=ATENDENTE&estocador=<nome>); grava no contexto global e
+// volta para a ficha aberta (?estocador=<nome> na listagem)
+function AtendenteVinculoPage({
+  role,
+  estocador,
+  estocadores,
+  atendentes,
+  setAtendentes,
+  registraEventoEstocador,
+  notify,
+}: {
+  role: Role;
+  estocador: string;
+  estocadores: Estocador[];
+  atendentes: Record<string, Atendente[]>;
+  setAtendentes: React.Dispatch<React.SetStateAction<Record<string, Atendente[]>>>;
+  registraEventoEstocador: (nome: string, evento: string, detalhe?: string) => void;
+  notify: (m: string) => void;
+}) {
+  const navigate = useNavigate();
+  const pj = estocadores.find((e) => e.name === estocador) ?? null;
+  const [busca, setBusca] = useState("");
+  const [selecionada, setSelecionada] = useState<{ cpf: string; nome: string; usuario: string } | null>(null);
+  const [erro, setErro] = useState("");
+  const [listaAberta, setListaAberta] = useState(false);
+  const [idx, setIdx] = useState(-1);
+  const existentes = pj ? atendentes[pj.name] ?? [] : [];
+  const digitos = busca.replace(/\D/g, "");
+  const q = busca.trim().toLowerCase();
+  const filtradas = PFS_BASE_LEGADO.filter(
+    (p) =>
+      (digitos.length > 0 && p.cpf.replace(/\D/g, "").includes(digitos)) ||
+      (q.length > 0 && p.nome.toLowerCase().includes(q)),
+  );
+  function selecionar(p: { cpf: string; nome: string; usuario: string }) {
+    setSelecionada(p);
+    setBusca(p.cpf);
+    setErro("");
+    setListaAberta(false);
+    setIdx(-1);
+  }
+  function voltarFicha() {
+    navigate(`/${role}/habilitacao?estocador=${encodeURIComponent(estocador)}`);
+  }
+  function confirmar() {
+    if (!pj) return;
+    const escolhido =
+      selecionada ??
+      (busca.trim()
+        ? PFS_BASE_LEGADO.find(
+            (p) =>
+              (digitos.length > 0 && p.cpf.replace(/\D/g, "").includes(digitos)) ||
+              p.nome.toLowerCase() === q,
+          )
+        : undefined);
+    if (!escolhido) {
+      setErro(
+        digitos.length === 0
+          ? "Informe o CPF do atendente."
+          : digitos.length < 11
+            ? "CPF incompleto — selecione uma pessoa da base do portal."
+            : "Pessoa não encontrada na base do portal",
+      );
+      return;
+    }
+    const jaAtivo = existentes.find((a) => a.cpf === escolhido.cpf && a.situacao === "ATIVO");
+    if (jaAtivo) {
+      setErro("Atendente já vinculado a esta PJ");
+      notify("Atendente já vinculado a esta PJ");
+      return;
+    }
+    const desativado = existentes.find((a) => a.cpf === escolhido.cpf && a.situacao === "DESATIVADO");
+    if (desativado) {
+      setAtendentes((prev) => ({
+        ...prev,
+        [pj.name]: (prev[pj.name] ?? []).map((a) =>
+          a.cpf === escolhido.cpf ? { ...a, situacao: "ATIVO" } : a,
+        ),
+      }));
+      registraEventoEstocador(pj.name, "Atendente reativado", `${escolhido.nome} — vínculo por CPF`);
+      notify(`Atendente reativado — opera em nome da ${pj.name}.`);
+    } else {
+      setAtendentes((prev) => ({
+        ...prev,
+        [pj.name]: [
+          ...(prev[pj.name] ?? []),
+          { cpf: escolhido.cpf, nome: escolhido.nome, usuario: escolhido.usuario, situacao: "ATIVO" },
+        ],
+      }));
+      registraEventoEstocador(pj.name, "Atendente habilitado", `${escolhido.nome} — vínculo por CPF`);
+      notify(`Atendente habilitado — opera em nome da ${pj.name}.`);
+    }
+    voltarFicha();
+  }
+  return (
+    <div className="request-layout">
+      <section className="panel request-form">
+        <div className="panel-head">
+          <div>
+            <h2>Habilitar atendente</h2>
+            <p>
+              Vínculo por CPF na base do portal — a pessoa fica autorizada a operar em nome da PJ
+              (RN-001-2). A desativação é lógica: a pessoa permanece no cadastro.
+            </p>
+          </div>
+          <Link className="btn secondary voltar-pill" to={`/${role}/habilitacao`}>
+            ← Voltar
+          </Link>
+        </div>
+        <div className="modal-body form-grid">
+          <label className="wide scan-input compact">
+            <span>AGROPECUÁRIA (PJ) — VÍNCULO ATUAL</span>
+            <div>
+              <input value={pj?.name ?? estocador} readOnly />
+            </div>
+          </label>
+          {pj && (
+            <div className="wide" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <Badge tone="neutral">{labelPerfil(pj.perfil)}</Badge>
+              <Badge tone={pj.canal === "NOVO" ? "blue" : "yellow"}>
+                {pj.canal === "NOVO" ? "Operando pelo novo" : "Opera pelo portal atual"}
+              </Badge>
+              <Badge tone={pj.active ? "green" : "red"}>{pj.active ? "Ativo" : "Suspenso"}</Badge>
+            </div>
+          )}
+          <label className="wide">
+            <span>BUSCAR PESSOA FÍSICA POR CPF OU NOME *</span>
+            <div className="autocomplete-box">
+              <input
+                value={selecionada?.nome ?? busca}
+                placeholder="Ex.: Fernanda, 045 ou 023.***.***-90"
+                onChange={(e) => {
+                  setBusca(e.target.value);
+                  setSelecionada(null);
+                  setErro("");
+                  setListaAberta(true);
+                  setIdx(-1);
+                }}
+                onFocus={() => setListaAberta(true)}
+                onBlur={() => {
+                  window.setTimeout(() => setListaAberta(false), 150);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown" && filtradas.length > 0) {
+                    e.preventDefault();
+                    setListaAberta(true);
+                    setIdx((i) => (i + 1) % filtradas.length);
+                  } else if (e.key === "ArrowUp" && filtradas.length > 0) {
+                    e.preventDefault();
+                    setIdx((i) => (i - 1 + filtradas.length) % filtradas.length);
+                  } else if (e.key === "Enter" && idx >= 0 && filtradas[idx]) {
+                    e.preventDefault();
+                    selecionar(filtradas[idx]);
+                  }
+                }}
+              />
+              {listaAberta && (
+                <div className="autocomplete-menu">
+                  {filtradas.length === 0 ? (
+                    <div className="autocomplete-empty">Nenhuma pessoa encontrada na base do portal</div>
+                  ) : (
+                    filtradas.map((p, i) => (
+                      <button
+                        type="button"
+                        key={p.cpf}
+                        className={`atendente-item ${i === idx ? "ativo" : ""}`}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => selecionar(p)}
+                      >
+                        <span className="initials">{iniciaisNome(p.nome)}</span>
+                        <span className="atendente-info">
+                          <strong>{p.nome}</strong>
+                          <small>
+                            CPF {p.cpf} · {p.usuario}
+                          </small>
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+              {erro && <span className="field-error">{erro}</span>}
+            </div>
+          </label>
+          {selecionada && (
+            <div className="allocation-note">
+              <Icon name="users" />
+              <div>
+                <span>PESSOA SELECIONADA NA BASE LEGADO</span>
+                <strong>
+                  {selecionada.nome} · CPF {selecionada.cpf} · {selecionada.usuario}
+                </strong>
+              </div>
+            </div>
+          )}
+        </div>
+        <div className="request-submit">
+          <p>
+            <Icon name="alert" /> O atendente fica autorizado a operar em nome da PJ — o vínculo
+            é por CPF e a desativação é lógica.
+          </p>
+          <div style={{ display: "flex", gap: 12 }}>
+            <Link className="btn secondary" to={`/${role}/habilitacao`}>
+              Cancelar
+            </Link>
+            <button className="btn primary" onClick={confirmar}>
+              Habilitar atendente
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 function HabilitacaoNovoPage({
   notify,
   role,
   perfis,
   regras,
+  estocadores,
+  atendentes,
+  setAtendentes,
+  registraEventoEstocador,
 }: {
   notify: (m: string) => void;
   role: Role;
   perfis: PerfilCatalogo[];
   regras: Record<string, PerfilRegras>;
+  estocadores: Estocador[];
+  atendentes: Record<string, Atendente[]>;
+  setAtendentes: React.Dispatch<React.SetStateAction<Record<string, Atendente[]>>>;
+  registraEventoEstocador: (nome: string, evento: string, detalhe?: string) => void;
 }) {
+  // Deep link da ficha: /habilitacao/novo?modo=ATENDENTE&estocador=<nome> → vínculo de atendente.
+  // Sem query, o formulário segue o fluxo normal de habilitar estoquista.
+  const [searchParams] = useSearchParams();
+  const modoAtendente = searchParams.get("modo") === "ATENDENTE";
+  const estocadorNome = searchParams.get("estocador");
   const baseBusca = [
     { nome: "Comercial Rural Tradição Ltda.", doc: "12.345.678/0001-90", natureza: "PJ", cidade: "Bagé/RS" },
     { nome: "Agropecuária Campo Bom Ltda.", doc: "98.765.432/0001-10", natureza: "PJ", cidade: "Campo Bom/RS" },
@@ -7680,6 +7777,43 @@ function HabilitacaoNovoPage({
   const [buscaAtendente, setBuscaAtendente] = useState("");
   const perfilLoja = perfil === "LOJA_AGROPECUARIA";
   const navigate = useNavigate();
+  // Modo ATENDENTE (deep link da ficha) — após os hooks do formulário normal
+  const pj = modoAtendente ? estocadores.find((e) => e.name === estocadorNome) ?? null : null;
+  if (modoAtendente) {
+    if (!pj) {
+      return (
+        <div className="request-layout">
+          <section className="panel request-form">
+            <div className="panel-head">
+              <div>
+                <h2>Habilitar atendente</h2>
+                <p>
+                  Estocador não encontrado para o vínculo — volte e abra a ficha de um estocador
+                  pessoa jurídica habilitado.
+                </p>
+              </div>
+            </div>
+            <div style={{ padding: "0 24px 24px" }}>
+              <Link className="btn secondary" to={`/${role}/habilitacao`}>
+                ← Voltar
+              </Link>
+            </div>
+          </section>
+        </div>
+      );
+    }
+    return (
+      <AtendenteVinculoPage
+        role={role}
+        estocador={pj.name}
+        estocadores={estocadores}
+        atendentes={atendentes}
+        setAtendentes={setAtendentes}
+        registraEventoEstocador={registraEventoEstocador}
+        notify={notify}
+      />
+    );
+  }
   // Catálogo completo (9 perfis + os criados pela SEAPI na sessão) com fallback: perfil sem
   // restrição registrada opera livre (postura padrão — RN-012)
   const regrasPerfil =

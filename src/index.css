@@ -7203,8 +7203,11 @@ button.filter-select .chev {
   border-radius: 10px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
   padding: 6px;
-  max-height: 200px;
+  max-height: 240px;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 .autocomplete-item {
   display: flex;
@@ -7241,4 +7244,51 @@ button.filter-select .chev {
   font-size: 12px;
   color: #8792a0;
   cursor: default;
+}
+
+/* Item do autocomplete de atendente — hierarquia da ficha (iniciais + nome + CPF·login secundário),
+   neutro por padrão, hover/teclado com destaque suave (verde claro do tema) */
+.atendente-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  font-size: 12.5px;
+  color: #2f4259;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  height: auto;
+  margin: 0;
+}
+.atendente-item:hover,
+.atendente-item.ativo {
+  background: #f0f7f0;
+}
+.atendente-item .initials {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+}
+.atendente-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.atendente-info strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #2f4259;
+}
+.atendente-info small {
+  font-size: 10.5px;
+  color: #8792a0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
