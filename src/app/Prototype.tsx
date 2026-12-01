@@ -1172,6 +1172,8 @@ export default function Prototype() {
     page === "habilitacao" && pathSegments.length === 4 && pathSegments[2] === "estocador";
   const isHabilitacaoNovoPage =
     page === "habilitacao" && pathSegments.length === 3 && pathSegments[2] === "novo";
+  const isHabilitacaoAdesaoPage =
+    page === "habilitacao" && pathSegments.length === 3 && pathSegments[2] === "adesao";
   const isEstoqueTitularPage =
     page === "estoque" &&
     pathSegments.length === 3 &&
@@ -1412,7 +1414,8 @@ export default function Prototype() {
           !isNumeracaoDashboard &&
           !isPedidoSdaDetailPage &&
           !isEstocadorDetalhePage &&
-          !isHabilitacaoNovoPage && (
+          !isHabilitacaoNovoPage &&
+          !isHabilitacaoAdesaoPage && (
           <div className="page-heading">
             <div>
               <div className="breadcrumb">
@@ -6237,7 +6240,8 @@ function EstocadoresPage({
   );
 }
 
-// RN-013 (ADR-038): painel de acompanhamento da adoção — censo, progresso e trilha de transição
+// RN-013/RN-032-6 (ADR-038): painel de acompanhamento da adesão — censo por perfil e
+// natureza, progresso com condição de fim e trilha append-only com filtros
 function AdesaoTransicaoPage({
   role,
   estocadores,
@@ -6247,10 +6251,14 @@ function AdesaoTransicaoPage({
   estocadores: Estocador[];
   trilhaTransicao: EventoTransicao[];
 }) {
+  const [filtroAtor, setFiltroAtor] = useState("");
+  const [filtroEvento, setFiltroEvento] = useState<"TODOS" | EventoTransicao["evento"]>("TODOS");
   const total = estocadores.length;
   const ligados = estocadores.filter((e) => e.canal === "NOVO").length;
+  const noAntigo = total - ligados;
   const pct = total > 0 ? Math.round((ligados / total) * 100) : 0;
   const todosLigados = total > 0 && ligados === total;
+  const reversoes = trilhaTransicao.filter((ev) => ev.evento === "Reversão").length;
   const censos = Object.entries(
     estocadores.reduce<Record<string, { ligados: number; total: number }>>((acc, est) => {
       const chave = labelPerfil(est.perfil);
@@ -6260,25 +6268,48 @@ function AdesaoTransicaoPage({
       return acc;
     }, {}),
   );
+  const censoNatureza = (nat: "PJ" | "PF") => {
+    const lista = estocadores.filter((e) => e.type === nat);
+    return { total: lista.length, ligados: lista.filter((e) => e.canal === "NOVO").length };
+  };
+  const eventosFiltrados = trilhaTransicao.filter(
+    (ev) =>
+      (filtroEvento === "TODOS" || ev.evento === filtroEvento) &&
+      ev.ator.toLowerCase().includes(filtroAtor.trim().toLowerCase()),
+  );
+  const eventoTone: Record<EventoTransicao["evento"], string> = {
+    Agendamento: "neutral",
+    "Inventário pré": "neutral",
+    Ligação: "blue",
+    Verificação: "green",
+    Reversão: "red",
+  };
+  const eventoChips: Array<{ v: "TODOS" | EventoTransicao["evento"]; label: string }> = [
+    { v: "TODOS", label: "Todos" },
+    { v: "Agendamento", label: "Agendamento" },
+    { v: "Inventário pré", label: "Inventário pré" },
+    { v: "Ligação", label: "Ligação" },
+    { v: "Verificação", label: "Verificação" },
+    { v: "Reversão", label: "Reversão" },
+  ];
   return (
     <div className="page-container">
-      <section className="header">
-        <h3>Acompanhamento da Adesão</h3>
-        <div className="header-actions">
-          <Link className="btn secondary voltar-pill" to={`/${role}/habilitacao`}>
-            ← Voltar
-          </Link>
+      <div className="tag-detail-actions tag-detail-hero">
+        <Link className="tag-back-link" to={`/${role}/habilitacao`} aria-label="Voltar aos estocadores">
+          ←
+        </Link>
+        <div className="tag-detail-hero-copy">
+          <div>
+            <h1>Acompanhamento da Adesão</h1>
+          </div>
+          <p>
+            Adoção gradual por ligação de ator sobre o estado único — o estoque é o mesmo, nada
+            migra; o bloqueio do Portal Antigo é por leitura da situação do ator (RN-013/RN-032).
+          </p>
         </div>
-      </section>
-      <div className="dash-note">
-        <span>
-          Transição por ligação de ator sobre o estado único: o estoque é o mesmo, nada migra.
-          O bloqueio do Portal Antigo é por leitura da situação do ator — ligado no novo significa
-          <strong> operando exclusivamente pelo novo</strong>.
-        </span>
       </div>
       <div className="dash-grid">
-        <article className={`proj-card ${todosLigados ? "" : ""}`}>
+        <article className="proj-card">
           <div className="proj-head">
             <h2>Progresso da adoção</h2>
             <span className="proj-pill">{pct}% ligados</span>
@@ -6292,12 +6323,17 @@ function AdesaoTransicaoPage({
           <div className="proj-track">
             <span className="proj-fill" style={{ width: `${Math.max(2, pct)}%` }} />
           </div>
+          <div className="proj-meta">
+            <strong>{noAntigo}</strong> {noAntigo === 1 ? "ator opera" : "atores operam"} pelo
+            Portal Antigo · <strong>{reversoes}</strong>{" "}
+            {reversoes === 1 ? "reversão registrada" : "reversões registradas"} na trilha.
+          </div>
           {todosLigados ? (
             <div className="atend-warn" style={{ marginTop: 12, borderColor: "#4BA044" }}>
               <Icon name="check" size={14} />
               <span>
                 <strong>Condição de fim atingida</strong> — todos os atores estão ligados: o módulo
-                de brincos do Portal Antigo pode ser desativado.
+                de brincos do Portal Antigo pode ser desativado (RN-013 F3).
               </span>
             </div>
           ) : (
@@ -6309,8 +6345,8 @@ function AdesaoTransicaoPage({
         <section className="panel">
           <div className="panel-head">
             <div>
-              <h2>Censo por tipo de estocador</h2>
-              <p>Ligados no novo × não ligados, por perfil de estocador</p>
+              <h2>Censo por perfil de estocador</h2>
+              <p>Ligados no novo × não ligados, por perfil (RN-032-6)</p>
             </div>
             <span className="head-badge">{total} estocadores</span>
           </div>
@@ -6342,20 +6378,75 @@ function AdesaoTransicaoPage({
       <section className="panel dash-mt">
         <div className="panel-head">
           <div>
+            <h2>Censo por natureza do titular</h2>
+            <p>Segunda dimensão do censo (RN-032-6) — pessoas físicas × jurídicas</p>
+          </div>
+        </div>
+        <div className="hbar-list">
+          {(["PJ", "PF"] as const).map((nat) => {
+            const c = censoNatureza(nat);
+            const p = c.total > 0 ? Math.round((c.ligados / c.total) * 100) : 0;
+            return (
+              <div className="hbar-row creator" key={nat}>
+                <span className="hbar-name">
+                  {nat === "PJ" ? "Pessoa jurídica" : "Pessoa física"}
+                  <small>
+                    {c.ligados}/{c.total} ligados
+                  </small>
+                </span>
+                <div className="hbar-track">
+                  <span
+                    className="hbar-fill"
+                    style={{ width: `${Math.max(2, p)}%`, background: p === 100 ? "#4BA044" : "#1565c0" }}
+                  />
+                </div>
+                <span className="hbar-value">{p}%</span>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+      <section className="panel dash-mt">
+        <div className="panel-head">
+          <div>
             <h2>Trilha de eventos da transição</h2>
             <p>
-              Registro imutável do ciclo por ator — agendamento, inventário pré, ligação,
-              verificação e reversão
+              Registro imutável (append-only) do ciclo por ator — agendamento, inventário pré,
+              ligação, verificação e reversão (RN-032-5)
             </p>
           </div>
           <span className="head-badge">{trilhaTransicao.length} eventos</span>
+        </div>
+        <div className="modal-body" style={{ paddingBottom: 0 }}>
+          <label className="scan-input compact">
+            <span>FILTRAR POR ATOR</span>
+            <div>
+              <Icon name="search" />
+              <input
+                placeholder="Digite o nome do estocador..."
+                value={filtroAtor}
+                onChange={(e) => setFiltroAtor(e.target.value)}
+              />
+            </div>
+          </label>
+          <div className="segmented atend-mode-toggle" style={{ marginTop: 10 }}>
+            {eventoChips.map((c) => (
+              <button
+                key={c.v}
+                className={filtroEvento === c.v ? "selected" : ""}
+                onClick={() => setFiltroEvento(c.v)}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="table-wrap">
           <table className="data-table">
             <thead>
               <tr>
                 <th>Ator</th>
-                <th>Situação</th>
+                <th>Situação atual</th>
                 <th>Evento</th>
                 <th>Executor</th>
                 <th>Contagens</th>
@@ -6363,13 +6454,18 @@ function AdesaoTransicaoPage({
               </tr>
             </thead>
             <tbody>
-              {trilhaTransicao.map((ev) => {
+              {eventosFiltrados.map((ev) => {
                 const est = estocadores.find((e) => e.name === ev.ator);
                 const ligado = est ? est.canal === "NOVO" : true;
                 return (
                   <tr key={ev.id}>
                     <td>
-                      <strong>{ev.ator}</strong>
+                      <Link
+                        className="text-btn"
+                        to={`/${role}/habilitacao/estocador/${encodeURIComponent(ev.ator)}`}
+                      >
+                        {ev.ator}
+                      </Link>
                     </td>
                     <td>
                       <Badge tone={ligado ? "blue" : "yellow"}>
@@ -6377,7 +6473,7 @@ function AdesaoTransicaoPage({
                       </Badge>
                     </td>
                     <td>
-                      {ev.evento}
+                      <Badge tone={eventoTone[ev.evento]}>{ev.evento}</Badge>
                       {ev.motivo && (
                         <span className="aging-note" style={{ display: "block" }}>
                           Motivo: {ev.motivo}
@@ -6390,13 +6486,21 @@ function AdesaoTransicaoPage({
                   </tr>
                 );
               })}
+              {eventosFiltrados.length === 0 && (
+                <tr>
+                  <td colSpan={6}>
+                    <span className="busca-vazia">Nenhum evento para os filtros aplicados.</span>
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
         <div className="panel-foot">
           <span>
-            A trilha é append-only — cada evento da janela de ligação fica registrado com
-            executor, contagens e motivo de reversão quando houver.
+            A trilha é append-only (RN-032-5) — cada evento do ciclo de ligação fica registrado
+            com executor, contagens e motivo de reversão quando houver. Clique no ator para abrir
+            a ficha.
           </span>
         </div>
       </section>
