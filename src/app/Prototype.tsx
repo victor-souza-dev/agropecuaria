@@ -6055,8 +6055,8 @@ function EstocadoresPage({
             {ligarPasso === 1 && (
               <>
                 <p className="modal-copy">
-                  Agende a janela de ligação — na data marcada, o ator para de operar no portal
-                  atual para o inventário e a virada. O estoque é o{" "}
+                  Agende a janela de ligação — na data marcada, o ator para de operar no Portal
+                  Antigo para o inventário e a virada. O estoque é o{" "}
                   <strong>mesmo estado</strong>: nada é migrado ou duplicado.
                 </p>
                 <label className="scan-input">
