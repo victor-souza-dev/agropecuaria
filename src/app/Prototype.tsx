@@ -7754,7 +7754,7 @@ function AtendenteVinculoPage({
         </div>
       </div>
 
-      <section className="panel tag-info-panel" style={{ maxWidth: 720, margin: "0 auto" }}>
+      <section className="panel tag-info-panel" style={{ maxWidth: 720, margin: "0 auto", minHeight: 420 }}>
         <div className="panel-head">
           <div>
             <h2>Pessoa física para o vínculo</h2>
