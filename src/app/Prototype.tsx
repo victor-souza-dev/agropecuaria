@@ -8045,7 +8045,21 @@ function HabilitacaoNovoPage({
           <label className="scan-input compact">
             <span>PERFIL DE ESTOCADOR — PARA VER AS REGRAS, USE O "i"</span>
             <div className="perfil-regras-controles">
-              <select value={perfil} onChange={(e) => setPerfil(e.target.value)}>
+              <select
+                value={perfil}
+                onChange={(e) => {
+                  setPerfil(e.target.value);
+                  // troca de perfil limpa a seleção e o estado derivado — o titular
+                  // escolhido pode não ser compatível com o novo perfil
+                  setTitular(null);
+                  setCidade("");
+                  setAgro(null);
+                  setAtendente(null);
+                  setBusca("");
+                  setBuscaAtendente("");
+                  limparEndereco();
+                }}
+              >
                 {perfis.map((p) => (
                   <option key={p.code} value={p.code}>
                     {p.label ?? labelPerfil(p.code)}
