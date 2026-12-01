@@ -5602,7 +5602,7 @@ export function EstocadorDetalhePage() {
                   className="btn secondary"
                   onClick={() =>
                     navigate(
-                      `/habilitacao/novo?modo=ATENDENTE&estocador=${encodeURIComponent(est.name)}`,
+                      `/${role}/habilitacao/novo?modo=ATENDENTE&estocador=${encodeURIComponent(est.name)}`,
                     )
                   }
                 >
