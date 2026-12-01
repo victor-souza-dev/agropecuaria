@@ -106,7 +106,7 @@ type NumSolicitacao = {
 let faixaConcedidaSeq = 0;
 function alocarFaixaConcedida(tipo: "INTERNACIONAL" | "SISBOV", qty: number) {
   faixaConcedidaSeq += 1;
-  const prefixo = tipo === "SISBOV" ? "1054300570" : "0762100773";
+  const prefixo = tipo === "SISBOV" ? "1054300570" : "0762100772";
   const base = 800000 + faixaConcedidaSeq * 1000;
   return {
     inicio: prefixo + String(base + 1).padStart(5, "0"),
@@ -131,8 +131,8 @@ function numSolicitacoesSeed(): NumSolicitacao[] {
       status: "CONCEDIDA",
       data: "15/06/2025",
       vinculada: "Produção para estoque próprio",
-      inicio: "076210077300001",
-      fim: "076210077300400",
+      inicio: "076210077200001",
+      fim: "076210077200400",
     },
     {
       id: 1,
@@ -185,7 +185,7 @@ type PedidoSda = {
 // Cada estilo carrega o PREFIXO (dígito(s) iniciais fixos, tamanho variável e único) que redige a
 // numeração de todo brinco emitido nele.
 // NRO_DIGITOS = TOTAL de dígitos do número completo, incluindo o prefixo (PEND-003):
-// INTERNACIONAL 076 + 2100773 + seq 5 = 15 dígitos · SISBOV 105 + 4300570 + seq 4 = 14 dígitos
+// INTERNACIONAL 076 + 2100772 + seq 5 = 15 dígitos · SISBOV 105 + 4300570 + seq 4 = 14 dígitos
 // O teto teórico NUNCA é digitado: deriva de (prefixo, total) — prefixo + 9s até o total.
 type EstiloNumeracao = {
   codigo: string;
@@ -225,7 +225,7 @@ function exemploNumeracao(prefixo: string, digitos: number, codigo?: string) {
     : codigo === "SISBOV"
       ? "4300570"
       : codigo === "INTERNACIONAL"
-        ? "2100773"
+        ? "2100772"
         : "0000000";
   const seqLen = Math.max(1, digitos - prefixo.length - (temEstabelecimento ? 7 : 0));
   const seq = "0".repeat(seqLen - 1) + "1";
@@ -676,10 +676,16 @@ const producerStock = [
   },
 ];
 // Espalhamento das faixas nos titulares — pedaços de cada faixa e onde estão (Opção 3, estado único)
+// SISBOV: custódias 14 dígitos, partição da faixa 10543005700501-2200 (sem sobreposição entre titulares);
+// INTERNACIONAL (0762100772…): os brincos produzidos pela fábrica foram distribuídos aos titulares —
+// a custódia dos BRINCOS fica com eles (a FAIXA teve destino a fábrica — CR-021)
 const faixaPieces: Record<string, { titular: string; s1: string; s2: string; qty: number; note: string }[]> = {
-  "10543005700001": [
-    { titular: "Prefeitura Municipal de Bagé", s1: "10543005700001", s2: "10543005700400", qty: 400, note: "herdada" },
-    { titular: "Antônio C. Silveira", s1: "10543005700401", s2: "10543005700500", qty: 100, note: "herdada" },
+  "10543005700501": [
+    { titular: "Depósito central SEAPI", s1: "10543005700501", s2: "10543005701100", qty: 600, note: "abastecida 03/06" },
+    { titular: "Depósito central SEAPI", s1: "10543005701101", s2: "10543005701300", qty: 200, note: "abastecida 05/06" },
+    { titular: "Prefeitura Municipal de Bagé", s1: "10543005701301", s2: "10543005701700", qty: 400, note: "distribuída 12/05 — herdada" },
+    { titular: "Antônio C. Silveira", s1: "10543005701701", s2: "10543005701800", qty: 100, note: "herdada" },
+    { titular: "Depósito central SEAPI", s1: "10543005701801", s2: "10543005702200", qty: 400, note: "abastecida 09/06" },
   ],
   "076210077200001": [
     { titular: "Agropecuária Pampa Sul Ltda.", s1: "076210077200001", s2: "076210077200240", qty: 240, note: "abastecida 16/06" },
@@ -697,22 +703,23 @@ const faixaPieces: Record<string, { titular: string; s1: string; s2: string; qty
     { titular: "Prefeitura Municipal de Bagé", s1: "076210077220001", s2: "076210077220400", qty: 400, note: "distribuída 12/05" },
     { titular: "Prefeitura Municipal de Bagé", s1: "076210077220401", s2: "076210077220560", qty: 160, note: "distribuída 28/05" },
   ],
-  "105430057000001": [
-    { titular: "Depósito central SEAPI", s1: "105430057000501", s2: "105430057001100", qty: 600, note: "abastecida 03/06" },
-    { titular: "Depósito central SEAPI", s1: "105430057001101", s2: "105430057001300", qty: 200, note: "abastecida 05/06" },
-    { titular: "Depósito central SEAPI", s1: "105430057006001", s2: "105430057006400", qty: 400, note: "abastecida 09/06" },
-  ],
 };
 
 const numberingRanges = [
-  // Semântica de prefixo + dígitos totais (ADR-037 emendado, PEND-003):
-  // SISBOV → números 105… com 14 dígitos totais · INTERNACIONAL → números 076… com 15 dígitos totais
+  // Semântica oficial (ADR-037 emendado, PEND-003): INTERNACIONAL 076+2100772+seq 5 = 15 dígitos ·
+  // SISBOV 105+4300570+seq 4 = 14 dígitos. Situações válidas: Disponível × Distribuída (§A.4);
+  // destino de faixa é FÁBRICA (CR-021) — os brincos produzidos é que seguem aos titulares;
+  // régua = partição (sem sobreposição de intervalos).
   { start: "10543005700001", end: "10543005700500", qty: 500, tipo: "SISBOV", origem: "Interna", situacao: "Distribuída", destino: "Brinco Sul Indústria", dataCadastro: "18/01/2024", fonteInterna: true, criadoPor: "Régua do programa (herdada)", modoGeracao: "Herdada" },
-  { start: "076210077200001", end: "076210077210000", qty: 10000, tipo: "INTERNACIONAL", origem: "Interna", situacao: "Em distribuição", destino: "Identifica Brasil S.A.", dataCadastro: "02/03/2025", fonteInterna: true, criadoPor: "Geração automática — reposição de estoque", modoGeracao: "Automática" },
-  { start: "076210077220001", end: "076210077226000", qty: 6000, tipo: "INTERNACIONAL", origem: "Interna", situacao: "Em distribuição", destino: "Prefeitura Municipal de Bagé", dataCadastro: "05/05/2025", fonteInterna: true, criadoPor: "Ana R. Farias — SEAPI", modoGeracao: "Manual" },
-  { start: "10543005700001", end: "10543005706000", qty: 6000, tipo: "SISBOV", origem: "Interna", situacao: "Em distribuição", destino: "Depósito central SEAPI", dataCadastro: "01/06/2025", fonteInterna: true, criadoPor: "Geração automática — reposição de estoque", modoGeracao: "Automática" },
-  { start: "10543005701000", end: "10543005704999", qty: 4000, tipo: "SISBOV", origem: "Interna", situacao: "Disponível", destino: null, dataCadastro: "12/06/2025", fonteInterna: true, criadoPor: "Carlos M. Duarte — SEAPI", modoGeracao: "Manual" },
+  { start: "076210077200001", end: "076210077210000", qty: 10000, tipo: "INTERNACIONAL", origem: "Interna", situacao: "Distribuída", destino: "Identifica Brasil S.A.", dataCadastro: "02/03/2025", fonteInterna: true, criadoPor: "Geração automática — reposição de estoque", modoGeracao: "Automática" },
+  { start: "076210077220001", end: "076210077226000", qty: 6000, tipo: "INTERNACIONAL", origem: "Interna", situacao: "Distribuída", destino: "Identifica Brasil S.A.", dataCadastro: "05/05/2025", fonteInterna: true, criadoPor: "Ana R. Farias — SEAPI", modoGeracao: "Manual" },
+  { start: "10543005700501", end: "10543005702200", qty: 1700, tipo: "SISBOV", origem: "Interna", situacao: "Distribuída", destino: "Identifica Brasil S.A.", dataCadastro: "01/06/2025", fonteInterna: true, criadoPor: "Geração automática — reposição de estoque", modoGeracao: "Automática" },
+  { start: "076210077226001", end: "076210077230000", qty: 4000, tipo: "INTERNACIONAL", origem: "Interna", situacao: "Disponível", destino: null, dataCadastro: "12/06/2025", fonteInterna: true, criadoPor: "Carlos M. Duarte — SEAPI", modoGeracao: "Manual" },
+  { start: "10543005702201", end: "10543005706200", qty: 4000, tipo: "SISBOV", origem: "Interna", situacao: "Disponível", destino: null, dataCadastro: "12/06/2025", fonteInterna: true, criadoPor: "Carlos M. Duarte — SEAPI", modoGeracao: "Manual" },
 ];
+
+// Fábricas mockadas habilitadas para distribuição de faixas (o destino sempre é uma fábrica — ADR-035)
+const FABRICAS_MOCK = ["Identifica Brasil S.A.", "Brinco Sul Indústria"];
 
 const initialMoves = [
   {
@@ -2505,8 +2512,9 @@ export function RangeDetailPage() {
   const range = numberingRanges.find((r) => r.start === rangeId || r.end === rangeId)
     // Fallback para faixas geradas dinamicamente (pool ou manual) que não estão na const global
     ?? (rangeId ? {
-      start: rangeId.padStart(15, "0"),
-      end: rangeId.padStart(15, "0"),
+      // Generalizado para o comprimento do próprio rangeId (SISBOV 14 × INTERNACIONAL 15)
+      start: rangeId.padStart(rangeId.length, "0"),
+      end: rangeId.padStart(rangeId.length, "0"),
       qty: 0,
       tipo: rangeId.startsWith("105") ? "SISBOV" : "INTERNACIONAL",
       origem: "Interna",
@@ -8649,6 +8657,13 @@ function NumberingPage({
   const [distribuir, setDistribuir] = useState<(typeof numberingRanges)[number] | null>(null);
   const [distQty, setDistQty] = useState("");
   const [distErro, setDistErro] = useState("");
+  // RN-008: o destino da distribuição sempre é uma fábrica (ADR-035) — escolha por autocomplete
+  const [distBusca, setDistBusca] = useState("");
+  const [distFabrica, setDistFabrica] = useState<string | null>(null);
+  const [distListaAberta, setDistListaAberta] = useState(false);
+  const fabricasFiltradas = FABRICAS_MOCK.filter((f) =>
+    f.toLowerCase().includes(distBusca.trim().toLowerCase()),
+  );
   const [distDestino, setDistDestino] = useState("Identifica Brasil S.A. — Fábrica");
   const [internaTipo, setInternaTipo] = useState<string>("SISBOV");
   const [internaQtd, setInternaQtd] = useState(1000);
@@ -8783,7 +8798,7 @@ function NumberingPage({
         : estilo.codigo === "SISBOV"
           ? "4300570"
           : estilo.codigo === "INTERNACIONAL"
-            ? "2100773"
+            ? "2100772"
             : "0000000";
     const seqLen = Math.max(
       1,
@@ -8820,8 +8835,9 @@ function NumberingPage({
       setEstilos((prev) =>
         prev.map((e) => (e.codigo === estilo.codigo ? { ...e, situacao: "ESGOTADO" } : e)),
       );
+      const numeroProjetado = montar(fimPotencial);
       setInternaErro(
-        `A faixa excede o teto do estilo ${estilo.descricao} (teto ${teto}) — o número projetado (${fimPotencial}) vai além do espaço. O estilo foi marcado como Esgotado — crie um novo estilo de numeração.`,
+        `A faixa excede o teto do estilo ${estilo.descricao} (teto ${teto}) — o número projetado (${numeroProjetado}) vai além do espaço. O estilo foi marcado como Esgotado — crie um novo estilo de numeração.`,
       );
       notify(`A faixa excede o teto do estilo escolhido (${teto}) — estilo marcado como Esgotado; crie um novo estilo de numeração.`);
       return;
@@ -9350,7 +9366,7 @@ function NumberingPage({
               <span>PREFIXO *</span>
               <input
                 value={estiloPrefixo}
-                placeholder="Ex.: 089 ou 0762100773"
+                placeholder="Ex.: 089 ou 0762100772"
                 inputMode="numeric"
                 title="Dígitos iniciais fixos do estilo — aceita qualquer tamanho, desde que sobre espaço de sequência (menor que o total de dígitos)"
                 onChange={(e) => {
@@ -9374,13 +9390,13 @@ function NumberingPage({
                   <>
                     <div className="estilo-numero-preview">
                       <span className={vazio ? "dim" : ""}>{pad}</span>
-                      {temEst && <span className={vazio ? "dim" : ""}>2100773</span>}
+                      {temEst && <span className={vazio ? "dim" : ""}>2100772</span>}
                       <span className={vazio ? "dim" : ""}>{seq}</span>
                     </div>
                     <small className="estilo-preview-hint">
                       {vazio
                         ? "Como fica a numeração — digite o prefixo do estilo"
-                        : `Como fica a numeração: ${pad}${temEst ? "2100773" : ""}${seq} — total de ${totalAtual} dígitos (prefixo${temEst ? " + estabelecimento" : ""} + sequência)`}
+                        : `Como fica a numeração: ${pad}${temEst ? "2100772" : ""}${seq} — total de ${totalAtual} dígitos (prefixo${temEst ? " + estabelecimento" : ""} + sequência)`}
                     </small>
                   </>
                 );
@@ -9430,6 +9446,9 @@ function NumberingPage({
           onClose={() => {
             setDistribuir(null);
             setDistErro("");
+            setDistBusca("");
+            setDistFabrica(null);
+            setDistListaAberta(false);
           }}
         >
           <div className="modal-body form-grid">
@@ -9464,15 +9483,47 @@ function NumberingPage({
               {distErro && <span className="field-error">{distErro}</span>}
             </label>
             <label className="wide">
-              <span>Destino *</span>
-              <select value={distDestino} onChange={(e) => setDistDestino(e.target.value)}>
-                <option>Identifica Brasil S.A. — Fábrica</option>
-                <option>Brinco Sul Indústria — Fábrica</option>
-                <option>Depósito central SEAPI — Estoque</option>
-                <option>Agropecuária Pampa Sul Ltda. — Estocador</option>
-                <option>Antônio C. Silveira — Estocador</option>
-                <option>Prefeitura Municipal de Bagé — Estocador</option>
-              </select>
+              <span>FÁBRICA *</span>
+              <div className="autocomplete-box">
+                <input
+                  value={distFabrica ?? distBusca}
+                  placeholder="Buscar fábrica pelo nome..."
+                  onChange={(e) => {
+                    setDistBusca(e.target.value);
+                    setDistFabrica(null);
+                    setDistListaAberta(true);
+                  }}
+                  onFocus={() => setDistListaAberta(true)}
+                  onBlur={() => {
+                    // Atraso curto para o clique no item do menu vencer o blur do input
+                    window.setTimeout(() => setDistListaAberta(false), 150);
+                  }}
+                />
+                {distListaAberta && (
+                  <div className="autocomplete-menu">
+                    {fabricasFiltradas.length === 0 ? (
+                      <div className="autocomplete-empty">Nenhuma fábrica encontrada</div>
+                    ) : (
+                      fabricasFiltradas.map((f) => (
+                        <button
+                          type="button"
+                          key={f}
+                          className="autocomplete-item"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setDistFabrica(f);
+                            setDistBusca(f);
+                            setDistListaAberta(false);
+                          }}
+                        >
+                          <span>{f}</span>
+                          <span className="autocomplete-rotulo">Fábrica</span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
             </label>
             <label className="wide">
               <span>Observação</span>
@@ -9485,6 +9536,9 @@ function NumberingPage({
               onClick={() => {
                 setDistribuir(null);
                 setDistErro("");
+                setDistBusca("");
+                setDistFabrica(null);
+                setDistListaAberta(false);
               }}
             >
               Cancelar
@@ -9505,6 +9559,10 @@ function NumberingPage({
                   return;
                 }
                 // Pedaço contíguo após o último distribuído (demo — distribuição sequencial)
+                if (!distFabrica) {
+                  setDistErro("Selecione a fábrica de destino.");
+                  return;
+                }
                 const pieces = faixaPieces[distribuir.start] ?? [];
                 const maxEnd = pieces.length
                   ? Math.max(...pieces.map((p) => parseInt(p.s2.slice(-6), 10)))
@@ -9512,7 +9570,7 @@ function NumberingPage({
                 const prefixo = distribuir.start.slice(0, 9);
                 const s1 = prefixo + String(maxEnd + 1).padStart(6, "0");
                 const s2 = prefixo + String(maxEnd + q).padStart(6, "0");
-                const titular = distDestino.split(" — ")[0];
+                const titular = distFabrica;
                 (faixaPieces[distribuir.start] ??= []).push({
                   titular,
                   s1,
@@ -9529,10 +9587,15 @@ function NumberingPage({
                   ),
                 );
                 setDistribuir(null);
+                setDistBusca("");
+                setDistFabrica(null);
+                setDistListaAberta(false);
                 notify(
                   `Faixa distribuída: ${q.toLocaleString("pt-BR")} brincos (${formatTag(s1)} a ${formatTag(s2)}) → ${titular}.`,
                 );
               }}
+              disabled={!distFabrica}
+              title={distFabrica ? undefined : "Selecione a fábrica de destino"}
             >
               Confirmar distribuição
             </button>
