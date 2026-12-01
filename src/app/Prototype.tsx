@@ -7754,7 +7754,10 @@ function AtendenteVinculoPage({
         </div>
       </div>
 
-      <section className="panel tag-info-panel" style={{ maxWidth: 720, margin: "0 auto", minHeight: 420 }}>
+      <section
+        className="panel tag-info-panel"
+        style={{ maxWidth: 720, margin: "0 auto", minHeight: 420, display: "flex", flexDirection: "column" }}
+      >
         <div className="panel-head">
           <div>
             <h2>Pessoa física para o vínculo</h2>
@@ -7764,7 +7767,7 @@ function AtendenteVinculoPage({
             <Icon name="users" size={18} />
           </div>
         </div>
-        <div className="modal-body form-grid">
+        <div className="modal-body form-grid" style={{ flex: 1 }}>
           <label className="wide">
             <span>BUSCAR PESSOA FÍSICA POR CPF OU NOME *</span>
             <div className="autocomplete-box">
