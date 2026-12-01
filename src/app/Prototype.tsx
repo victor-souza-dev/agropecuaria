@@ -5145,7 +5145,36 @@ for (const est of estocadoresBase) {
 
 const perfilOptions = ["LOJA_AGROPECUARIA", "CREDENCIADO", "PREFEITURA", "COOPERATIVA_LEITE", "INSPETORIA", "POSTO"];
 
-// Rótulos de exibição por perfil (decisão do operador 25/11/2026 — ADR-026): o código canônico do banco
+// RN-001-2: atendentes habilitados por estocador PJ — vínculo por CPF com exclusão lógica
+type Atendente = {
+  cpf: string;
+  nome: string;
+  usuario: string;
+  situacao: "ATIVO" | "DESATIVADO";
+};
+
+const atendentesSeed: Record<string, Atendente[]> = {
+  "Agropecuária Pampa Sul Ltda.": [
+    { cpf: "023.***.***-90", nome: "Mariana Teixeira Oliveira", usuario: "mariana.oliveira", situacao: "ATIVO" },
+    { cpf: "591.***.***-17", nome: "Luiz Carlos Prestes", usuario: "luiz.prestes", situacao: "ATIVO" },
+  ],
+};
+
+// Base legado de pessoas físicas disponíveis para vínculo (mock — busca por nome ou CPF)
+const PFS_BASE_LEGADO = [
+  { cpf: "045.***.***-11", nome: "Fernanda Ribeiro Costa", usuario: "fernanda.costa" },
+  { cpf: "312.***.***-44", nome: "Jorge Antunes Peixoto", usuario: "jorge.peixoto" },
+  { cpf: "128.***.***-87", nome: "Cláudia Vasconcelos Lemos", usuario: "claudia.lemos" },
+  { cpf: "207.***.***-05", nome: "Rodrigo Fontes Almeida", usuario: "rodrigo.almeida" },
+];
+
+const iniciaisNome = (nome: string) =>
+  nome
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? "")
+    .join("");// Rótulos de exibição por perfil (decisão do operador 25/11/2026 — ADR-026): o código canônico do banco
 // (tabela SDA_CREDENCIADO do legado) permanece CREDENCIADO; a UI mostra "Habilitado".
 const perfilLabel: Record<string, string> = {
   CREDENCIADO: "Habilitado",
@@ -5397,6 +5426,14 @@ function EstocadoresPage({
   const [ligarPre, setLigarPre] = useState<{ custodias: number; itens: number } | null>(null);
   const [revertendo, setRevertendo] = useState<Estocador | null>(null);
   const [motivoReversao, setMotivoReversao] = useState("");
+  // RN-001-2: gestão real de atendentes (vínculo por CPF, exclusão lógica)
+  const [atendentes, setAtendentes] = useState(atendentesSeed);
+  const [atendendo, setAtendendo] = useState<Estocador | null>(null);
+  const [atendenteBusca, setAtendenteBusca] = useState("");
+  const [atendenteSelecionado, setAtendenteSelecionado] = useState<{ cpf: string; nome: string; usuario: string } | null>(null);
+  const [atendenteErro, setAtendenteErro] = useState("");
+  const [atendenteListaAberta, setAtendenteListaAberta] = useState(false);
+  const [desativando, setDesativando] = useState<string | null>(null);
   const [detalheNome, setDetalheNome] = useState<string | null>(null);
   const detalheAtual = detalheNome ? holderList.find((h) => h.name === detalheNome) ?? null : null;
   const rows = holderList.filter((h) => {
@@ -5489,12 +5526,74 @@ function EstocadoresPage({
     registraEventoLocal(est.name, est.active ? "Suspenso" : "Reativado");
     notify(est.active ? "Estocador suspenso com sucesso." : "Estocador reativado com sucesso.");
   }
-  function addAtendente(est: Estocador) {
-    setHolderList((prev) =>
-      prev.map((x) => (x.name === est.name ? { ...x, atendentes: x.atendentes + 1 } : x)),
-    );
-    registraEventoLocal(est.name, "Atendente habilitado", "vínculo por CPF");
-    notify("Atendente habilitado e vinculado à pessoa jurídica.");
+  // RN-001-2: confirmação do vínculo de atendente — resolve na base legado, ERR-017 p/ duplicado,
+  // reativação quando o CPF já existe DESATIVADO na mesma PJ
+  function confirmarAtendente() {
+    if (!atendendo) return;
+    const existentes = atendentes[atendendo.name] ?? [];
+    const escolhido =
+      atendenteSelecionado ??
+      PFS_BASE_LEGADO.find(
+        (p) =>
+          p.cpf.replace(/\D/g, "").includes(atendenteBusca.replace(/\D/g, "")) ||
+          p.nome.toLowerCase() === atendenteBusca.trim().toLowerCase(),
+      );
+    const digitos = (atendenteSelecionado?.cpf ?? atendenteBusca).replace(/\D/g, "");
+    if (!escolhido) {
+      setAtendenteErro(
+        digitos.length === 0
+          ? "Informe o CPF do atendente."
+          : digitos.length < 11
+            ? "CPF incompleto — selecione uma pessoa da base do portal."
+            : "Pessoa não encontrada na base do portal",
+      );
+      return;
+    }
+    const jaAtivo = existentes.find((a) => a.cpf === escolhido.cpf && a.situacao === "ATIVO");
+    if (jaAtivo) {
+      setAtendenteErro("Atendente já vinculado a esta PJ");
+      notify("Atendente já vinculado a esta PJ");
+      return;
+    }
+    const desativado = existentes.find((a) => a.cpf === escolhido.cpf && a.situacao === "DESATIVADO");
+    if (desativado) {
+      setAtendentes((prev) => ({
+        ...prev,
+        [atendendo.name]: (prev[atendendo.name] ?? []).map((a) =>
+          a.cpf === escolhido.cpf ? { ...a, situacao: "ATIVO" } : a,
+        ),
+      }));
+      registraEventoLocal(atendendo.name, "Atendente reativado", `${escolhido.nome} — vínculo por CPF`);
+      notify(`Atendente reativado — opera em nome da ${atendendo.name}.`);
+    } else {
+      setAtendentes((prev) => ({
+        ...prev,
+        [atendendo.name]: [
+          ...(prev[atendendo.name] ?? []),
+          { cpf: escolhido.cpf, nome: escolhido.nome, usuario: escolhido.usuario, situacao: "ATIVO" },
+        ],
+      }));
+      registraEventoLocal(atendendo.name, "Atendente habilitado", `${escolhido.nome} — vínculo por CPF`);
+      notify(`Atendente habilitado — opera em nome da ${atendendo.name}.`);
+    }
+    setAtendendo(null);
+    setAtendenteBusca("");
+    setAtendenteSelecionado(null);
+    setAtendenteErro("");
+    setAtendenteListaAberta(false);
+  }
+  // Exclusão lógica (RN-001-2): a PF permanece no cadastro — só o vínculo desativa
+  function desativarAtendente(est: Estocador, cpf: string) {
+    setAtendentes((prev) => ({
+      ...prev,
+      [est.name]: (prev[est.name] ?? []).map((a) =>
+        a.cpf === cpf ? { ...a, situacao: "DESATIVADO" } : a,
+      ),
+    }));
+    const nome = (atendentes[est.name] ?? []).find((a) => a.cpf === cpf)?.nome ?? "";
+    registraEventoLocal(est.name, "Atendente desativado", `${nome} — exclusão lógica`);
+    notify("Atendente desativado — exclusão lógica; a pessoa permanece no cadastro.");
+    setDesativando(null);
   }
   return (
     <div className="page-container">
@@ -5898,6 +5997,108 @@ function EstocadoresPage({
           </div>
         </ModalShell>
       )}
+      {atendendo && (
+        <ModalShell
+          title="Habilitar atendente"
+          subtitle={`${atendendo.name} · vínculo por CPF na base do portal (RN-001-2)`}
+          onClose={() => {
+            setAtendendo(null);
+            setAtendenteBusca("");
+            setAtendenteSelecionado(null);
+            setAtendenteErro("");
+            setAtendenteListaAberta(false);
+          }}
+        >
+          <div className="modal-body atend-modal">
+            <label className="scan-input">
+              <span>BUSCAR PESSOA FÍSICA POR CPF OU NOME</span>
+              <div className="autocomplete-box">
+                <input
+                  value={atendenteSelecionado?.nome ?? atendenteBusca}
+                  placeholder="Ex.: Fernanda, 045 ou 023.***.***-90"
+                  onChange={(e) => {
+                    setAtendenteBusca(e.target.value);
+                    setAtendenteSelecionado(null);
+                    setAtendenteErro("");
+                    setAtendenteListaAberta(true);
+                  }}
+                  onFocus={() => setAtendenteListaAberta(true)}
+                  onBlur={() => {
+                    window.setTimeout(() => setAtendenteListaAberta(false), 150);
+                  }}
+                />
+                {atendenteListaAberta && (
+                  <div className="autocomplete-menu">
+                    {(() => {
+                      const digitos = atendenteBusca.replace(/\D/g, "");
+                      const q = atendenteBusca.trim().toLowerCase();
+                      const encontradas = PFS_BASE_LEGADO.filter(
+                        (p) =>
+                          (digitos.length > 0 && p.cpf.replace(/\D/g, "").includes(digitos)) ||
+                          (q.length > 0 && p.nome.toLowerCase().includes(q)),
+                      );
+                      if (encontradas.length === 0) {
+                        return <div className="autocomplete-empty">Nenhuma pessoa encontrada na base do portal</div>;
+                      }
+                      return encontradas.map((p) => (
+                        <button
+                          type="button"
+                          key={p.cpf}
+                          className="autocomplete-item"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setAtendenteSelecionado(p);
+                            setAtendenteBusca(p.cpf);
+                            setAtendenteErro("");
+                            setAtendenteListaAberta(false);
+                          }}
+                        >
+                          <span>{p.nome}</span>
+                          <span className="autocomplete-rotulo">CPF {p.cpf}</span>
+                        </button>
+                      ));
+                    })()}
+                  </div>
+                )}
+              </div>
+              {atendenteErro && <span className="field-error">{atendenteErro}</span>}
+            </label>
+            {atendenteSelecionado && (
+              <div className="allocation-note">
+                <Icon name="users" />
+                <div>
+                  <span>PESSOA SELECIONADA NA BASE LEGADO</span>
+                  <strong>
+                    {atendenteSelecionado.nome} · CPF {atendenteSelecionado.cpf} · {atendenteSelecionado.usuario}
+                  </strong>
+                </div>
+              </div>
+            )}
+            <p className="modal-copy">
+              O atendente fica autorizado a operar em nome da{" "}
+              <strong>{atendendo.name}</strong> — o vínculo é por CPF e a desativação é lógica: a
+              pessoa permanece no cadastro.
+            </p>
+          </div>
+          <div className="modal-actions">
+            <button
+              className="btn secondary"
+              onClick={() => {
+                setAtendendo(null);
+                setAtendenteBusca("");
+                setAtendenteSelecionado(null);
+                setAtendenteErro("");
+                setAtendenteListaAberta(false);
+              }}
+            >
+              Cancelar
+            </button>
+            <button className="btn primary" onClick={confirmarAtendente}>
+              Confirmar vínculo
+            </button>
+          </div>
+        </ModalShell>
+      )}
       {detalheAtual && (
         <ModalShell
           title="Ficha do estocador"
@@ -5941,7 +6142,11 @@ function EstocadoresPage({
                 </div>
                 <div>
                   <dt>Atendentes habilitados</dt>
-                  <dd>{detalheAtual.type === "PJ" ? detalheAtual.atendentes : "—"}</dd>
+                  <dd>
+                    {detalheAtual.type === "PJ"
+                      ? (atendentes[detalheAtual.name] ?? []).filter((a) => a.situacao === "ATIVO").length
+                      : "—"}
+                  </dd>
                 </div>
               </dl>
             </div>
@@ -5959,36 +6164,59 @@ function EstocadoresPage({
                     <strong>Atendentes</strong>
                     <span>Usuários autorizados a operar em nome da loja</span>
                   </div>
-                  <button className="btn secondary" onClick={() => addAtendente(detalheAtual)}>
+                  <button className="btn secondary" onClick={() => {
+                    setAtendendo(detalheAtual);
+                    setAtendenteBusca("");
+                    setAtendenteSelecionado(null);
+                    setAtendenteErro("");
+                    setAtendenteListaAberta(false);
+                  }}>
                     <Icon name="plus" /> Habilitar atendente
                   </button>
                 </div>
-                {detalheAtual.name === "Agropecuária Pampa Sul Ltda." ? (
-                  <div className="attendants">
-                    <article>
-                      <div className="initials">MO</div>
-                      <div>
-                        <strong>Mariana Teixeira Oliveira</strong>
-                        <span>CPF 023.***.***-90</span>
-                        <small>mariana.oliveira</small>
-                      </div>
-                      <Badge tone="green">Ativo</Badge>
-                    </article>
-                    <article>
-                      <div className="initials">LC</div>
-                      <div>
-                        <strong>Luiz Carlos Prestes</strong>
-                        <span>CPF 591.***.***-17</span>
-                        <small>luiz.prestes</small>
-                      </div>
-                      <Badge tone="green">Ativo</Badge>
-                    </article>
-                  </div>
-                ) : (
-                  <p className="modal-copy">
-                    Nenhum atendente habilitado — habilite o primeiro vínculo por CPF.
-                  </p>
-                )}
+                {(() => {
+                  const lista = atendentes[detalheAtual.name] ?? [];
+                  if (lista.length === 0) {
+                    return (
+                      <p className="modal-copy">
+                        Nenhum atendente habilitado — habilite o primeiro vínculo por CPF.
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="attendants">
+                      {lista.map((a) => (
+                        <article key={a.cpf}>
+                          <div className="initials">{iniciaisNome(a.nome)}</div>
+                          <div>
+                            <strong>{a.nome}</strong>
+                            <span>CPF {a.cpf}</span>
+                            <small>{a.usuario}</small>
+                          </div>
+                          {a.situacao === "ATIVO" ? (
+                            desativando === a.cpf ? (
+                              <div className="chip-set">
+                                <button className="chip active" onClick={() => desativarAtendente(detalheAtual, a.cpf)}>
+                                  Confirmar
+                                </button>
+                                <button className="chip" onClick={() => setDesativando(null)}>
+                                  Cancelar
+                                </button>
+                              </div>
+                            ) : (
+                              <button className="text-btn danger-link" onClick={() => setDesativando(a.cpf)}>
+                                Desativar
+                              </button>
+                            )
+                          ) : null}
+                          <Badge tone={a.situacao === "ATIVO" ? "green" : "neutral"}>
+                            {a.situacao === "ATIVO" ? "Ativo" : "Desativado"}
+                          </Badge>
+                        </article>
+                      ))}
+                    </div>
+                  );
+                })()}
               </>
             )}
             <Link
