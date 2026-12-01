@@ -182,25 +182,29 @@ type PedidoSda = {
 };
 
 // RN-022 (ADR-037 emendado): dicionário de estilos de numeração — governa os valores válidos de tipo do brinco
-// Cada estilo carrega o PREFIXO (3 dígitos, único) que redige a numeração de todo brinco emitido nele.
-// NRO_DIGITOS/teto = TOTAL de dígitos do número completo, incluindo o prefixo (PEND-003):
+// Cada estilo carrega o PREFIXO (dígito(s) iniciais fixos, tamanho variável e único) que redige a
+// numeração de todo brinco emitido nele.
+// NRO_DIGITOS = TOTAL de dígitos do número completo, incluindo o prefixo (PEND-003):
 // INTERNACIONAL 076 + 2100773 + seq 5 = 15 dígitos · SISBOV 105 + 4300570 + seq 4 = 14 dígitos
+// O teto teórico NUNCA é digitado: deriva de (prefixo, total) — prefixo + 9s até o total.
 type EstiloNumeracao = {
   codigo: string;
   descricao: string;
   prefixo: string;
-  teto: string;
   digitos: number;
   situacao: "ATIVO" | "ESGOTADO";
 };
 
 const estilosSeed: EstiloNumeracao[] = [
-  { codigo: "INTERNACIONAL", descricao: "Internacional (076)", prefixo: "076", teto: "999999999999999", digitos: 15, situacao: "ATIVO" },
-  { codigo: "SISBOV", descricao: "Nacional · SISBOV (105)", prefixo: "105", teto: "99999999999999", digitos: 14, situacao: "ATIVO" },
+  { codigo: "INTERNACIONAL", descricao: "Internacional (076)", prefixo: "076", digitos: 15, situacao: "ATIVO" },
+  { codigo: "SISBOV", descricao: "Nacional · SISBOV (105)", prefixo: "105", digitos: 14, situacao: "ATIVO" },
 ];
 
-// Teto teórico numérico padrão para o total de dígitos do espaço (10^dígitos - 1)
-const tetoPadrao = (digitos: number) => String(10 ** digitos - 1);
+// Teto teórico derivado do espaço REAL do estilo: prefixo + 9s até completar o total de dígitos
+// (076/15 → 076999999999999 · 105/14 → 10599999999999 · 089/5 → 089999)
+function tetoDe(estilo: Pick<EstiloNumeracao, "prefixo" | "digitos">): string {
+  return estilo.prefixo + "9".repeat(Math.max(0, estilo.digitos - estilo.prefixo.length));
+}
 
 // Rótulo do tipo do brinco pelo dicionário de estilos — fallback para os códigos legados
 function labelTipoBrinco(tipo: string, estilos: EstiloNumeracao[]): string {
@@ -1013,8 +1017,9 @@ function formatTag(value: string) {
   if (digits.startsWith("105") && digits.length === 14) {
     return `${digits.slice(0, 3)}.${digits.slice(3, 5)}.${digits.slice(5, 13)}-${digits.slice(13)}`;
   }
-  const d15 = digits.padEnd(15, "0").slice(0, 15);
-  return `${d15.slice(0, 3)}.${d15.slice(3, 5)}.${d15.slice(5, 14)}-${d15.slice(14)}`;
+  // Total acima de 15 dígitos (padrões futuros) permanece íntegro na exibição — sem truncar
+  const d = digits.length > 15 ? digits : digits.padEnd(15, "0").slice(0, 15);
+  return `${d.slice(0, 3)}.${d.slice(3, 5)}.${d.slice(5, -1)}-${d.slice(-1)}`;
 }
 
 function Badge({ children, tone = "neutral" }: { children: React.ReactNode; tone?: string }) {
@@ -8638,8 +8643,7 @@ function NumberingPage({
   const [estiloCodigo, setEstiloCodigo] = useState("");
   const [estiloDescricao, setEstiloDescricao] = useState("");
   const [estiloPrefixo, setEstiloPrefixo] = useState("");
-  const [estiloTeto, setEstiloTeto] = useState(tetoPadrao(15));
-  const [estiloDigitos, setEstiloDigitos] = useState(15);
+  const [estiloDigitos, setEstiloDigitos] = useState("15");
   const [estiloErro, setEstiloErro] = useState("");
   const [internaErro, setInternaErro] = useState("");
   const [distribuir, setDistribuir] = useState<(typeof numberingRanges)[number] | null>(null);
@@ -8692,7 +8696,8 @@ function NumberingPage({
   function criarEstilo() {
     const codigo = estiloCodigo.trim().toUpperCase();
     const prefixo = estiloPrefixo.trim();
-    const teto = estiloTeto.trim();
+    // Total de dígitos vive como string no estado — converte apenas aqui (contagem pequena)
+    const totalDigitos = parseInt(estiloDigitos, 10);
     if (!codigo) {
       setEstiloErro("Informe o código do estilo.");
       return;
@@ -8705,13 +8710,13 @@ function NumberingPage({
       setEstiloErro("Informe o prefixo com apenas dígitos.");
       return;
     }
-    if (!/^\d+$/.test(teto)) {
-      setEstiloErro("Informe o teto teórico como número puro (ex.: 99999).");
+    if (!Number.isInteger(totalDigitos) || totalDigitos < 1) {
+      setEstiloErro("Informe o total de dígitos do estilo.");
       return;
     }
-    if (prefixo.length >= estiloDigitos) {
+    if (prefixo.length >= totalDigitos) {
       setEstiloErro(
-        `O prefixo deve ser menor que o total de dígitos (${estiloDigitos}) — precisa sobrar espaço de sequência.`,
+        `O prefixo deve ser menor que o total de dígitos (${totalDigitos}) — precisa sobrar espaço de sequência.`,
       );
       notify("Prefixo maior ou igual ao total de dígitos — precisa sobrar espaço de sequência.");
       return;
@@ -8732,8 +8737,7 @@ function NumberingPage({
         codigo,
         descricao: estiloDescricao.trim() || codigo,
         prefixo,
-        teto,
-        digitos: estiloDigitos,
+        digitos: totalDigitos,
         situacao: "ATIVO",
       },
     ]);
@@ -8742,8 +8746,7 @@ function NumberingPage({
     setEstiloCodigo("");
     setEstiloDescricao("");
     setEstiloPrefixo("");
-    setEstiloTeto(tetoPadrao(15));
-    setEstiloDigitos(15);
+    setEstiloDigitos("15");
     setEstiloErro("");
   }
   function reativarEstilo(estilo: EstiloNumeracao) {
@@ -8767,9 +8770,12 @@ function NumberingPage({
       return;
     }
     // Guarda de teto (RN-022, PEND-003): o FIM potencial da faixa nova (próximo número do
-    // estilo + quantidade) não pode ser maior que o teto teórico do estilo — comparado como
-    // número puro. Excedendo, o estilo é marcado como Esgotado no dicionário.
+    // estilo + quantidade) não pode ser maior que o teto teórico do estilo. Excedendo, o
+    // estilo é marcado como Esgotado no dicionário.
     // Prefixo de tamanho variável: estabelecimento (7) entra quando couber (ADR-037 emendado).
+    // Total de dígitos pode exceder 15 (padrões futuros) → TODO o cálculo é manipulação de
+    // string (sequência incrementada como string, comparação lexicográfica com o teto
+    // normalizado por padStart) — sem aritmética de Number sobre o número completo.
     const temEstabelecimento = estilo.prefixo.length + 7 <= estilo.digitos;
     const estabelecimento =
       !temEstabelecimento
@@ -8784,31 +8790,46 @@ function NumberingPage({
       estilo.digitos - estilo.prefixo.length - (temEstabelecimento ? 7 : 0),
     );
     const base = estilo.prefixo + estabelecimento;
-    const montar = (seq: number) => base + String(seq).padStart(seqLen, "0");
+    const montar = (seqStr: string) => base + seqStr.padStart(seqLen, "0");
     const doTipo = ranges.filter((r) => r.tipo === internaTipo);
-    const proximoSeq =
-      doTipo.length > 0
-        ? parseInt(
-            String(Math.max(...doTipo.map((r) => parseInt(r.end, 10)))).slice(-seqLen),
-            10,
-          ) + 1
-        : 1;
-    const teto = Number(estilo.teto);
-    const fimPotencial = montar(proximoSeq + internaQtd - 1);
-    if (!Number.isFinite(teto) || parseInt(fimPotencial, 10) > teto || fimPotencial.length > estilo.digitos) {
+    // Maior fim atual da régua do estilo — comparação lexicográfica (strings de mesmo comprimento)
+    const maxEnd = doTipo.reduce((m, r) => (r.end.length > m.length || r.end > m ? r.end : m), "");
+    const seqAtual = doTipo.length > 0 ? maxEnd.slice(-seqLen) : "0".repeat(seqLen - 1) + "1";
+    // Incrementa a sequência como string (sem conversão para Number)
+    const incrementarSeq = (seq: string): string => {
+      const digitos = seq.split("").reverse();
+      let i = 0;
+      while (i < digitos.length && digitos[i] === "9") {
+        digitos[i] = "0";
+        i += 1;
+      }
+      if (i < digitos.length) digitos[i] = String(Number(digitos[i]) + 1);
+      else digitos.push("1");
+      return digitos.reverse().join("");
+    };
+    const inicioFaixa = incrementarSeq(seqAtual);
+    // FIM potencial = sequência atual + quantidade (soma exata por BigInt sobre a sequência)
+    const somarSeq = (seq: string, delta: number): string =>
+      String(BigInt(seq.replace(/^0+(?=\d)/, "")) + BigInt(delta)).padStart(seq.length, "0");
+    const fimPotencial = somarSeq(seqAtual, internaQtd);
+    const teto = tetoDe(estilo);
+    const excedeTeto =
+      fimPotencial.length > estilo.digitos ||
+      fimPotencial.padStart(estilo.digitos, "0") > teto.padStart(estilo.digitos, "0");
+    if (excedeTeto) {
       setEstilos((prev) =>
         prev.map((e) => (e.codigo === estilo.codigo ? { ...e, situacao: "ESGOTADO" } : e)),
       );
       setInternaErro(
-        `A faixa excede o teto teórico do estilo ${estilo.descricao} (teto ${teto.toLocaleString("pt-BR")}) — o número projetado (${fimPotencial}) vai além do espaço. O estilo foi marcado como Esgotado — crie um novo estilo de numeração.`,
+        `A faixa excede o teto do estilo ${estilo.descricao} (teto ${teto}) — o número projetado (${fimPotencial}) vai além do espaço. O estilo foi marcado como Esgotado — crie um novo estilo de numeração.`,
       );
-      notify("A faixa excede o teto teórico do estilo escolhido — estilo marcado como Esgotado; crie um novo estilo de numeração.");
+      notify(`A faixa excede o teto do estilo escolhido (${teto}) — estilo marcado como Esgotado; crie um novo estilo de numeração.`);
       return;
     }
     const hoje = new Date().toLocaleDateString("pt-BR");
     const nova = {
-      start: montar(proximoSeq),
-      end: fimPotencial,
+      start: montar(inicioFaixa),
+      end: montar(fimPotencial),
       qty: internaQtd,
       tipo: internaTipo,
       origem: "Interna",
@@ -9173,7 +9194,7 @@ function NumberingPage({
                         })()}
                       </td>
                       <td>
-                        {Number(e.teto).toLocaleString("pt-BR")} · {e.digitos} dígitos totais
+                        {tetoDe(e)} · {e.digitos} dígitos totais
                       </td>
                       <td>
                         <Badge tone={e.situacao === "ATIVO" ? "green" : "red"}>
@@ -9326,24 +9347,27 @@ function NumberingPage({
               />
             </label>
             <label>
-              <span>PREFIXO (DÍGITOS INICIAIS, TAMANHO VARIÁVEL) *</span>
+              <span>PREFIXO *</span>
               <input
                 value={estiloPrefixo}
                 placeholder="Ex.: 089 ou 0762100773"
                 inputMode="numeric"
-                title="Dígitos iniciais fixos do estilo — devem ser menores que o total de dígitos"
+                title="Dígitos iniciais fixos do estilo — aceita qualquer tamanho, desde que sobre espaço de sequência (menor que o total de dígitos)"
                 onChange={(e) => {
                   setEstiloPrefixo(
-                    e.target.value.replace(/\D/g, "").slice(0, Math.max(1, estiloDigitos - 1)),
+                    e.target.value
+                      .replace(/\D/g, "")
+                      .slice(0, Math.max(1, (parseInt(estiloDigitos, 10) || 15) - 1)),
                   );
                   setEstiloErro("");
                 }}
               />
               {(() => {
+                const totalAtual = parseInt(estiloDigitos, 10) || 0;
                 const vazio = estiloPrefixo.length === 0;
                 const len = vazio ? 3 : estiloPrefixo.length;
-                const temEst = len + 7 <= estiloDigitos;
-                const seqLen = Math.max(1, estiloDigitos - len - (temEst ? 7 : 0));
+                const temEst = len + 7 <= totalAtual;
+                const seqLen = Math.max(1, totalAtual - len - (temEst ? 7 : 0));
                 const seq = "0".repeat(seqLen - 1) + "1";
                 const pad = vazio ? "___" : estiloPrefixo;
                 return (
@@ -9356,38 +9380,37 @@ function NumberingPage({
                     <small className="estilo-preview-hint">
                       {vazio
                         ? "Como fica a numeração — digite o prefixo do estilo"
-                        : `Como fica a numeração: ${pad}${temEst ? "2100773" : ""}${seq} — total de ${estiloDigitos} dígitos (prefixo${temEst ? " + estabelecimento" : ""} + sequência)`}
+                        : `Como fica a numeração: ${pad}${temEst ? "2100773" : ""}${seq} — total de ${totalAtual} dígitos (prefixo${temEst ? " + estabelecimento" : ""} + sequência)`}
                     </small>
                   </>
                 );
               })()}
             </label>
             <label>
-              <span>TETO TEÓRICO (NÚMERO MÁXIMO) *</span>
+              <span>TOTAL DE DÍGITOS (INCLUINDO O PREFIXO) *</span>
               <input
-                value={estiloTeto}
-                placeholder="Ex.: 99999"
+                type="text"
                 inputMode="numeric"
+                value={estiloDigitos}
+                title="Total de dígitos do número completo: prefixo + estabelecimento (quando couber) + sequência — pode exceder os padrões atuais (16, 18, 20…)"
                 onChange={(e) => {
-                  setEstiloTeto(e.target.value.replace(/\D/g, ""));
+                  setEstiloDigitos(e.target.value.replace(/\D/g, "").slice(0, 3));
                   setEstiloErro("");
                 }}
               />
-            </label>
-            <label>
-              <span>TOTAL DE DÍGITOS (INCLUINDO O PREFIXO) *</span>
-              <input
-                type="number"
-                min={4}
-                max={15}
-                value={estiloDigitos}
-                title="Total de dígitos do número completo: prefixo (3) + estabelecimento (7) + sequência"
-                onChange={(e) => {
-                  const n = Number(e.target.value);
-                  setEstiloDigitos(n);
-                  setEstiloTeto(tetoPadrao(Math.min(15, Math.max(4, n))));
-                }}
-              />
+              {(() => {
+                const len = estiloPrefixo.length;
+                const exemploTeto = tetoDe({
+                  prefixo: len > 0 ? estiloPrefixo : "089",
+                  digitos: parseInt(estiloDigitos, 10) || 0,
+                });
+                return (
+                  <small className="estilo-preview-hint">
+                    Número máximo do estilo: {exemploTeto}
+                    {len === 0 && " (deriva do prefixo e do total — não é digitado)"}
+                  </small>
+                );
+              })()}
             </label>
           </div>
           <div className="modal-actions">
