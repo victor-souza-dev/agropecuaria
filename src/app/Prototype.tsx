@@ -7883,13 +7883,14 @@ function HabilitacaoNovoPage({
   const modoAtendente = searchParams.get("modo") === "ATENDENTE";
   const estocadorNome = searchParams.get("estocador");
   const baseBusca = [
-    { nome: "Comercial Rural Tradição Ltda.", doc: "12.345.678/0001-90", natureza: "PJ", cidade: "Bagé/RS" },
-    { nome: "Agropecuária Campo Bom Ltda.", doc: "98.765.432/0001-10", natureza: "PJ", cidade: "Campo Bom/RS" },
-    { nome: "Prefeitura Municipal de Dom Pedrito", doc: "87.123.456/0001-81", natureza: "PJ", cidade: "Dom Pedrito/RS" },
-    { nome: "Cooperativa Agropecuária Vale do Verde", doc: "45.678.912/0001-33", natureza: "PJ", cidade: "Frederico Westphalen/RS" },
-    { nome: "Fábrica de Brincos Oficiais RS Ltda.", doc: "33.222.111/0001-44", natureza: "PJ", cidade: "Porto Alegre/RS" },
-    { nome: "Antônio Carlos Silveira", doc: "123.456.789-00", natureza: "PF", cidade: "Alegrete/RS" },
-    { nome: "Maria Inês Ferreira", doc: "987.654.321-00", natureza: "PF", cidade: "Bagé/RS" },
+    { nome: "Comercial Rural Tradição Ltda.", doc: "12.345.678/0001-90", natureza: "PJ", cidade: "Bagé/RS", tipos: ["LOJA_AGROPECUARIA", "CREDENCIADO"] },
+    { nome: "Agropecuária Campo Bom Ltda.", doc: "98.765.432/0001-10", natureza: "PJ", cidade: "Campo Bom/RS", tipos: ["LOJA_AGROPECUARIA", "CREDENCIADO"] },
+    { nome: "Prefeitura Municipal de Dom Pedrito", doc: "87.123.456/0001-81", natureza: "PJ", cidade: "Dom Pedrito/RS", tipos: ["PREFEITURA"] },
+    { nome: "Cooperativa Agropecuária Vale do Verde", doc: "45.678.912/0001-33", natureza: "PJ", cidade: "Frederico Westphalen/RS", tipos: ["COOPERATIVA_LEITE"] },
+    { nome: "Fábrica de Brincos Oficiais RS Ltda.", doc: "33.222.111/0001-44", natureza: "PJ", cidade: "Porto Alegre/RS", tipos: ["FABRICA"] },
+    { nome: "Fazenda Boa Vista Agropecuária Ltda.", doc: "51.999.888/0001-77", natureza: "PJ", cidade: "Uruguaiana/RS", tipos: ["PRODUTOR", "CREDENCIADO"] },
+    { nome: "Antônio Carlos Silveira", doc: "123.456.789-00", natureza: "PF", cidade: "Alegrete/RS", tipos: ["CREDENCIADO", "PRODUTOR"] },
+    { nome: "Maria Inês Ferreira", doc: "987.654.321-00", natureza: "PF", cidade: "Bagé/RS", tipos: ["CREDENCIADO", "PRODUTOR"] },
   ];
   type Titular = (typeof baseBusca)[number];
   const [busca, setBusca] = useState("");
@@ -7957,10 +7958,16 @@ function HabilitacaoNovoPage({
     ? baseBusca.filter((p) => `${p.nome} ${p.doc}`.toLowerCase().includes(busca.trim().toLowerCase()))
     : [];
   // RN-001/RN-012: perfis de PJ (todos, exceto Credenciado e Produtor) exigem titular
-  // pessoa jurídica; o Produtor vincula a pessoa que ele já é — PF ou PJ (RN-013)
+  // pessoa jurídica; o Produtor vincula a pessoa que ele já é — PF ou PJ (RN-013).
+  // A busca também filtra pelo TIPO do cadastro: com Produtor selecionado, só produtores
+  // aparecem (não lojas/prefeituras/cooperativas — feedback do operador)
   const perfilExigePJ = perfil !== "CREDENCIADO" && perfil !== "PRODUTOR";
-  const resultadosCompat = perfilExigePJ ? resultados.filter((p) => p.natureza === "PJ") : resultados;
-  const resultadosPJ = perfilLoja ? resultados.filter((p) => p.natureza === "PJ") : [];
+  const resultadosCompat = resultados.filter(
+    (p) => (!perfilExigePJ || p.natureza === "PJ") && p.tipos.includes(perfil),
+  );
+  const resultadosPJ = perfilLoja
+    ? resultados.filter((p) => p.natureza === "PJ" && p.tipos.includes("LOJA_AGROPECUARIA"))
+    : [];
   const resultadosPF = perfilLoja && buscaAtendente.trim()
     ? baseBusca.filter(
         (p) =>
@@ -8213,8 +8220,8 @@ function HabilitacaoNovoPage({
               )}
               {resultados.length > 0 && resultadosCompat.length === 0 && (
                 <span className="busca-vazia">
-                  O perfil {labelPerfil(perfil)} é exclusivo de pessoa jurídica — selecione um
-                  titular PJ.
+                  Nenhum titular compatível com o perfil {labelPerfil(perfil)} na base de cadastro
+                  para "{busca}".
                 </span>
               )}
               {resultadosCompat.map((p) => (
