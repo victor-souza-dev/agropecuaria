@@ -5678,8 +5678,10 @@ export function EstocadorDetalhePage() {
             <div className="af-conflito" style={{ alignItems: "flex-start" }}>
               <Icon name="alert" size={18} />
               <span>
-                A reversão é segura por construção: o <strong>estado nunca foi tocado</strong> —
-                nenhuma custódia migrou, então nada precisa migrar de volta.
+                A reversão devolve apenas o <strong>acesso ao portal atual</strong> — a ligação não
+                moveu nenhuma custódia, então não há nada a desfazer. As movimentações feitas no
+                novo <strong>permanecem válidas</strong>: o estoque retomado é o estado de hoje,
+                não o do dia da ligação.
               </span>
             </div>
             <label className="field">
