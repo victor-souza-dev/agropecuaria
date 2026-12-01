@@ -1170,6 +1170,8 @@ export default function Prototype() {
       (pathSegments.length === 4 && pathSegments[2] === "estocador"));
   const isEstocadorDetalhePage =
     page === "habilitacao" && pathSegments.length === 4 && pathSegments[2] === "estocador";
+  const isHabilitacaoNovoPage =
+    page === "habilitacao" && pathSegments.length === 3 && pathSegments[2] === "novo";
   const isEstoqueTitularPage =
     page === "estoque" &&
     pathSegments.length === 3 &&
@@ -1409,7 +1411,8 @@ export default function Prototype() {
         {!isTagDetailPage &&
           !isNumeracaoDashboard &&
           !isPedidoSdaDetailPage &&
-          !isEstocadorDetalhePage && (
+          !isEstocadorDetalhePage &&
+          !isHabilitacaoNovoPage && (
           <div className="page-heading">
             <div>
               <div className="breadcrumb">
@@ -5195,10 +5198,10 @@ const atendentesSeed: Record<string, Atendente[]> = {
 
 // Base legado de pessoas físicas disponíveis para vínculo (mock — busca por nome ou CPF)
 const PFS_BASE_LEGADO = [
-  { cpf: "045.***.***-11", nome: "Fernanda Ribeiro Costa", usuario: "fernanda.costa" },
-  { cpf: "312.***.***-44", nome: "Jorge Antunes Peixoto", usuario: "jorge.peixoto" },
-  { cpf: "128.***.***-87", nome: "Cláudia Vasconcelos Lemos", usuario: "claudia.lemos" },
-  { cpf: "207.***.***-05", nome: "Rodrigo Fontes Almeida", usuario: "rodrigo.almeida" },
+  { cpf: "045.***.***-11", nome: "Fernanda Ribeiro Costa", usuario: "fernanda.costa", cidade: "Pelotas/RS" },
+  { cpf: "312.***.***-44", nome: "Jorge Antunes Peixoto", usuario: "jorge.peixoto", cidade: "Cruz Alta/RS" },
+  { cpf: "128.***.***-87", nome: "Cláudia Vasconcelos Lemos", usuario: "claudia.lemos", cidade: "Santa Maria/RS" },
+  { cpf: "207.***.***-05", nome: "Rodrigo Fontes Almeida", usuario: "rodrigo.almeida", cidade: "São Borja/RS" },
 ];
 
 const iniciaisNome = (nome: string) =>
@@ -7649,7 +7652,7 @@ function AtendenteVinculoPage({
   const navigate = useNavigate();
   const pj = estocadores.find((e) => e.name === estocador) ?? null;
   const [busca, setBusca] = useState("");
-  const [selecionada, setSelecionada] = useState<{ cpf: string; nome: string; usuario: string } | null>(null);
+  const [selecionada, setSelecionada] = useState<{ cpf: string; nome: string; usuario: string; cidade: string } | null>(null);
   const [erro, setErro] = useState("");
   const [listaAberta, setListaAberta] = useState(false);
   const [idx, setIdx] = useState(-1);
@@ -7661,7 +7664,7 @@ function AtendenteVinculoPage({
       (digitos.length > 0 && p.cpf.replace(/\D/g, "").includes(digitos)) ||
       (q.length > 0 && p.nome.toLowerCase().includes(q)),
   );
-  function selecionar(p: { cpf: string; nome: string; usuario: string }) {
+  function selecionar(p: { cpf: string; nome: string; usuario: string; cidade: string }) {
     setSelecionada(p);
     setBusca(p.cpf);
     setErro("");
@@ -7724,36 +7727,44 @@ function AtendenteVinculoPage({
     voltarFicha();
   }
   return (
-    <div className="request-layout">
-      <section className="panel request-form">
+    <div className="page-container">
+      <div className="tag-detail-actions tag-detail-hero">
+        <Link
+          className="tag-back-link"
+          to={`/${role}/habilitacao/estocador/${encodeURIComponent(estocador)}`}
+          aria-label="Voltar ao detalhe do estocador"
+        >
+          ←
+        </Link>
+        <div className="tag-detail-hero-copy">
+          <div>
+            <h1>Habilitar atendente</h1>
+          </div>
+          <p>Vínculo por CPF — o atendente opera em nome da PJ (RN-001-2)</p>
+        </div>
+        <div className="header-actions" style={{ marginLeft: "auto", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
+          <strong style={{ fontSize: 13, color: "#2f4259" }}>{pj?.name ?? estocador}</strong>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <Badge tone="neutral">{labelPerfil(pj?.perfil ?? "")}</Badge>
+            <Badge tone={pj?.canal === "NOVO" ? "blue" : "yellow"}>
+              {pj?.canal === "NOVO" ? "Operando pelo novo" : "Opera pelo Portal Antigo"}
+            </Badge>
+            <Badge tone={pj?.active ? "green" : "red"}>{pj?.active ? "Ativo" : "Suspenso"}</Badge>
+          </div>
+        </div>
+      </div>
+
+      <section className="panel tag-info-panel" style={{ maxWidth: 720, margin: "0 auto" }}>
         <div className="panel-head">
           <div>
-            <h2>Habilitar atendente</h2>
-            <p>
-              Vínculo por CPF na base do portal — a pessoa fica autorizada a operar em nome da PJ
-              (RN-001-2). A desativação é lógica: a pessoa permanece no cadastro.
-            </p>
+            <h2>Pessoa física para o vínculo</h2>
+            <p>Busque na base do portal por nome ou CPF e confirme o vínculo</p>
           </div>
-          <Link className="btn secondary voltar-pill" to={`/${role}/habilitacao`}>
-            ← Voltar
-          </Link>
+          <div className="stat-icon green">
+            <Icon name="users" size={18} />
+          </div>
         </div>
         <div className="modal-body form-grid">
-          <label className="wide scan-input compact">
-            <span>AGROPECUÁRIA (PJ) — VÍNCULO ATUAL</span>
-            <div>
-              <input value={pj?.name ?? estocador} readOnly />
-            </div>
-          </label>
-          {pj && (
-            <div className="wide" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <Badge tone="neutral">{labelPerfil(pj.perfil)}</Badge>
-              <Badge tone={pj.canal === "NOVO" ? "blue" : "yellow"}>
-                {pj.canal === "NOVO" ? "Operando pelo novo" : "Opera pelo Portal Antigo"}
-              </Badge>
-              <Badge tone={pj.active ? "green" : "red"}>{pj.active ? "Ativo" : "Suspenso"}</Badge>
-            </div>
-          )}
           <label className="wide">
             <span>BUSCAR PESSOA FÍSICA POR CPF OU NOME *</span>
             <div className="autocomplete-box">
@@ -7802,7 +7813,7 @@ function AtendenteVinculoPage({
                         <span className="atendente-info">
                           <strong>{p.nome}</strong>
                           <small>
-                            CPF {p.cpf} · {p.usuario}
+                            CPF {p.cpf} · {p.usuario} · {p.cidade}
                           </small>
                         </span>
                       </button>
@@ -7814,32 +7825,38 @@ function AtendenteVinculoPage({
             </div>
           </label>
           {selecionada && (
-            <div className="allocation-note">
+            <div className="allocation-note" style={{ alignItems: "flex-start" }}>
               <Icon name="users" />
               <div>
-                <span>PESSOA SELECIONADA NA BASE LEGADO</span>
+                <span>PESSOA SELECIONADA NA BASE DO PORTAL</span>
                 <strong>
-                  {selecionada.nome} · CPF {selecionada.cpf} · {selecionada.usuario}
+                  {selecionada.nome} · CPF {selecionada.cpf} · {selecionada.cidade}
                 </strong>
               </div>
+              <Badge tone="green">Encontrada na base do portal</Badge>
             </div>
           )}
         </div>
-        <div className="request-submit">
-          <p>
-            <Icon name="alert" /> O atendente fica autorizado a operar em nome da PJ — o vínculo
-            é por CPF e a desativação é lógica.
-          </p>
-          <div style={{ display: "flex", gap: 12 }}>
-            <Link className="btn secondary" to={`/${role}/habilitacao`}>
-              Cancelar
-            </Link>
-            <button className="btn primary" onClick={confirmar}>
-              Habilitar atendente
-            </button>
-          </div>
+        <div className="modal-actions" style={{ justifyContent: "flex-end" }}>
+          <button className="btn secondary" onClick={voltarFicha}>
+            Cancelar
+          </button>
+          <button
+            className="btn primary"
+            disabled={!selecionada}
+            title={selecionada ? undefined : "Selecione uma pessoa da base do portal"}
+            onClick={confirmar}
+          >
+            Habilitar atendente
+          </button>
         </div>
       </section>
+      <div className="dash-note">
+        <span>
+          O atendente fica autorizado a operar em nome da PJ — o vínculo é por CPF e a
+          desativação é lógica: a pessoa permanece no cadastro.
+        </span>
+      </div>
     </div>
   );
 }
@@ -7992,14 +8009,17 @@ function HabilitacaoNovoPage({
   }
   return (
     <div className="page-container">
-      <section className="header">
-        <h3>Nova habilitação de estocador</h3>
-        <div className="header-actions">
-          <Link className="btn secondary voltar-pill" to={`/${role}/habilitacao`}>
-            ← Voltar
-          </Link>
+      <div className="tag-detail-actions tag-detail-hero">
+        <Link className="tag-back-link" to={`/${role}/habilitacao`} aria-label="Voltar aos estocadores">
+          ←
+        </Link>
+        <div className="tag-detail-hero-copy">
+          <div>
+            <h1>Habilitar estoquista</h1>
+          </div>
+          <p>Habilite pessoas físicas e jurídicas como estocadores da cadeia de custódia de brincos.</p>
         </div>
-      </section>
+      </div>
       <section className="panel novo-estocador-panel">
         <div className="panel-head">
           <div>
