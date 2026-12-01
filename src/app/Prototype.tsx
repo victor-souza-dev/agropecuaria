@@ -212,10 +212,10 @@ function labelTipoBrinco(tipo: string, estilos: EstiloNumeracao[]): string {
 }
 
 // RN-022 (ADR-037 emendado): exemplo determinístico de numeração do estilo —
-// dígitos totais INCLUINDO o prefixo (PEND-003): prefixo (3) + estabelecimento (7) + sequência
-// (total - 10); espaço com menos de 10 dígitos não comporta o estabelecimento → prefixo + sequência
+// dígitos totais INCLUINDO o prefixo (PEND-003). Prefixo de TAMANHO VARIÁVEL: o estabelecimento
+// (7) entra quando couber (length(prefixo) + 7 ≤ total); a sequência é o que sobra.
 function exemploNumeracao(prefixo: string, digitos: number, codigo?: string) {
-  const temEstabelecimento = digitos >= 10;
+  const temEstabelecimento = prefixo.length + 7 <= digitos;
   const estabelecimento = !temEstabelecimento
     ? ""
     : codigo === "SISBOV"
@@ -223,7 +223,7 @@ function exemploNumeracao(prefixo: string, digitos: number, codigo?: string) {
       : codigo === "INTERNACIONAL"
         ? "2100773"
         : "0000000";
-  const seqLen = Math.max(1, digitos - (temEstabelecimento ? 10 : 3));
+  const seqLen = Math.max(1, digitos - prefixo.length - (temEstabelecimento ? 7 : 0));
   const seq = "0".repeat(seqLen - 1) + "1";
   return { prefixo, estabelecimento, seq, completo: prefixo + estabelecimento + seq };
 }
@@ -8697,12 +8697,23 @@ function NumberingPage({
       setEstiloErro("Informe o código do estilo.");
       return;
     }
-    if (!/^\d{3}$/.test(prefixo)) {
-      setEstiloErro("Informe o prefixo com exatamente 3 dígitos.");
+    if (!prefixo) {
+      setEstiloErro("Informe o prefixo do estilo.");
+      return;
+    }
+    if (!/^\d+$/.test(prefixo)) {
+      setEstiloErro("Informe o prefixo com apenas dígitos.");
       return;
     }
     if (!/^\d+$/.test(teto)) {
       setEstiloErro("Informe o teto teórico como número puro (ex.: 99999).");
+      return;
+    }
+    if (prefixo.length >= estiloDigitos) {
+      setEstiloErro(
+        `O prefixo deve ser menor que o total de dígitos (${estiloDigitos}) — precisa sobrar espaço de sequência.`,
+      );
+      notify("Prefixo maior ou igual ao total de dígitos — precisa sobrar espaço de sequência.");
       return;
     }
     if (estilos.some((e) => e.codigo === codigo)) {
@@ -8758,8 +8769,8 @@ function NumberingPage({
     // Guarda de teto (RN-022, PEND-003): o FIM potencial da faixa nova (próximo número do
     // estilo + quantidade) não pode ser maior que o teto teórico do estilo — comparado como
     // número puro. Excedendo, o estilo é marcado como Esgotado no dicionário.
-    const seqLen = Math.max(1, estilo.digitos >= 10 ? estilo.digitos - 10 : estilo.digitos - 3);
-    const temEstabelecimento = estilo.digitos >= 10;
+    // Prefixo de tamanho variável: estabelecimento (7) entra quando couber (ADR-037 emendado).
+    const temEstabelecimento = estilo.prefixo.length + 7 <= estilo.digitos;
     const estabelecimento =
       !temEstabelecimento
         ? ""
@@ -8768,6 +8779,10 @@ function NumberingPage({
           : estilo.codigo === "INTERNACIONAL"
             ? "2100773"
             : "0000000";
+    const seqLen = Math.max(
+      1,
+      estilo.digitos - estilo.prefixo.length - (temEstabelecimento ? 7 : 0),
+    );
     const base = estilo.prefixo + estabelecimento;
     const montar = (seq: number) => base + String(seq).padStart(seqLen, "0");
     const doTipo = ranges.filter((r) => r.tipo === internaTipo);
@@ -9190,10 +9205,11 @@ function NumberingPage({
           </div>
           <div className="panel-foot">
             <span>
-              O prefixo (3 dígitos, único) redige a numeração de todo brinco emitido no estilo —
-              novo estilo é novo prefixo autorizado pelo PNIB/MAPA. O estilo fica Esgotado quando
-              as faixas da sua régua se esgotam ou o teto teórico é atingido — nesse caso, crie um
-              novo estilo de numeração; a reativação manual serve quando o espaço é ampliado.
+              O prefixo (dígito(s) iniciais fixos, tamanho variável e único) redige a numeração de
+              todo brinco emitido no estilo — novo estilo é novo prefixo autorizado pelo PNIB/MAPA.
+              O estilo fica Esgotado quando as faixas da sua régua se esgotam ou o teto teórico é
+              atingido — nesse caso, crie um novo estilo de numeração; a reativação manual serve
+              quando o espaço é ampliado.
             </span>
           </div>
         </section>
@@ -9310,35 +9326,37 @@ function NumberingPage({
               />
             </label>
             <label>
-              <span>PREFIXO (3 DÍGITOS) *</span>
+              <span>PREFIXO (DÍGITOS INICIAIS, TAMANHO VARIÁVEL) *</span>
               <input
                 value={estiloPrefixo}
-                placeholder="Ex.: 089"
-                maxLength={3}
+                placeholder="Ex.: 089 ou 0762100773"
                 inputMode="numeric"
+                title="Dígitos iniciais fixos do estilo — devem ser menores que o total de dígitos"
                 onChange={(e) => {
-                  setEstiloPrefixo(e.target.value.replace(/\D/g, "").slice(0, 3));
+                  setEstiloPrefixo(
+                    e.target.value.replace(/\D/g, "").slice(0, Math.max(1, estiloDigitos - 1)),
+                  );
                   setEstiloErro("");
                 }}
               />
               {(() => {
-                const temEst = estiloDigitos >= 10;
-                const seqLen = Math.max(1, estiloDigitos - (temEst ? 10 : 3));
+                const vazio = estiloPrefixo.length === 0;
+                const len = vazio ? 3 : estiloPrefixo.length;
+                const temEst = len + 7 <= estiloDigitos;
+                const seqLen = Math.max(1, estiloDigitos - len - (temEst ? 7 : 0));
                 const seq = "0".repeat(seqLen - 1) + "1";
-                const incompleto = estiloPrefixo.length < 3;
-                const pad = estiloPrefixo.padEnd(3, "_");
-                const exemplo = pad + (temEst ? "2100773" : "") + seq;
+                const pad = vazio ? "___" : estiloPrefixo;
                 return (
                   <>
                     <div className="estilo-numero-preview">
-                      <span className={incompleto ? "dim" : ""}>{pad}</span>
-                      {temEst && <span className={incompleto ? "dim" : ""}>2100773</span>}
-                      <span className={incompleto ? "dim" : ""}>{seq}</span>
+                      <span className={vazio ? "dim" : ""}>{pad}</span>
+                      {temEst && <span className={vazio ? "dim" : ""}>2100773</span>}
+                      <span className={vazio ? "dim" : ""}>{seq}</span>
                     </div>
                     <small className="estilo-preview-hint">
-                      {incompleto
-                        ? "Como fica a numeração — complete os 3 dígitos do prefixo"
-                        : `Como fica a numeração: ${exemplo} — total de ${estiloDigitos} dígitos (prefixo${temEst ? " + estabelecimento" : ""} + sequência)`}
+                      {vazio
+                        ? "Como fica a numeração — digite o prefixo do estilo"
+                        : `Como fica a numeração: ${pad}${temEst ? "2100773" : ""}${seq} — total de ${estiloDigitos} dígitos (prefixo${temEst ? " + estabelecimento" : ""} + sequência)`}
                     </small>
                   </>
                 );
