@@ -7828,7 +7828,7 @@ function AtendenteVinculoPage({
             </div>
           </label>
           {selecionada && (
-            <div className="allocation-note" style={{ alignItems: "flex-start" }}>
+            <div className="allocation-note wide" style={{ alignItems: "flex-start" }}>
               <Icon name="users" />
               <div>
                 <span>PESSOA SELECIONADA NA BASE DO PORTAL</span>
