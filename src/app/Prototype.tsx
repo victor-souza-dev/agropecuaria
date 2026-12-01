@@ -2831,6 +2831,7 @@ function StockPage({
     {
       select: "Agropecuária Pampa Sul Ltda.",
       titular: "Agropecuária Pampa Sul Ltda.",
+      doc: "05.043.762/0001-68",
       perfil: "PJ · LOJA_AGROPECUARIA",
       canal: "NOVO",
       ranges: 6,
@@ -2839,6 +2840,7 @@ function StockPage({
     {
       select: "Antônio Carlos Silveira — PF",
       titular: "Antônio Carlos Silveira",
+      doc: "123.456.789-00",
       perfil: "PF · CREDENCIADO",
       canal: "NOVO",
       ranges: 2,
@@ -2847,6 +2849,7 @@ function StockPage({
     {
       select: "João Pedro Fagundes — Produtor",
       titular: "João Pedro Fagundes",
+      doc: "234.567.890-11",
       perfil: "PRODUTOR",
       canal: "NOVO",
       ranges: 3,
@@ -2855,6 +2858,7 @@ function StockPage({
     {
       select: "Prefeitura Municipal de Bagé — Portal Antigo",
       titular: "Prefeitura Municipal de Bagé",
+      doc: "92.876.543/0001-10",
       perfil: "PREFEITURA",
       canal: "PORTAL",
       ranges: 3,
@@ -2863,6 +2867,7 @@ function StockPage({
     {
       select: "Depósito central SEAPI",
       titular: "Depósito central SEAPI",
+      doc: "10.000.000/0001-91",
       perfil: "SEAPI",
       canal: "NOVO",
       ranges: 3,
@@ -2929,13 +2934,40 @@ function StockPage({
     setBuscaEstoque("");
     setSituacaoEstoque("Todas as situações");
   }
+  // RN-032: filtros da listagem de titulares da SEAPI — busca, perfil e canal de operação
+  const [buscaTitular, setBuscaTitular] = useState("");
+  const [perfilTitular, setPerfilTitular] = useState("Todos os perfis");
+  const [canalTitular, setCanalTitular] = useState("Todos os canais");
+  const [filtrosTitularesAbertos, setFiltrosTitularesAbertos] = useState(true);
+  const perfisTitulares = Array.from(new Set(holderStocks.map((h) => h.perfil))).sort();
+  const titularesFiltrados = holderStocks.filter((h) => {
+    if (perfilTitular !== "Todos os perfis" && h.perfil !== perfilTitular) return false;
+    if (canalTitular !== "Todos os canais" && h.canal !== canalTitular) return false;
+    const q = buscaTitular.trim().toLowerCase();
+    if (q && !`${h.titular} ${h.doc}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const activeFilterCountTitulares = [
+    buscaTitular.trim() !== "",
+    perfilTitular !== "Todos os perfis",
+    canalTitular !== "Todos os canais",
+  ].filter(Boolean).length;
+  function clearTitularesFilters() {
+    setBuscaTitular("");
+    setPerfilTitular("Todos os perfis");
+    setCanalTitular("Todos os canais");
+  }
   return (
     <>
       <section className="header">
         <h3>{role === "seapi" ? "Estoque da rede de estocadores" : "Meu estoque"}</h3>
         <div className="header-actions">
           {role === "seapi" ? (
-            <span className="head-badge">{holderStocks.length} titulares com estoque</span>
+            <span className="head-badge">
+              {titularesFiltrados.length === holderStocks.length
+                ? `${holderStocks.length} titulares com estoque`
+                : `${titularesFiltrados.length} de ${holderStocks.length} titulares`}
+            </span>
           ) : (
             <div className="segmented">
               <button className={mode === "range" ? "selected" : ""} onClick={() => setMode("range")}>
@@ -2999,13 +3031,71 @@ function StockPage({
         </form>
       )}
       {role === "seapi" && (
+        <form className="filters-card" onSubmit={(e) => e.preventDefault()}>
+          <div className="filters-header">
+            <button type="button" className="filters-toggle" onClick={() => setFiltrosTitularesAbertos((v) => !v)}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                <path d={filtrosTitularesAbertos ? "M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z" : "M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"}/>
+              </svg>
+              <span className="filters-title">Filtros</span>
+              {activeFilterCountTitulares > 0 && <span className="filter-count-badge">{activeFilterCountTitulares}</span>}
+            </button>
+            <div className="filters-header-actions">
+              <button type="button" className="btn-search">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                </svg>
+                Pesquisar
+              </button>
+              <button type="button" className="btn-clear" onClick={clearTitularesFilters}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                </svg>
+                Limpar
+              </button>
+            </div>
+          </div>
+          {filtrosTitularesAbertos && (
+            <div className="filters-body">
+              <div className="filter-row filter-row--full">
+                <div className="search-field filter-field">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                  </svg>
+                  <input
+                    placeholder="Buscar por titular ou CNPJ/CPF..."
+                    value={buscaTitular}
+                    onChange={(e) => setBuscaTitular(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="filter-row">
+                <select className="filter-field" value={perfilTitular} onChange={(e) => setPerfilTitular(e.target.value)}>
+                  <option>Todos os perfis</option>
+                  {perfisTitulares.map((p) => (
+                    <option key={p} value={p}>
+                      {p.split(" · ").map((parte) => labelPerfil(parte)).join(" · ")}
+                    </option>
+                  ))}
+                </select>
+                <select className="filter-field" value={canalTitular} onChange={(e) => setCanalTitular(e.target.value)}>
+                  <option value="Todos os canais">Todos os canais</option>
+                  <option value="NOVO">Ligado no novo</option>
+                  <option value="PORTAL">Portal Antigo</option>
+                </select>
+              </div>
+            </div>
+          )}
+        </form>
+      )}
+      {role === "seapi" && (
         <section className="panel">
           <div className="panel-head">
             <div>
               <h2>Titulares e seus estoques</h2>
               <p>Visão consolidada — clique em um titular para abrir a posição detalhada dele</p>
             </div>
-            <Badge tone="blue">{holderStocks.length} titulares</Badge>
+            <Badge tone="blue">{titularesFiltrados.length} titulares</Badge>
           </div>
           <div className="table-wrap">
             <table className="history-table">
@@ -3020,10 +3110,11 @@ function StockPage({
                 </tr>
               </thead>
               <tbody>
-                {holderStocks.map((h) => (
-                  <tr key={h.name} className={holder === h.select ? "expanded-row" : ""}>
+                {titularesFiltrados.map((h) => (
+                  <tr key={h.select} className={holder === h.select ? "expanded-row" : ""}>
                     <td>
                       <strong>{h.titular}</strong>
+                      <small style={{ display: "block", color: "#59697c" }}>{h.doc}</small>
                     </td>
                     <td>
                       {h.perfil
@@ -3061,6 +3152,15 @@ function StockPage({
                     </td>
                   </tr>
                 ))}
+                {titularesFiltrados.length === 0 && (
+                  <tr>
+                    <td colSpan={6}>
+                      <span className="busca-vazia">
+                        Nenhum titular para os filtros aplicados — limpe um filtro para ver a rede.
+                      </span>
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
