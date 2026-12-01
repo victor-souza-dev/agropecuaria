@@ -5750,6 +5750,7 @@ function EstocadoresPage({
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [ligar, setLigar] = useState<Estocador | null>(null);
   const [ligarPasso, setLigarPasso] = useState<1 | 2 | 3>(1);
+  const [ligarModo, setLigarModo] = useState<"AGENDAR" | "AGORA">("AGENDAR");
   const [ligarJanela, setLigarJanela] = useState("");
   const [ligarPre, setLigarPre] = useState<{ custodias: number; itens: number } | null>(null);
   const rows = holderList.filter((h) => {
@@ -5777,12 +5778,14 @@ function EstocadoresPage({
   function registraEventoLocal(nome: string, evento: string, detalhe?: string) {
     registraEventoEstocador(nome, evento, detalhe);
   }
-  // RN-013: fluxo guiado de ligação — agendar → inventário pré → ligar (com recontagem)
+  // RN-013/CR-023: ligação em dois caminhos — agendado (agendar → inventário pré → ligar,
+  // com recontagem) ou direto (Ligar agora — inventário inline na mesma transação)
   function abrirLigacao(est: Estocador) {
     const sugerida = new Date();
     sugerida.setDate(sugerida.getDate() + 3);
     setLigar(est);
     setLigarPasso(1);
+    setLigarModo("AGENDAR");
     setLigarJanela(sugerida.toISOString().slice(0, 10));
     setLigarPre(null);
   }
@@ -5792,6 +5795,13 @@ function EstocadoresPage({
   function confirmarLigacao() {
     if (!ligar) return;
     const pre = ligarPre ?? contagemAtor(ligar);
+    if (!ligarPre) {
+      registraEventoTransicao(
+        ligar.name,
+        "Inventário pré",
+        `inline na transação (caminho direto — CR-023) — ${pre.custodias} custódias · ${pre.itens} itens`,
+      );
+    }
     const pos = contagemAtor(ligar);
     const hoje = new Date().toLocaleDateString("pt-BR");
     if (pre.custodias === pos.custodias && pre.itens === pos.itens) {
@@ -6042,6 +6052,48 @@ function EstocadoresPage({
         >
           <div className="modal-body atend-modal">
             <div className="segmented atend-mode-toggle">
+              <button
+                className={ligarModo === "AGENDAR" ? "selected" : ""}
+                onClick={() => {
+                  setLigarModo("AGENDAR");
+                  setLigarPasso(1);
+                }}
+              >
+                Agendar janela
+              </button>
+              <button className={ligarModo === "AGORA" ? "selected" : ""} onClick={() => setLigarModo("AGORA")}>
+                Ligar agora (direto)
+              </button>
+            </div>
+            {ligarModo === "AGORA" && (
+              <>
+                <p className="modal-copy">
+                  A ligação acontece <strong>agora, nesta sessão</strong> — sem janela agendada.
+                  Use apenas com o ator ciente: ele para de operar no Portal Antigo no ato (o
+                  bloqueio é imediato pela leitura do estado — ADR-038). Mesmos guardas do fluxo
+                  agendado: pedidos em curso checados no ato, inventário + virada na{" "}
+                  <strong>mesma transação</strong>, divergência aborta a tentativa (CR-023).
+                </p>
+                <div className="allocation-note">
+                  <Icon name="box" />
+                  <div>
+                    <span>INVENTÁRIO INLINE — CONTAGEM ATUAL DO ESTADO ÚNICO</span>
+                    <strong>
+                      {contagemAtor(ligar).custodias} custódias abertas ·{" "}
+                      {contagemAtor(ligar).itens.toLocaleString("pt-BR")} brincos
+                    </strong>
+                  </div>
+                </div>
+                {contagemAtor(ligar).custodias === 0 && (
+                  <p className="modal-copy">
+                    Nenhuma custódia aberta — ligação trivial, sem conferência de volume.
+                  </p>
+                )}
+              </>
+            )}
+            {ligarModo === "AGENDAR" && (
+            <>
+            <div className="segmented atend-mode-toggle">
               <button className={ligarPasso === 1 ? "selected" : ""} onClick={() => setLigarPasso(1)}>
                 1 · Agendar
               </button>
@@ -6115,9 +6167,11 @@ function EstocadoresPage({
                 </div>
               </>
             )}
+            </>
+            )}
           </div>
           <div className="modal-actions">
-            {ligarPasso > 1 && (
+            {ligarModo === "AGENDAR" && ligarPasso > 1 && (
               <button className="btn secondary" onClick={() => setLigarPasso(ligarPasso === 3 ? 2 : 1)}>
                 Voltar
               </button>
@@ -6125,7 +6179,12 @@ function EstocadoresPage({
             <button className="btn secondary" onClick={() => { setLigar(null); setLigarPre(null); }}>
               Cancelar
             </button>
-            {ligarPasso === 1 && (
+            {ligarModo === "AGORA" && (
+              <button className="btn primary" onClick={confirmarLigacao}>
+                Ligar agora
+              </button>
+            )}
+            {ligarModo === "AGENDAR" && ligarPasso === 1 && (
               <button
                 className="btn primary"
                 disabled={!ligarJanela}
@@ -6141,7 +6200,7 @@ function EstocadoresPage({
                 Agendar janela
               </button>
             )}
-            {ligarPasso === 2 && (
+            {ligarModo === "AGENDAR" && ligarPasso === 2 && (
               <button
                 className="btn primary"
                 onClick={() => {
@@ -6158,7 +6217,7 @@ function EstocadoresPage({
                 Conferir contagem
               </button>
             )}
-            {ligarPasso === 3 && (
+            {ligarModo === "AGENDAR" && ligarPasso === 3 && (
               <button
                 className="btn primary"
                 disabled={!ligarPre}
