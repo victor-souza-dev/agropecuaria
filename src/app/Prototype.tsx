@@ -6035,7 +6035,7 @@ function EstocadoresPage({
                     className="btn secondary"
                     onClick={() =>
                       navigate(
-                        `/habilitacao/novo?modo=ATENDENTE&estocador=${encodeURIComponent(detalheAtual.name)}`,
+                        `/${role}/habilitacao/novo?modo=ATENDENTE&estocador=${encodeURIComponent(detalheAtual.name)}`,
                       )
                     }
                   >
