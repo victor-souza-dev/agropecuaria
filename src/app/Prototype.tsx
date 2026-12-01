@@ -7886,6 +7886,8 @@ function HabilitacaoNovoPage({
     { nome: "Comercial Rural Tradição Ltda.", doc: "12.345.678/0001-90", natureza: "PJ", cidade: "Bagé/RS" },
     { nome: "Agropecuária Campo Bom Ltda.", doc: "98.765.432/0001-10", natureza: "PJ", cidade: "Campo Bom/RS" },
     { nome: "Prefeitura Municipal de Dom Pedrito", doc: "87.123.456/0001-81", natureza: "PJ", cidade: "Dom Pedrito/RS" },
+    { nome: "Cooperativa Agropecuária Vale do Verde", doc: "45.678.912/0001-33", natureza: "PJ", cidade: "Frederico Westphalen/RS" },
+    { nome: "Fábrica de Brincos Oficiais RS Ltda.", doc: "33.222.111/0001-44", natureza: "PJ", cidade: "Porto Alegre/RS" },
     { nome: "Antônio Carlos Silveira", doc: "123.456.789-00", natureza: "PF", cidade: "Alegrete/RS" },
     { nome: "Maria Inês Ferreira", doc: "987.654.321-00", natureza: "PF", cidade: "Bagé/RS" },
   ];
@@ -7954,6 +7956,10 @@ function HabilitacaoNovoPage({
   const resultados = busca.trim()
     ? baseBusca.filter((p) => `${p.nome} ${p.doc}`.toLowerCase().includes(busca.trim().toLowerCase()))
     : [];
+  // RN-001/RN-012: todos os perfis, exceto Credenciado, são exclusivos de pessoa jurídica
+  // (Credenciado aceita PF e PJ — RN-001); PFs não aparecem para perfis de PJ
+  const perfilExigePJ = perfil !== "CREDENCIADO";
+  const resultadosCompat = perfilExigePJ ? resultados.filter((p) => p.natureza === "PJ") : resultados;
   const resultadosPJ = perfilLoja ? resultados.filter((p) => p.natureza === "PJ") : [];
   const resultadosPF = perfilLoja && buscaAtendente.trim()
     ? baseBusca.filter(
@@ -8033,11 +8039,13 @@ function HabilitacaoNovoPage({
             <span>PERFIL DE ESTOCADOR — PARA VER AS REGRAS, USE O "i"</span>
             <div className="perfil-regras-controles">
               <select value={perfil} onChange={(e) => setPerfil(e.target.value)}>
-                {perfis.map((p) => (
-                  <option key={p.code} value={p.code}>
-                    {p.label ?? labelPerfil(p.code)}
-                  </option>
-                ))}
+                {perfis
+                  .filter((p) => p.code !== "PRODUTOR")
+                  .map((p) => (
+                    <option key={p.code} value={p.code}>
+                      {p.label ?? labelPerfil(p.code)}
+                    </option>
+                  ))}
               </select>
               <button
                 type="button"
@@ -8049,6 +8057,10 @@ function HabilitacaoNovoPage({
               </button>
             </div>
           </label>
+          <p className="modal-copy" style={{ margin: "-6px 0 0", fontSize: 12 }}>
+            O perfil <strong>Produtor</strong> não é habilitado manualmente — nasce automaticamente
+            na primeira venda ao produtor (RN-013), com perfil travado na matriz de fluxo.
+          </p>
           {perfilLoja ? (
             <>
               {!agro ? (
@@ -8200,7 +8212,13 @@ function HabilitacaoNovoPage({
               {resultados.length === 0 && (
                 <span className="busca-vazia">Nenhum cadastro encontrado para "{busca}".</span>
               )}
-              {resultados.map((p) => (
+              {resultados.length > 0 && resultadosCompat.length === 0 && (
+                <span className="busca-vazia">
+                  O perfil {labelPerfil(perfil)} é exclusivo de pessoa jurídica — selecione um
+                  titular PJ.
+                </span>
+              )}
+              {resultadosCompat.map((p) => (
                 <button key={p.doc} className="resultado-item" onClick={() => escolherTitular(p)}>
                   <strong>{p.nome}</strong>
                   <span>
