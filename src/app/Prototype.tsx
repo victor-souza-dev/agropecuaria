@@ -5512,9 +5512,15 @@ export function EstocadorDetalhePage() {
             {est.doc} · {est.city} · {labelPerfil(est.perfil)}
           </p>
         </div>
-        <div className="header-actions">
+        <div className="header-actions" style={{ marginLeft: "auto" }}>
+          <Link
+            className="btn secondary"
+            to={`/${role}/habilitacao/estocador-auditoria?nome=${encodeURIComponent(est.name)}`}
+          >
+            <Icon name="history" size={15} /> Auditoria do estocador
+          </Link>
           {est.canal === "NOVO" && (
-            <button className="btn secondary" onClick={() => setRevertendo(true)}>
+            <button className="btn danger" onClick={() => setRevertendo(true)}>
               Reverter ligação
             </button>
           )}
@@ -5524,129 +5530,140 @@ export function EstocadorDetalhePage() {
         </div>
       </div>
 
-      <section className="panel tag-info-panel">
-        <div className="panel-head">
-          <div>
-            <h2>Detalhes do cadastro</h2>
-            <p>Identidade, canal de operação e proveniência do estocador</p>
-          </div>
-        </div>
-        <div className="tag-detail-list">
-          <dl>
-            <div>
-              <dt>Perfil de estocador</dt>
-              <dd>{labelPerfil(est.perfil)}</dd>
-            </div>
-            <div>
-              <dt>Canal de operação</dt>
-              <dd>
-                <Badge tone={est.canal === "NOVO" ? "blue" : "yellow"}>
-                  {est.canal === "NOVO" ? "Ligado no novo" : "Portal herdado"}
-                </Badge>
-              </dd>
-            </div>
-            <div>
-              <dt>Operação no portal</dt>
-              <dd>
-                <Badge tone={est.canal === "NOVO" ? "green" : "yellow"}>
-                  {est.canal === "NOVO" ? "Operando pelo novo" : "Opera pelo portal atual"}
-                </Badge>
-              </dd>
-            </div>
-            <div>
-              <dt>Proveniência do cadastro</dt>
-              <dd>{est.origem}</dd>
-            </div>
-            <div>
-              <dt>Operação no novo desde</dt>
-              <dd>{est.ligadoEm ?? "—"}</dd>
-            </div>
-            <div>
-              <dt>Natureza</dt>
-              <dd>{est.type === "PJ" ? "Pessoa jurídica" : "Pessoa física"}</dd>
-            </div>
-            <div>
-              <dt>Atendentes habilitados</dt>
-              <dd>
-                {est.type === "PJ"
-                  ? listaAtendentes.filter((a) => a.situacao === "ATIVO").length
-                  : "—"}
-              </dd>
-            </div>
-          </dl>
-        </div>
-      </section>
-
-      {est.type === "PJ" && est.canal === "NOVO" && (
-        <section className="panel tag-info-panel" id="painel-atendentes">
+      <div className="tag-detail-grid">
+        <section className="panel tag-info-panel custody-panel">
           <div className="panel-head">
             <div>
-              <h2>Atendentes</h2>
-              <span>Usuários autorizados a operar em nome da PJ</span>
+              <h2>Detalhes do cadastro</h2>
+              <p>Identidade, canal de operação e proveniência do estocador</p>
             </div>
-            <button
-              className="btn secondary"
-              onClick={() =>
-                navigate(
-                  `/habilitacao/novo?modo=ATENDENTE&estocador=${encodeURIComponent(est.name)}`,
-                )
-              }
-            >
-              <Icon name="plus" /> Habilitar atendente
-            </button>
+            <div className="stat-icon blue">
+              <Icon name="users" size={18} />
+            </div>
           </div>
-          {listaAtendentes.length === 0 ? (
-            <p className="modal-copy" style={{ padding: "0 20px 14px" }}>
-              Nenhum atendente habilitado — habilite o primeiro vínculo por CPF.
-            </p>
-          ) : (
-            <div className="attendants" style={{ padding: "0 20px 18px" }}>
-              {listaAtendentes.map((a) => (
-                <article key={a.cpf}>
-                  <div className="initials">{iniciaisNome(a.nome)}</div>
-                  <div>
-                    <strong>{a.nome}</strong>
-                    <span>CPF {a.cpf}</span>
-                    <small>{a.usuario}</small>
-                  </div>
-                  {a.situacao === "ATIVO" ? (
-                    desativando === a.cpf ? (
-                      <div className="chip-set">
-                        <button className="chip active" onClick={() => desativarAtendente(a.cpf)}>
-                          Confirmar
-                        </button>
-                        <button className="chip" onClick={() => setDesativando(null)}>
-                          Cancelar
-                        </button>
-                      </div>
-                    ) : (
-                      <button className="text-btn danger-link" onClick={() => setDesativando(a.cpf)}>
-                        Desativar
-                      </button>
-                    )
-                  ) : null}
-                  <Badge tone={a.situacao === "ATIVO" ? "green" : "neutral"}>
-                    {a.situacao === "ATIVO" ? "Ativo" : "Desativado"}
+          <div className="tag-detail-list">
+            <dl>
+              <div>
+                <dt>Perfil de estocador</dt>
+                <dd>{labelPerfil(est.perfil)}</dd>
+              </div>
+              <div>
+                <dt>Canal de operação</dt>
+                <dd>
+                  <Badge tone={est.canal === "NOVO" ? "blue" : "yellow"}>
+                    {est.canal === "NOVO" ? "Ligado no novo" : "Portal herdado"}
                   </Badge>
-                </article>
-              ))}
-            </div>
-          )}
+                </dd>
+              </div>
+              <div>
+                <dt>Operação no portal</dt>
+                <dd>
+                  <Badge tone={est.canal === "NOVO" ? "green" : "yellow"}>
+                    {est.canal === "NOVO" ? "Operando pelo novo" : "Opera pelo portal atual"}
+                  </Badge>
+                </dd>
+              </div>
+              <div>
+                <dt>Proveniência do cadastro</dt>
+                <dd>{est.origem}</dd>
+              </div>
+              <div>
+                <dt>Operação no novo desde</dt>
+                <dd>{est.ligadoEm ?? "—"}</dd>
+              </div>
+              <div>
+                <dt>Natureza</dt>
+                <dd>{est.type === "PJ" ? "Pessoa jurídica" : "Pessoa física"}</dd>
+              </div>
+              <div>
+                <dt>Atendentes habilitados</dt>
+                <dd>
+                  {est.type === "PJ"
+                    ? listaAtendentes.filter((a) => a.situacao === "ATIVO").length
+                    : "—"}
+                </dd>
+              </div>
+            </dl>
+          </div>
         </section>
-      )}
+
+        {est.type === "PJ" && est.canal === "NOVO" && (
+          <section className="panel tag-info-panel atendentes-painel" id="painel-atendentes">
+            <div className="panel-head">
+              <div>
+                <h2>Atendentes</h2>
+                <span>Usuários autorizados a operar em nome da PJ</span>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <div className="stat-icon green">
+                  <Icon name="users" size={18} />
+                </div>
+                <button
+                  className="btn secondary"
+                  onClick={() =>
+                    navigate(
+                      `/habilitacao/novo?modo=ATENDENTE&estocador=${encodeURIComponent(est.name)}`,
+                    )
+                  }
+                >
+                  <Icon name="plus" /> Habilitar atendente
+                </button>
+              </div>
+            </div>
+            {listaAtendentes.length === 0 ? (
+              <p className="modal-copy" style={{ padding: "0 20px 14px" }}>
+                Nenhum atendente habilitado — habilite o primeiro vínculo por CPF.
+              </p>
+            ) : (
+              <div className="attendants">
+                {listaAtendentes.map((a) => (
+                  <article key={a.cpf}>
+                    <div className="initials">{iniciaisNome(a.nome)}</div>
+                    <div>
+                      <strong>{a.nome}</strong>
+                      <span>CPF {a.cpf}</span>
+                      <small>{a.usuario}</small>
+                    </div>
+                    {a.situacao === "ATIVO" ? (
+                      desativando === a.cpf ? (
+                        <div className="chip-set">
+                          <button className="chip active" onClick={() => desativarAtendente(a.cpf)}>
+                            Confirmar
+                          </button>
+                          <button className="chip" onClick={() => setDesativando(null)}>
+                            Cancelar
+                          </button>
+                        </div>
+                      ) : (
+                        <button className="text-btn danger-link" onClick={() => setDesativando(a.cpf)}>
+                          Desativar
+                        </button>
+                      )
+                    ) : null}
+                    <Badge tone={a.situacao === "ATIVO" ? "green" : "neutral"}>
+                      {a.situacao === "ATIVO" ? "Ativo" : "Desativado"}
+                    </Badge>
+                  </article>
+                ))}
+              </div>
+            )}
+            <p className="modal-copy" style={{ padding: "0 20px 18px" }}>
+              A desativação é lógica — a pessoa permanece no cadastro; para vincular, use
+              Habilitar atendente.
+            </p>
+          </section>
+        )}
+      </div>
+
       {est.canal === "HERDADO" && (
-        <p className="modal-copy" style={{ padding: "0 4px 8px" }}>
-          Titular operando no Portal atual — use <strong>Reverter ligação</strong> apenas se o
-          canal precisar voltar; para habilitar o acesso a um canal herdado, use{" "}
-          <strong>Ligar no novo</strong> na listagem de estocadores.
-        </p>
+        <div className="dash-note">
+          <span>
+            Titular operando no Portal atual — use <strong>Reverter ligação</strong> apenas se o
+            canal precisar voltar; para habilitar o acesso a um canal herdado, use{" "}
+            <strong>Ligar no novo</strong> na listagem de estocadores.
+          </span>
+        </div>
       )}
-      <Link
-        className="btn secondary audit-link"
-        to={`/${role}/habilitacao/estocador-auditoria?nome=${encodeURIComponent(est.name)}`}
-      >
-        <Icon name="history" size={15} /> Ver auditoria completa do estocador
-      </Link>
     </>
   );
 }
