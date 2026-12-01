@@ -7767,7 +7767,7 @@ function AtendenteVinculoPage({
             <Icon name="users" size={18} />
           </div>
         </div>
-        <div className="modal-body form-grid" style={{ flex: 1 }}>
+        <div className="modal-body form-grid" style={{ flex: 1, alignContent: "start" }}>
           <label className="wide">
             <span>BUSCAR PESSOA FÍSICA POR CPF OU NOME *</span>
             <div className="autocomplete-box">
