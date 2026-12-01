@@ -7883,12 +7883,12 @@ function HabilitacaoNovoPage({
   const modoAtendente = searchParams.get("modo") === "ATENDENTE";
   const estocadorNome = searchParams.get("estocador");
   const baseBusca = [
-    { nome: "Comercial Rural Tradição Ltda.", doc: "12.345.678/0001-90", natureza: "PJ", cidade: "Bagé/RS", tipos: ["LOJA_AGROPECUARIA", "CREDENCIADO"] },
-    { nome: "Agropecuária Campo Bom Ltda.", doc: "98.765.432/0001-10", natureza: "PJ", cidade: "Campo Bom/RS", tipos: ["LOJA_AGROPECUARIA", "CREDENCIADO"] },
+    { nome: "Comercial Rural Tradição Ltda.", doc: "12.345.678/0001-90", natureza: "PJ", cidade: "Bagé/RS", tipos: ["LOJA_AGROPECUARIA"] },
+    { nome: "Agropecuária Campo Bom Ltda.", doc: "98.765.432/0001-10", natureza: "PJ", cidade: "Campo Bom/RS", tipos: ["LOJA_AGROPECUARIA"] },
     { nome: "Prefeitura Municipal de Dom Pedrito", doc: "87.123.456/0001-81", natureza: "PJ", cidade: "Dom Pedrito/RS", tipos: ["PREFEITURA"] },
     { nome: "Cooperativa Agropecuária Vale do Verde", doc: "45.678.912/0001-33", natureza: "PJ", cidade: "Frederico Westphalen/RS", tipos: ["COOPERATIVA_LEITE"] },
     { nome: "Fábrica de Brincos Oficiais RS Ltda.", doc: "33.222.111/0001-44", natureza: "PJ", cidade: "Porto Alegre/RS", tipos: ["FABRICA"] },
-    { nome: "Fazenda Boa Vista Agropecuária Ltda.", doc: "51.999.888/0001-77", natureza: "PJ", cidade: "Uruguaiana/RS", tipos: ["PRODUTOR", "CREDENCIADO"] },
+    { nome: "Fazenda Boa Vista Agropecuária Ltda.", doc: "51.999.888/0001-77", natureza: "PJ", cidade: "Uruguaiana/RS", tipos: ["PRODUTOR"] },
     { nome: "Antônio Carlos Silveira", doc: "123.456.789-00", natureza: "PF", cidade: "Alegrete/RS", tipos: ["CREDENCIADO", "PRODUTOR"] },
     { nome: "Maria Inês Ferreira", doc: "987.654.321-00", natureza: "PF", cidade: "Bagé/RS", tipos: ["CREDENCIADO", "PRODUTOR"] },
   ];
@@ -8062,11 +8062,13 @@ function HabilitacaoNovoPage({
               </button>
             </div>
           </label>
-          <p className="modal-copy" style={{ margin: "-6px 0 0", fontSize: 12 }}>
-            O perfil <strong>Produtor</strong> também nasce automaticamente na primeira venda ao
-            produtor (RN-013) — o cadastro manual pela SEAPI antecipa o produtor que ainda não
-            comprou (ex.: destino de uma transferência entre produtores — RN-030).
-          </p>
+          {perfil === "PRODUTOR" && (
+            <p className="modal-copy" style={{ margin: "-6px 0 0", fontSize: 12 }}>
+              O perfil <strong>Produtor</strong> também nasce automaticamente na primeira venda ao
+              produtor (RN-013) — o cadastro manual pela SEAPI antecipa o produtor que ainda não
+              comprou (ex.: destino de uma transferência entre produtores — RN-030).
+            </p>
+          )}
           {perfilLoja ? (
             <>
               {!agro ? (
