@@ -5899,7 +5899,7 @@ function EstocadoresPage({
                         Ligar no novo
                       </button>
                     )}
-                    <button className="text-btn" onClick={() => navigate(`/habilitacao/estocador/${encodeURIComponent(h.name)}`)}>
+                    <button className="text-btn" onClick={() => navigate(`/${role}/habilitacao/estocador/${encodeURIComponent(h.name)}`)}>
                       Detalhes
                     </button>
                   </div>
@@ -5955,7 +5955,7 @@ function EstocadoresPage({
                         Ligar no novo
                       </button>
                     )}
-                    <button className="text-btn" onClick={() => navigate(`/habilitacao/estocador/${encodeURIComponent(h.name)}`)}>
+                    <button className="text-btn" onClick={() => navigate(`/${role}/habilitacao/estocador/${encodeURIComponent(h.name)}`)}>
                       Detalhes
                     </button>
                   </div>
