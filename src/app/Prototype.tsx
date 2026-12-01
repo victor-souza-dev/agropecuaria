@@ -7832,9 +7832,9 @@ function AtendenteVinculoPage({
               <Icon name="users" />
               <div>
                 <span>PESSOA SELECIONADA NA BASE DO PORTAL</span>
-                <strong>
-                  {selecionada.nome} · CPF {selecionada.cpf} · {selecionada.cidade}
-                </strong>
+                <strong>{selecionada.nome}</strong>
+                <small>CPF {selecionada.cpf}</small>
+                <small>{selecionada.cidade}</small>
               </div>
               <Badge tone="green">Encontrada na base do portal</Badge>
             </div>
