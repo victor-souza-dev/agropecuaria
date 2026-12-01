@@ -7145,3 +7145,44 @@ button.filter-select .chev {
   font-size: 12px;
   color: #6b7280;
 }
+
+/* Estilos de numeração (RN-022) — exemplo de como fica a numeração */
+.estilo-numero {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.estilo-numero-completo {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace;
+  font-size: 12.5px;
+  letter-spacing: 0.4px;
+  color: #2f4259;
+}
+.estilo-numero-partes {
+  font-size: 9px;
+  color: #8792a0;
+}
+.estilo-numero-partes b {
+  color: #2f4259;
+  font-weight: 600;
+}
+.estilo-numero-preview {
+  display: flex;
+  gap: 4px;
+  align-items: baseline;
+  margin-top: 4px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace;
+  font-size: 12px;
+}
+.estilo-numero-preview span {
+  color: #2f4259;
+}
+.estilo-numero-preview span.dim {
+  color: #c3ccd6;
+}
+.estilo-preview-hint {
+  display: block;
+  margin-top: 2px;
+  font-size: 9px;
+  color: #8792a0;
+}

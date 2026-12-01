@@ -77,6 +77,19 @@ type PrototypeContext = {
   setProducaoFabrica: React.Dispatch<
     React.SetStateAction<{ pronto: number; produzidoSemNum: number; numeracaoConcedida: number }>
   >;
+  estilos: EstiloNumeracao[];
+  setEstilos: React.Dispatch<React.SetStateAction<EstiloNumeracao[]>>;
+  estocadores: Estocador[];
+  setEstocadores: React.Dispatch<React.SetStateAction<Estocador[]>>;
+  trilhaTransicao: EventoTransicao[];
+  registraEventoTransicao: (
+    ator: string,
+    evento: EventoTransicao["evento"],
+    contagens: string,
+    motivo?: string,
+  ) => void;
+  pedidosFabrica: PedidoFabrica[];
+  setPedidosFabrica: React.Dispatch<React.SetStateAction<PedidoFabrica[]>>;
 };
 
 type NumSolicitacao = {
@@ -149,7 +162,7 @@ type RequestRecord = {
   quantity: number;
   status: "Pendente" | "Atendida" | "Recusada";
   updatedAt: string;
-  tipoBrinco?: "INTERNACIONAL" | "SISBOV";
+  tipoBrinco?: string;
 };
 
 type PedidoSda = {
@@ -159,7 +172,7 @@ type PedidoSda = {
   atendente: string | null;
   tipo: string;
   qtd: number;
-  tipoBrinco: "INTERNACIONAL" | "SISBOV";
+  tipoBrinco: string;
   situacao: "SOLICITADO" | "ENVIADO" | "CONCLUIDO" | "RECUSADO";
   data: string;
   mov: string | null;
@@ -167,6 +180,156 @@ type PedidoSda = {
   aprovador: "SEAPI" | "DESTINO";
   motivo: string | null;
 };
+
+// RN-022 (ADR-037): dicionário de estilos de numeração — governa os valores válidos de tipo do brinco
+// Cada estilo carrega o PREFIXO (3 dígitos, único) que redige a numeração de todo brinco emitido nele
+type EstiloNumeracao = {
+  codigo: string;
+  descricao: string;
+  prefixo: string;
+  teto: string;
+  digitos: number;
+  situacao: "ATIVO" | "ESGOTADO";
+};
+
+const estilosSeed: EstiloNumeracao[] = [
+  { codigo: "INTERNACIONAL", descricao: "Internacional (076)", prefixo: "076", teto: "15 dígitos", digitos: 15, situacao: "ATIVO" },
+  { codigo: "SISBOV", descricao: "Nacional · SISBOV (105)", prefixo: "105", teto: "14 dígitos", digitos: 14, situacao: "ATIVO" },
+];
+
+// Rótulo do tipo do brinco pelo dicionário de estilos — fallback para os códigos legados
+function labelTipoBrinco(tipo: string, estilos: EstiloNumeracao[]): string {
+  const estilo = estilos.find((e) => e.codigo === tipo);
+  if (estilo) return estilo.descricao;
+  if (tipo === "SISBOV") return "Nacional · SISBOV";
+  if (tipo === "INTERNACIONAL") return "Internacional";
+  return tipo;
+}
+
+// RN-022 (ADR-037 emendado): exemplo determinístico de numeração do estilo —
+// prefixo (3) + estabelecimento (7 — constante do protótipo) + sequência exemplo
+function exemploNumeracao(prefixo: string, digitos: number, codigo?: string) {
+  const estabelecimento =
+    codigo === "SISBOV" ? "4300570" : codigo === "INTERNACIONAL" ? "2100773" : "0000000";
+  const seqLen = Math.max(1, digitos - 10);
+  const seq = "0".repeat(seqLen - 1) + "1";
+  return { prefixo, estabelecimento, seq, completo: prefixo + estabelecimento + seq };
+}
+
+// RN-003 (CR-016/CR-017): pedido da fábrica com origem e ciclo de produção
+type PedidoFabrica = {
+  id: number;
+  store: string;
+  city: string;
+  origem: "LOJA" | "SEAPI";
+  tipo: string;
+  qty: number;
+  date: string;
+  situacao: "PENDENTE" | "EM_PRODUCAO" | "ENVIADO" | "CONCLUIDO" | "RECUSADO";
+  motivoRecusa?: string;
+  destinoSede: boolean;
+};
+
+const pedidosFabricaSeed: PedidoFabrica[] = [
+  {
+    id: 47,
+    store: "Agropecuária Pampa Sul Ltda.",
+    city: "Pelotas/RS",
+    origem: "LOJA",
+    tipo: "INTERNACIONAL",
+    qty: 240,
+    date: "12/06/2025",
+    situacao: "PENDENTE",
+    destinoSede: false,
+  },
+  {
+    id: 46,
+    store: "Cooperativa Campos de Cima",
+    city: "Vacaria/RS",
+    origem: "LOJA",
+    tipo: "SISBOV",
+    qty: 500,
+    date: "11/06/2025",
+    situacao: "EM_PRODUCAO",
+    destinoSede: false,
+  },
+  {
+    id: 48,
+    store: "Prefeitura Municipal de Bagé",
+    city: "Bagé/RS",
+    origem: "SEAPI",
+    tipo: "SISBOV",
+    qty: 380,
+    date: "18/06/2025",
+    situacao: "PENDENTE",
+    destinoSede: false,
+  },
+  {
+    id: 45,
+    store: "Estoque central SDA",
+    city: "Porto Alegre/RS",
+    origem: "SEAPI",
+    tipo: "INTERNACIONAL",
+    qty: 380,
+    date: "10/06/2025",
+    situacao: "PENDENTE",
+    destinoSede: true,
+  },
+  {
+    id: 42,
+    store: "Casa Rural Missões Ltda.",
+    city: "Santo Ângelo/RS",
+    origem: "LOJA",
+    tipo: "INTERNACIONAL",
+    qty: 120,
+    date: "08/06/2025",
+    situacao: "ENVIADO",
+    destinoSede: false,
+  },
+  {
+    id: 40,
+    store: "Cooperativa Campos de Cima",
+    city: "Vacaria/RS",
+    origem: "LOJA",
+    tipo: "SISBOV",
+    qty: 300,
+    date: "02/06/2025",
+    situacao: "CONCLUIDO",
+    destinoSede: false,
+  },
+];
+
+// RN-013 (ADR-038): trilha de transição por ator — append-only no produto, lista no protótipo
+type EventoTransicao = {
+  id: number;
+  ator: string;
+  evento: "Agendamento" | "Inventário pré" | "Ligação" | "Verificação" | "Reversão";
+  executor: string;
+  contagens: string;
+  data: string;
+  motivo?: string;
+};
+
+let transicaoSeq = 0;
+function eventoTransicao(
+  ator: string,
+  evento: EventoTransicao["evento"],
+  contagens: string,
+  data: string,
+  motivo?: string,
+): EventoTransicao {
+  transicaoSeq += 1;
+  return { id: transicaoSeq, ator, evento, executor: "seapi.transicao", contagens, data, motivo };
+}
+
+const trilhaTransicaoSeed: EventoTransicao[] = [
+  eventoTransicao("Paulo Renato Dornelles", "Ligação", "0 custódias · 0 itens — ligação direta", "18/06/2025"),
+  eventoTransicao("Antônio Carlos Silveira", "Ligação", "2 custódias · 120 itens", "02/06/2025"),
+  eventoTransicao("Agropecuária Pampa Sul Ltda.", "Verificação", "6 custódias · 473 itens — idêntica ao inventário", "02/03/2025"),
+  eventoTransicao("Agropecuária Pampa Sul Ltda.", "Ligação", "6 custódias · 473 itens", "02/03/2025"),
+  eventoTransicao("Agropecuária Pampa Sul Ltda.", "Inventário pré", "6 custódias · 473 itens", "28/02/2025"),
+  eventoTransicao("Agropecuária Pampa Sul Ltda.", "Agendamento", "janela em 02/03/2025", "25/02/2025"),
+];
 
 function pedidosSdaSeed(): PedidoSda[] {
   return [
@@ -526,11 +689,12 @@ const faixaPieces: Record<string, { titular: string; s1: string; s2: string; qty
 };
 
 const numberingRanges = [
+  // Semântica de prefixo (ADR-037): SISBOV → números 105... · INTERNACIONAL → números 076...
   { start: "105430057001001", end: "105430057001500", qty: 500, tipo: "SISBOV", origem: "Interna", situacao: "Distribuída", destino: "Brinco Sul Indústria", dataCadastro: "18/01/2024", fonteInterna: true, criadoPor: "Régua do programa (herdada)", modoGeracao: "Herdada" },
-  { start: "076210077200001", end: "076210077210000", qty: 10000, tipo: "SISBOV", origem: "Interna", situacao: "Em distribuição", destino: "Identifica Brasil S.A.", dataCadastro: "02/03/2025", fonteInterna: true, criadoPor: "Geração automática — reposição de estoque", modoGeracao: "Automática" },
-  { start: "076210077220001", end: "076210077226000", qty: 6000, tipo: "SISBOV", origem: "Interna", situacao: "Em distribuição", destino: "Prefeitura Municipal de Bagé", dataCadastro: "05/05/2025", fonteInterna: true, criadoPor: "Ana R. Farias — SEAPI", modoGeracao: "Manual" },
-  { start: "105430057000001", end: "105430057006000", qty: 6000, tipo: "INTERNACIONAL", origem: "PNIB", situacao: "Em distribuição", destino: "Depósito central SEAPI", dataCadastro: "01/06/2025", fonteInterna: false, criadoPor: "Geração automática — PNIB", modoGeracao: "Automática" },
-  { start: "105430057010001", end: "105430057014000", qty: 4000, tipo: "INTERNACIONAL", origem: "Interna", situacao: "Disponível", destino: null, dataCadastro: "12/06/2025", fonteInterna: true, criadoPor: "Carlos M. Duarte — SEAPI", modoGeracao: "Manual" },
+  { start: "076210077200001", end: "076210077210000", qty: 10000, tipo: "INTERNACIONAL", origem: "Interna", situacao: "Em distribuição", destino: "Identifica Brasil S.A.", dataCadastro: "02/03/2025", fonteInterna: true, criadoPor: "Geração automática — reposição de estoque", modoGeracao: "Automática" },
+  { start: "076210077220001", end: "076210077226000", qty: 6000, tipo: "INTERNACIONAL", origem: "Interna", situacao: "Em distribuição", destino: "Prefeitura Municipal de Bagé", dataCadastro: "05/05/2025", fonteInterna: true, criadoPor: "Ana R. Farias — SEAPI", modoGeracao: "Manual" },
+  { start: "105430057000001", end: "105430057006000", qty: 6000, tipo: "SISBOV", origem: "Interna", situacao: "Em distribuição", destino: "Depósito central SEAPI", dataCadastro: "01/06/2025", fonteInterna: true, criadoPor: "Geração automática — reposição de estoque", modoGeracao: "Automática" },
+  { start: "105430057010001", end: "105430057014000", qty: 4000, tipo: "SISBOV", origem: "Interna", situacao: "Disponível", destino: null, dataCadastro: "12/06/2025", fonteInterna: true, criadoPor: "Carlos M. Duarte — SEAPI", modoGeracao: "Manual" },
 ];
 
 const initialMoves = [
@@ -974,7 +1138,8 @@ export default function Prototype() {
       pathSegments[2] === "novo" ||
       pathSegments[2] === "regras" ||
       pathSegments[2] === "auditoria" ||
-      pathSegments[2] === "estocador-auditoria");
+      pathSegments[2] === "estocador-auditoria" ||
+      pathSegments[2] === "adesao");
   const isEstoqueTitularPage =
     page === "estoque" &&
     pathSegments.length === 3 &&
@@ -1050,6 +1215,10 @@ export default function Prototype() {
     produzidoSemNum: 0,
     numeracaoConcedida: 200,
   });
+  const [estilos, setEstilos] = useState<EstiloNumeracao[]>(estilosSeed);
+  const [estocadores, setEstocadores] = useState<Estocador[]>(estocadoresBase);
+  const [trilhaTransicao, setTrilhaTransicao] = useState<EventoTransicao[]>(trilhaTransicaoSeed);
+  const [pedidosFabrica, setPedidosFabrica] = useState<PedidoFabrica[]>(pedidosFabricaSeed);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const currentRole = roles.find((r) => r.id === role)!;
@@ -1285,6 +1454,23 @@ export default function Prototype() {
               setNumSolicitacoes,
               producaoFabrica,
               setProducaoFabrica,
+              estilos,
+              setEstilos,
+              estocadores,
+              setEstocadores,
+              trilhaTransicao,
+              registraEventoTransicao: (
+                ator: string,
+                evento: EventoTransicao["evento"],
+                contagens: string,
+                motivo?: string,
+              ) =>
+                setTrilhaTransicao((current) => [
+                  eventoTransicao(ator, evento, contagens, new Date().toLocaleDateString("pt-BR"), motivo),
+                  ...current,
+                ]),
+              pedidosFabrica,
+              setPedidosFabrica,
               perfis,
               setPerfis,
               regras,
@@ -1310,7 +1496,7 @@ export default function Prototype() {
                     ...(current[nome] ?? []),
                   ],
                 })),
-              createRequest: (quantity: number, factory: string, tipoBrinco?: "INTERNACIONAL" | "SISBOV") => {
+              createRequest: (quantity: number, factory: string, tipoBrinco?: string) => {
                 setRequests((current) => {
                   const nextId = String(
                     Math.max(...current.map((request) => Number(request.id))) + 1,
@@ -1482,12 +1668,23 @@ export function ModulePage({ page }: { page: Page }) {
             auditoriaEstocadores={context.auditoriaEstocadores}
           />
         );
+      if (sub === "adesao")
+        return (
+          <AdesaoTransicaoPage
+            role={context.role}
+            estocadores={context.estocadores}
+            trilhaTransicao={context.trilhaTransicao}
+          />
+        );
       return (
         <EstocadoresPage
           notify={context.notify}
           role={context.role}
+          estocadores={context.estocadores}
+          setEstocadores={context.setEstocadores}
           auditoriaEstocadores={context.auditoriaEstocadores}
           registraEventoEstocador={context.registraEventoEstocador}
+          registraEventoTransicao={context.registraEventoTransicao}
         />
       );
     }
@@ -1510,6 +1707,9 @@ export function ModulePage({ page }: { page: Page }) {
           setGuardaVolume={context.setGuardaVolume}
           anomaliasVolume={context.anomaliasVolume}
           mediaPedidosAtor={context.mediaPedidosAtor}
+          estilos={context.estilos}
+          setPedidosFabrica={context.setPedidosFabrica}
+          pedidosFabrica={context.pedidosFabrica}
         />
       );
     case "pedidos-sda-novo":
@@ -1519,13 +1719,21 @@ export function ModulePage({ page }: { page: Page }) {
           role={context.role}
           pedidos={context.pedidosSda}
           setPedidos={context.setPedidosSda}
+          estilos={context.estilos}
         />
       );
     case "numeracao":
       if (isNumeracaoDashboard) {
         return <NumberingDashboard role={context.role} />;
       }
-      return <NumberingPage notify={context.notify} role={context.role} />;
+      return (
+        <NumberingPage
+          notify={context.notify}
+          role={context.role}
+          estilos={context.estilos}
+          setEstilos={context.setEstilos}
+        />
+      );
     case "automacoes": {
       const sub = window.location.pathname.split("/").pop();
       if (sub === "auditoria")
@@ -1539,6 +1747,7 @@ export function ModulePage({ page }: { page: Page }) {
         <AutomacoesPage
           notify={context.notify}
           role={context.role}
+          estilos={context.estilos}
           auditoriaAutomacoes={context.auditoriaAutomacoes}
           registraEventoAutomacao={context.registraEventoAutomacao}
         />
@@ -1549,6 +1758,9 @@ export function ModulePage({ page }: { page: Page }) {
         <FactoryPage
           notify={context.notify}
           role={context.role}
+          estilos={context.estilos}
+          pedidosFabrica={context.pedidosFabrica}
+          setPedidosFabrica={context.setPedidosFabrica}
           numSolicitacoes={context.numSolicitacoes}
           setNumSolicitacoes={context.setNumSolicitacoes}
           producaoFabrica={context.producaoFabrica}
@@ -1570,6 +1782,7 @@ export function ModulePage({ page }: { page: Page }) {
         <RequestPage
           role={context.role}
           requests={context.requests}
+          estilos={context.estilos}
           onCreate={context.createRequest}
         />
       );
@@ -2323,7 +2536,7 @@ export function RangeDetailPage() {
           </div>
           <p>
             {range.qty.toLocaleString("pt-BR")} brincos &middot;{" "}
-            {range.tipo === "SISBOV" ? "Nacional · SISBOV" : "Internacional"} &middot;{" "}
+            {labelTipoBrinco(range.tipo, context.estilos)} &middot;{" "}
             {range.origem === "PNIB" ? "Autorizado pelo PNIB" : "Faixa interna SDA"}
           </p>
         </div>
@@ -2360,7 +2573,7 @@ export function RangeDetailPage() {
               </div>
               <div>
                 <dt>Tipo</dt>
-                <dd>{range.tipo === "SISBOV" ? "Nacional · SISBOV" : "Internacional"}</dd>
+                <dd>{labelTipoBrinco(range.tipo, context.estilos)}</dd>
               </div>
               <div>
                 <dt>Origem</dt>
@@ -2501,7 +2714,7 @@ export function RangeDetailPage() {
                   Gerada por {range.criadoPor}
                   {range.modoGeracao !== "Herdada" && ` (${range.modoGeracao.toLowerCase()})`} ·{" "}
                   {range.qty.toLocaleString("pt-BR")} brincos &middot;{" "}
-                  {range.tipo === "SISBOV" ? "Nacional · SISBOV" : "Internacional"}
+                  {labelTipoBrinco(range.tipo, context.estilos)}
                 </p>
               </div>
               <div className="dot"></div>
@@ -4922,6 +5135,15 @@ const perfilLabel: Record<string, string> = {
 function labelPerfil(code: string) {
   return perfilLabel[code] ?? code;
 }
+
+// RN-013: contagem de custódias/itens do ator no estado único (mock — pedaços por titular)
+function contagemEstoqueAtor(nome: string): { custodias: number; itens: number } {
+  const primeiraPalavra = nome.split(" ")[0];
+  const pecas = Object.values(faixaPieces)
+    .flat()
+    .filter((p) => p.titular.split(" ")[0] === primeiraPalavra);
+  return { custodias: pecas.length, itens: pecas.reduce((n, p) => n + p.qty, 0) };
+}
 const perfilMovimentos = ["Abastecimento", "Venda", "Transferência", "Devolução", "Perda", "Saída interna", "Estorno"];
 
 type RegraFluxo = {
@@ -5116,15 +5338,27 @@ function InfoTip({ texto }: { texto: string }) {
 function EstocadoresPage({
   notify,
   role,
+  estocadores,
+  setEstocadores,
   auditoriaEstocadores,
   registraEventoEstocador,
+  registraEventoTransicao,
 }: {
   notify: (m: string) => void;
   role: Role;
+  estocadores: Estocador[];
+  setEstocadores: React.Dispatch<React.SetStateAction<Estocador[]>>;
   auditoriaEstocadores: Record<string, RegistroAuditoria[]>;
   registraEventoEstocador: (nome: string, evento: string, detalhe?: string) => void;
+  registraEventoTransicao: (
+    ator: string,
+    evento: EventoTransicao["evento"],
+    contagens: string,
+    motivo?: string,
+  ) => void;
 }) {
-  const [holderList, setHolderList] = useState<Estocador[]>(estocadoresBase);
+  const holderList = estocadores;
+  const setHolderList = setEstocadores;
   const [searchH, setSearchH] = useState("");
   const [filterPerfilH, setFilterPerfilH] = useState("Todos os perfis");
   const [filterCanalH, setFilterCanalH] = useState("Todos os canais");
@@ -5132,6 +5366,11 @@ function EstocadoresPage({
   const [filtersExpanded, setFiltersExpanded] = useState(true);
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [ligar, setLigar] = useState<Estocador | null>(null);
+  const [ligarPasso, setLigarPasso] = useState<1 | 2 | 3>(1);
+  const [ligarJanela, setLigarJanela] = useState("");
+  const [ligarPre, setLigarPre] = useState<{ custodias: number; itens: number } | null>(null);
+  const [revertendo, setRevertendo] = useState<Estocador | null>(null);
+  const [motivoReversao, setMotivoReversao] = useState("");
   const [detalheNome, setDetalheNome] = useState<string | null>(null);
   const detalheAtual = detalheNome ? holderList.find((h) => h.name === detalheNome) ?? null : null;
   const rows = holderList.filter((h) => {
@@ -5159,14 +5398,63 @@ function EstocadoresPage({
   function registraEventoLocal(nome: string, evento: string, detalhe?: string) {
     registraEventoEstocador(nome, evento, detalhe);
   }
-  function ligarNoNovo(est: Estocador) {
+  // RN-013: fluxo guiado de ligação — agendar → inventário pré → ligar (com recontagem)
+  function abrirLigacao(est: Estocador) {
+    const sugerida = new Date();
+    sugerida.setDate(sugerida.getDate() + 3);
+    setLigar(est);
+    setLigarPasso(1);
+    setLigarJanela(sugerida.toISOString().slice(0, 10));
+    setLigarPre(null);
+  }
+  function contagemAtor(est: Estocador) {
+    return contagemEstoqueAtor(est.name);
+  }
+  function confirmarLigacao() {
+    if (!ligar) return;
+    const pre = ligarPre ?? contagemAtor(ligar);
+    const pos = contagemAtor(ligar);
     const hoje = new Date().toLocaleDateString("pt-BR");
-    setHolderList((prev) =>
-      prev.map((x) => (x.name === est.name ? { ...x, canal: "NOVO", ligadoEm: hoje } : x)),
-    );
-    registraEventoLocal(est.name, "Ligado no novo", "acesso no Portal herdado bloqueado");
+    if (pre.custodias === pos.custodias && pre.itens === pos.itens) {
+      setHolderList((prev) =>
+        prev.map((x) => (x.name === ligar.name ? { ...x, canal: "NOVO", ligadoEm: hoje } : x)),
+      );
+      registraEventoTransicao(ligar.name, "Ligação", `${pos.custodias} custódias · ${pos.itens} itens`);
+      registraEventoTransicao(
+        ligar.name,
+        "Verificação",
+        `${pos.custodias} custódias · ${pos.itens} itens — idêntica ao inventário`,
+      );
+      registraEventoLocal(ligar.name, "Ligado no novo", "acesso no Portal herdado bloqueado");
+      notify("Ligado ao novo — contagem conferida, nada migrou.");
+    } else {
+      registraEventoTransicao(
+        ligar.name,
+        "Verificação",
+        `divergência: ${pre.custodias}/${pre.itens} no pré × ${pos.custodias}/${pos.itens} no pós — ligação revertida`,
+      );
+      notify("Divergência na recontagem — ligação revertida, o ator segue no portal atual.");
+    }
     setLigar(null);
-    notify(`${est.name} ligado no novo — acesso no Portal herdado bloqueado.`);
+    setLigarPre(null);
+  }
+  function reverterAtor() {
+    if (!revertendo || !motivoReversao.trim()) return;
+    setHolderList((prev) =>
+      prev.map((x) =>
+        x.name === revertendo.name ? { ...x, canal: "HERDADO", ligadoEm: null } : x,
+      ),
+    );
+    registraEventoTransicao(
+      revertendo.name,
+      "Reversão",
+      `${contagemAtor(revertendo).custodias} custódias · ${contagemAtor(revertendo).itens} itens — nada migrou`,
+      motivoReversao.trim(),
+    );
+    registraEventoLocal(revertendo.name, "Reversão de canal", motivoReversao.trim());
+    notify("Estado nunca foi tocado — nenhuma custódia migrou; o ator volta a operar no portal atual.");
+    setRevertendo(null);
+    setMotivoReversao("");
   }
   function toggleAtivo(est: Estocador) {
     setHolderList((prev) =>
@@ -5187,6 +5475,12 @@ function EstocadoresPage({
       <section className="header">
         <h3>Estocadores habilitados</h3>
         <div className="header-actions">
+          <Link className="text-btn muted-action chart-btn" to={`/${role}/habilitacao/adesao`}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+            </svg>
+            Acompanhamento da Adesão
+          </Link>
           <Link className="text-btn muted-action chart-btn" to={`/${role}/habilitacao/dashboard`}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/>
@@ -5316,8 +5610,13 @@ function EstocadoresPage({
                 <td className="td-actions">
                   <div className="action-cell">
                     {h.canal === "HERDADO" && (
-                      <button className="text-btn" onClick={() => setLigar(h)}>
+                      <button className="text-btn" onClick={() => abrirLigacao(h)}>
                         Ligar no novo
+                      </button>
+                    )}
+                    {h.canal === "NOVO" && (
+                      <button className="text-btn" onClick={() => setRevertendo(h)}>
+                        Reverter
                       </button>
                     )}
                     <button className="text-btn" onClick={() => setDetalheNome(h.name)}>
@@ -5372,8 +5671,13 @@ function EstocadoresPage({
                   </div>
                   <div className="grid-card-tag grid-card-tag--num">
                     {h.canal === "HERDADO" && (
-                      <button className="text-btn" onClick={() => setLigar(h)}>
+                      <button className="text-btn" onClick={() => abrirLigacao(h)}>
                         Ligar no novo
+                      </button>
+                    )}
+                    {h.canal === "NOVO" && (
+                      <button className="text-btn" onClick={() => setRevertendo(h)}>
+                        Reverter
                       </button>
                     )}
                     <button className="text-btn" onClick={() => setDetalheNome(h.name)}>
@@ -5394,37 +5698,176 @@ function EstocadoresPage({
         <ModalShell
           title="Ligar titular no novo"
           subtitle={`${ligar.name} · ${ligar.doc}`}
-          onClose={() => setLigar(null)}
+          onClose={() => {
+            setLigar(null);
+            setLigarPre(null);
+          }}
         >
-          <div className="modal-body">
-            <p className="modal-copy">
-              O titular passa a operar neste sistema e o acesso operacional no Portal herdado é
-              bloqueado no mesmo ato (ligação por ator). O estoque é o{" "}
-              <strong>mesmo estado</strong>: nada é migrado ou duplicado.
-            </p>
-            <p className="modal-copy">
-              O perfil e as regras de fluxo vinculados ao titular passam a valer no novo
-              sem retrabalho.
-            </p>
+          <div className="modal-body atend-modal">
+            <div className="segmented atend-mode-toggle">
+              <button className={ligarPasso === 1 ? "selected" : ""} onClick={() => setLigarPasso(1)}>
+                1 · Agendar
+              </button>
+              <button className={ligarPasso === 2 ? "selected" : ""} onClick={() => setLigarPasso(2)}>
+                2 · Inventário pré
+              </button>
+              <button className={ligarPasso === 3 ? "selected" : ""} onClick={() => setLigarPasso(3)}>
+                3 · Ligar
+              </button>
+            </div>
+            {ligarPasso === 1 && (
+              <>
+                <p className="modal-copy">
+                  Agende a janela de ligação — na data marcada, o ator para de operar no portal
+                  atual para o inventário e a virada. O estoque é o{" "}
+                  <strong>mesmo estado</strong>: nada é migrado ou duplicado.
+                </p>
+                <label className="scan-input">
+                  <span>DATA DA JANELA</span>
+                  <div>
+                    <input
+                      type="date"
+                      value={ligarJanela}
+                      onChange={(e) => setLigarJanela(e.target.value)}
+                    />
+                  </div>
+                </label>
+              </>
+            )}
+            {ligarPasso === 2 && (
+              <>
+                <p className="modal-copy">
+                  Inventário prévio do estoque do ator no estado único — a contagem que será
+                  conferida na ligação.
+                </p>
+                <div className="allocation-note">
+                  <Icon name="box" />
+                  <div>
+                    <span>CONTAGEM DO ESTADO ÚNICO</span>
+                    <strong>
+                      {contagemAtor(ligar).custodias} custódias abertas ·{" "}
+                      {contagemAtor(ligar).itens.toLocaleString("pt-BR")} brincos
+                    </strong>
+                  </div>
+                </div>
+                {contagemAtor(ligar).custodias === 0 && (
+                  <p className="modal-copy">
+                    Nenhuma custódia aberta — a ligação é direta, sem conferência de volume.
+                  </p>
+                )}
+              </>
+            )}
+            {ligarPasso === 3 && (
+              <>
+                <p className="modal-copy">
+                  A ligação opera o ator exclusivamente pelo novo e bloqueia o portal atual (o
+                  bloqueio é por leitura do estado do ator). A contagem é{" "}
+                  <strong>recontada automaticamente</strong> no mesmo ato: idêntica ao
+                  inventário pré, nada migrou; divergente, a ligação é revertida.
+                </p>
+                <div className="allocation-note">
+                  <Icon name="check" />
+                  <div>
+                    <span>INVENTÁRIO PRÉ REGISTRADO</span>
+                    <strong>
+                      {ligarPre
+                        ? `${ligarPre.custodias} custódias · ${ligarPre.itens.toLocaleString("pt-BR")} itens`
+                        : "sem inventário registrado"}
+                    </strong>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
           <div className="modal-actions">
-            <button className="btn secondary" onClick={() => setLigar(null)}>
+            {ligarPasso > 1 && (
+              <button className="btn secondary" onClick={() => setLigarPasso(ligarPasso === 3 ? 2 : 1)}>
+                Voltar
+              </button>
+            )}
+            <button className="btn secondary" onClick={() => { setLigar(null); setLigarPre(null); }}>
               Cancelar
             </button>
-            <button
-              className="btn primary"
-              onClick={() => {
-                const hoje = new Date().toLocaleDateString("pt-BR");
-                setHolderList((prev) =>
-                  prev.map((x) =>
-                    x.name === ligar.name ? { ...x, canal: "NOVO", ligadoEm: hoje } : x,
-                  ),
-                );
-                setLigar(null);
-                notify(`${ligar.name} ligado no novo — acesso no Portal herdado bloqueado.`);
-              }}
-            >
-              Confirmar ligação
+            {ligarPasso === 1 && (
+              <button
+                className="btn primary"
+                disabled={!ligarJanela}
+                onClick={() => {
+                  registraEventoTransicao(
+                    ligar.name,
+                    "Agendamento",
+                    `janela em ${ligarJanela.split("-").reverse().join("/")}`,
+                  );
+                  setLigarPasso(2);
+                }}
+              >
+                Agendar janela
+              </button>
+            )}
+            {ligarPasso === 2 && (
+              <button
+                className="btn primary"
+                onClick={() => {
+                  const c = contagemAtor(ligar);
+                  setLigarPre(c);
+                  registraEventoTransicao(
+                    ligar.name,
+                    "Inventário pré",
+                    `${c.custodias} custódias · ${c.itens.toLocaleString("pt-BR")} itens`,
+                  );
+                  setLigarPasso(3);
+                }}
+              >
+                Conferir contagem
+              </button>
+            )}
+            {ligarPasso === 3 && (
+              <button
+                className="btn primary"
+                disabled={!ligarPre}
+                title={ligarPre ? undefined : "Confira a contagem antes de ligar"}
+                onClick={confirmarLigacao}
+              >
+                Confirmar ligação
+              </button>
+            )}
+          </div>
+        </ModalShell>
+      )}
+      {revertendo && (
+        <ModalShell
+          title={`Reverter ligação — ${revertendo.name}`}
+          subtitle="O ator volta a operar pelo portal atual. O motivo é obrigatório e fica na trilha de transição."
+          onClose={() => {
+            setRevertendo(null);
+            setMotivoReversao("");
+          }}
+        >
+          <div className="modal-body atend-modal">
+            <div className="atend-warn">
+              <Icon name="alert" size={14} />
+              <span>
+                A reversão é segura por construção: o <strong>estado nunca foi tocado</strong> —
+                nenhuma custódia migrou, então nada precisa migrar de volta.
+              </span>
+            </div>
+            <label className="scan-input">
+              <span>MOTIVO DA REVERSÃO</span>
+              <div className="textarea-box">
+                <textarea
+                  value={motivoReversao}
+                  onChange={(e) => setMotivoReversao(e.target.value)}
+                  placeholder="Ex.: instabilidade reportada pelo atendente na operação do novo"
+                />
+              </div>
+            </label>
+          </div>
+          <div className="modal-actions">
+            <button className="btn secondary" onClick={() => { setRevertendo(null); setMotivoReversao(""); }}>
+              Cancelar
+            </button>
+            <button className="btn primary" disabled={!motivoReversao.trim()} onClick={reverterAtor}>
+              Confirmar reversão
             </button>
           </div>
         </ModalShell>
@@ -5451,6 +5894,14 @@ function EstocadoresPage({
                   </dd>
                 </div>
                 <div>
+                  <dt>Operação no portal</dt>
+                  <dd>
+                    <Badge tone={detalheAtual.canal === "NOVO" ? "green" : "yellow"}>
+                      {detalheAtual.canal === "NOVO" ? "Operando pelo novo" : "Opera pelo portal atual"}
+                    </Badge>
+                  </dd>
+                </div>
+                <div>
                   <dt>Proveniência do cadastro</dt>
                   <dd>{detalheAtual.origem}</dd>
                 </div>
@@ -5470,9 +5921,9 @@ function EstocadoresPage({
             </div>
             {detalheAtual.canal === "HERDADO" && (
               <p className="modal-copy">
-                Titular operando no Portal herdado — use <strong>Ligar no novo</strong> na listagem
-                para habilitar o acesso aqui e bloquear lá. O estoque é o mesmo estado,
-                nada é migrado.
+                Titular operando no Portal atual — use <strong>Ligar no novo</strong> na listagem
+                para abrir o fluxo guiado (agendamento, inventário pré e ligação com recontagem).
+                O estoque é o mesmo estado, nada é migrado.
               </p>
             )}
             {detalheAtual.type === "PJ" && detalheAtual.canal === "NOVO" && (
@@ -5525,12 +5976,191 @@ function EstocadoresPage({
             <button className="btn secondary" onClick={() => setDetalheNome(null)}>
               Fechar
             </button>
+            {detalheAtual.canal === "NOVO" && (
+              <button
+                className="btn secondary"
+                onClick={() => {
+                  setDetalheNome(null);
+                  setRevertendo(detalheAtual);
+                  setMotivoReversao("");
+                }}
+              >
+                Reverter ligação
+              </button>
+            )}
             <button className="btn primary" onClick={() => toggleAtivo(detalheAtual)}>
               {detalheAtual.active ? "Suspender estocador" : "Reativar estocador"}
             </button>
           </div>
         </ModalShell>
       )}
+    </div>
+  );
+}
+
+// RN-013 (ADR-038): painel de acompanhamento da adoção — censo, progresso e trilha de transição
+function AdesaoTransicaoPage({
+  role,
+  estocadores,
+  trilhaTransicao,
+}: {
+  role: Role;
+  estocadores: Estocador[];
+  trilhaTransicao: EventoTransicao[];
+}) {
+  const total = estocadores.length;
+  const ligados = estocadores.filter((e) => e.canal === "NOVO").length;
+  const pct = total > 0 ? Math.round((ligados / total) * 100) : 0;
+  const todosLigados = total > 0 && ligados === total;
+  const censos = Object.entries(
+    estocadores.reduce<Record<string, { ligados: number; total: number }>>((acc, est) => {
+      const chave = labelPerfil(est.perfil);
+      acc[chave] ??= { ligados: 0, total: 0 };
+      acc[chave].total += 1;
+      if (est.canal === "NOVO") acc[chave].ligados += 1;
+      return acc;
+    }, {}),
+  );
+  return (
+    <div className="page-container">
+      <section className="header">
+        <h3>Acompanhamento da Adesão</h3>
+        <div className="header-actions">
+          <Link className="btn secondary voltar-pill" to={`/${role}/habilitacao`}>
+            ← Voltar
+          </Link>
+        </div>
+      </section>
+      <div className="dash-note">
+        <span>
+          Transição por ligação de ator sobre o estado único: o estoque é o mesmo, nada migra.
+          O bloqueio do portal atual é por leitura da situação do ator — ligado no novo significa
+          <strong> operando exclusivamente pelo novo</strong>.
+        </span>
+      </div>
+      <div className="dash-grid">
+        <article className={`proj-card ${todosLigados ? "" : ""}`}>
+          <div className="proj-head">
+            <h2>Progresso da adoção</h2>
+            <span className="proj-pill">{pct}% ligados</span>
+          </div>
+          <div className="proj-value">
+            {ligados} <small>de {total}</small>
+          </div>
+          <div className="proj-sub">
+            estocadores ligados no novo — censo consolidado dos cadastros habilitados.
+          </div>
+          <div className="proj-track">
+            <span className="proj-fill" style={{ width: `${Math.max(2, pct)}%` }} />
+          </div>
+          {todosLigados ? (
+            <div className="atend-warn" style={{ marginTop: 12, borderColor: "#4BA044" }}>
+              <Icon name="check" size={14} />
+              <span>
+                <strong>Condição de fim atingida</strong> — todos os atores estão ligados: o módulo
+                de brincos do portal atual pode ser desativado.
+              </span>
+            </div>
+          ) : (
+            <div className="proj-meta">
+              Fase de convivência — os atores não ligados continuam operando pelo portal atual.
+            </div>
+          )}
+        </article>
+        <section className="panel">
+          <div className="panel-head">
+            <div>
+              <h2>Censo por tipo de estocador</h2>
+              <p>Ligados no novo × não ligados, por perfil de estocador</p>
+            </div>
+            <span className="head-badge">{total} estocadores</span>
+          </div>
+          <div className="hbar-list">
+            {censos.map(([perfil, c]) => {
+              const p = c.total > 0 ? Math.round((c.ligados / c.total) * 100) : 0;
+              return (
+                <div className="hbar-row creator" key={perfil}>
+                  <span className="hbar-name" title={perfil}>
+                    {perfil}
+                    <small>
+                      {c.ligados}/{c.total} ligados ·{" "}
+                      {c.ligados === c.total ? "Operando pelo novo" : "há atores no portal atual"}
+                    </small>
+                  </span>
+                  <div className="hbar-track">
+                    <span
+                      className="hbar-fill"
+                      style={{ width: `${Math.max(2, p)}%`, background: p === 100 ? "#4BA044" : "#1565c0" }}
+                    />
+                  </div>
+                  <span className="hbar-value">{p}%</span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+      <section className="panel dash-mt">
+        <div className="panel-head">
+          <div>
+            <h2>Trilha de eventos da transição</h2>
+            <p>
+              Registro imutável do ciclo por ator — agendamento, inventário pré, ligação,
+              verificação e reversão
+            </p>
+          </div>
+          <span className="head-badge">{trilhaTransicao.length} eventos</span>
+        </div>
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Ator</th>
+                <th>Situação</th>
+                <th>Evento</th>
+                <th>Executor</th>
+                <th>Contagens</th>
+                <th>Data</th>
+              </tr>
+            </thead>
+            <tbody>
+              {trilhaTransicao.map((ev) => {
+                const est = estocadores.find((e) => e.name === ev.ator);
+                const ligado = est ? est.canal === "NOVO" : true;
+                return (
+                  <tr key={ev.id}>
+                    <td>
+                      <strong>{ev.ator}</strong>
+                    </td>
+                    <td>
+                      <Badge tone={ligado ? "blue" : "yellow"}>
+                        {ligado ? "Operando pelo novo" : "Opera pelo portal atual"}
+                      </Badge>
+                    </td>
+                    <td>
+                      {ev.evento}
+                      {ev.motivo && (
+                        <span className="aging-note" style={{ display: "block" }}>
+                          Motivo: {ev.motivo}
+                        </span>
+                      )}
+                    </td>
+                    <td>{ev.executor}</td>
+                    <td>{ev.contagens}</td>
+                    <td>{ev.data}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div className="panel-foot">
+          <span>
+            A trilha é append-only — cada evento da janela de ligação fica registrado com
+            executor, contagens e motivo de reversão quando houver.
+          </span>
+        </div>
+      </section>
     </div>
   );
 }
@@ -7978,14 +8608,32 @@ function EstocadoresDashboard({
   );
 }
 
-function NumberingPage({ notify, role }: { notify: (m: string) => void; role: Role }) {
+function NumberingPage({
+  notify,
+  role,
+  estilos,
+  setEstilos,
+}: {
+  notify: (m: string) => void;
+  role: Role;
+  estilos: EstiloNumeracao[];
+  setEstilos: React.Dispatch<React.SetStateAction<EstiloNumeracao[]>>;
+}) {
   const [ranges, setRanges] = useState(numberingRanges);
-  const [dialog, setDialog] = useState<"pnib" | "interna" | "distribute" | null>(null);
+  const [dialog, setDialog] = useState<"pnib" | "interna" | "distribute" | "estilo" | null>(null);
+  const [abaNum, setAbaNum] = useState<"faixas" | "estilos">("faixas");
+  const [estiloCodigo, setEstiloCodigo] = useState("");
+  const [estiloDescricao, setEstiloDescricao] = useState("");
+  const [estiloPrefixo, setEstiloPrefixo] = useState("");
+  const [estiloTeto, setEstiloTeto] = useState("15 dígitos");
+  const [estiloDigitos, setEstiloDigitos] = useState(15);
+  const [estiloErro, setEstiloErro] = useState("");
+  const [internaErro, setInternaErro] = useState("");
   const [distribuir, setDistribuir] = useState<(typeof numberingRanges)[number] | null>(null);
   const [distQty, setDistQty] = useState("");
   const [distErro, setDistErro] = useState("");
   const [distDestino, setDistDestino] = useState("Identifica Brasil S.A. — Fábrica");
-  const [internaTipo, setInternaTipo] = useState<"SISBOV" | "INTERNACIONAL">("SISBOV");
+  const [internaTipo, setInternaTipo] = useState<string>("SISBOV");
   const [internaQtd, setInternaQtd] = useState(1000);
   const [searchNum, setSearchNum] = useState("");
   const [filterOrigem, setFilterOrigem] = useState("Todas as origens");
@@ -8021,11 +8669,95 @@ function NumberingPage({ notify, role }: { notify: (m: string) => void; role: Ro
     return r.qty - distribuidos;
   }
 
+  // RN-022: consumo do estilo = brincos restantes na régua daquele estilo (faixas por tipo)
+  function consumoEstilo(codigo: string) {
+    const doEstilo = ranges.filter((r) => r.tipo === codigo);
+    return { faixas: doEstilo.length, brincos: doEstilo.reduce((n, r) => n + r.qty, 0) };
+  }
+  // Estilo esgotado: estado do dicionário (marcado automaticamente ao exceder o teto — RN-022-2;
+  // reativação manual quando o espaço é ampliado)
+  function criarEstilo() {
+    const codigo = estiloCodigo.trim().toUpperCase();
+    const prefixo = estiloPrefixo.trim();
+    if (!codigo) {
+      setEstiloErro("Informe o código do estilo.");
+      return;
+    }
+    if (!/^\d{3}$/.test(prefixo)) {
+      setEstiloErro("Informe o prefixo com exatamente 3 dígitos.");
+      return;
+    }
+    if (estilos.some((e) => e.codigo === codigo)) {
+      setEstiloErro("Já existe um estilo com este código.");
+      notify("Já existe um estilo com este código.");
+      return;
+    }
+    if (estilos.some((e) => e.prefixo === prefixo)) {
+      setEstiloErro("Já existe um estilo com este prefixo.");
+      notify("Já existe um estilo com este prefixo.");
+      return;
+    }
+    setEstilos((prev) => [
+      ...prev,
+      {
+        codigo,
+        descricao: estiloDescricao.trim() || codigo,
+        prefixo,
+        teto: estiloTeto.trim() || `${estiloDigitos} dígitos`,
+        digitos: estiloDigitos,
+        situacao: "ATIVO",
+      },
+    ]);
+    notify(`Estilo "${codigo}" criado com o prefixo ${prefixo} e ativo — já pode ser usado nos formulários.`);
+    setDialog(null);
+    setEstiloCodigo("");
+    setEstiloDescricao("");
+    setEstiloPrefixo("");
+    setEstiloTeto("15 dígitos");
+    setEstiloDigitos(15);
+    setEstiloErro("");
+  }
+  function reativarEstilo(estilo: EstiloNumeracao) {
+    setEstilos((prev) =>
+      prev.map((e) => (e.codigo === estilo.codigo ? { ...e, situacao: "ATIVO" } : e)),
+    );
+    notify(`Estilo "${estilo.codigo}" reativado — o espaço foi ampliado ou novas faixas entraram na régua.`);
+  }
+
   function gerarFaixaInterna() {
+    const estilo = estilos.find((e) => e.codigo === internaTipo);
+    if (!estilo) {
+      setInternaErro("Selecione um estilo de numeração válido.");
+      return;
+    }
+    if (estilo.situacao === "ESGOTADO") {
+      setInternaErro(
+        `O estilo ${estilo.descricao} está esgotado — crie um novo estilo de numeração para continuar gerando faixas.`,
+      );
+      notify("Estilo esgotado — crie um novo estilo de numeração.");
+      return;
+    }
+    // Guarda de teto (RN-022): a faixa nova não pode exceder o teto teórico do estilo —
+    // excedendo, o estilo é marcado como Esgotado no dicionário
+    const capacidade = Math.min(Number.MAX_SAFE_INTEGER, 10 ** estilo.digitos);
+    const consumo = consumoEstilo(estilo.codigo).brincos;
+    if (consumo + internaQtd > capacidade) {
+      setEstilos((prev) =>
+        prev.map((e) => (e.codigo === estilo.codigo ? { ...e, situacao: "ESGOTADO" } : e)),
+      );
+      setInternaErro(
+        `A faixa excede o teto teórico do estilo ${estilo.descricao} — restam apenas ${Math.max(0, capacidade - consumo).toLocaleString("pt-BR")} números no espaço. O estilo foi marcado como Esgotado — crie um novo estilo de numeração.`,
+      );
+      notify("A faixa excede o teto teórico do estilo escolhido — estilo marcado como Esgotado; crie um novo estilo de numeração.");
+      return;
+    }
     const hoje = new Date().toLocaleDateString("pt-BR");
     // Deriva o próximo contador do tipo: pega o maior end existente
     const doTipo = ranges.filter((r) => r.tipo === internaTipo);
-    const prefix = internaTipo === "SISBOV" ? "10543" : "07621";
+    // Prefixo do estilo redige o início do número (ADR-037): SISBOV 105…, Internacional 076…
+    const prefix =
+      estilo.prefixo +
+      (estilo.codigo === "SISBOV" ? "43" : estilo.codigo === "INTERNACIONAL" ? "21" : "000");
     let nextStart = 0;
     if (doTipo.length > 0) {
       const maxEnd = Math.max(...doTipo.map((r) => parseInt(r.end.slice(-6), 10)));
@@ -8049,8 +8781,11 @@ function NumberingPage({ notify, role }: { notify: (m: string) => void; role: Ro
       modoGeracao: "Manual",
     };
     setRanges((prev) => [...prev, nova]);
-    notify(`Faixa INTERNA gerada automaticamente pelo pool — ${internaQtd} brincos ${internaTipo === "SISBOV" ? "Nacional · SISBOV" : "Internacional"} (${formatTag(nova.start)} a ${formatTag(nova.end)}).`);
+    notify(
+      `Faixa INTERNA gerada automaticamente pelo pool — ${internaQtd.toLocaleString("pt-BR")} brincos ${labelTipoBrinco(internaTipo, estilos)} (${formatTag(nova.start)} a ${formatTag(nova.end)}).`,
+    );
     setDialog(null);
+    setInternaErro("");
   }
 
   const rows = ranges.filter((r) => {
@@ -8117,6 +8852,24 @@ function NumberingPage({ notify, role }: { notify: (m: string) => void; role: Ro
           </div>
         </div>
       </section>
+
+      <div className="dash-tabs">
+        <button
+          className={`dash-tab ${abaNum === "faixas" ? "active" : ""}`}
+          onClick={() => setAbaNum("faixas")}
+        >
+          Faixas de numeração
+        </button>
+        <button
+          className={`dash-tab ${abaNum === "estilos" ? "active" : ""}`}
+          onClick={() => setAbaNum("estilos")}
+        >
+          Estilos de numeração ({estilos.length})
+        </button>
+      </div>
+
+      {abaNum === "faixas" && (
+      <>
 
       <form className="filters-card" onSubmit={(e) => e.preventDefault()}>
         <div className="filters-header">
@@ -8223,7 +8976,7 @@ function NumberingPage({ notify, role }: { notify: (m: string) => void; role: Ro
                   <td>{r.qty.toLocaleString("pt-BR")}</td>
                   <td>
                     <Badge tone={r.tipo === "SISBOV" ? "green" : "purple"}>
-                      {r.tipo === "SISBOV" ? "Nacional · SISBOV" : "Internacional"}
+                      {labelTipoBrinco(r.tipo, estilos)}
                     </Badge>
                   </td>
                   <td>
@@ -8262,7 +9015,7 @@ function NumberingPage({ notify, role }: { notify: (m: string) => void; role: Ro
               <div className="grid-card-body">
                 <div className="grid-card-header">
                   <span className="categoria-badge" style={{ background: r.tipo === "SISBOV" ? "#e8f5e9" : "#f3e5f5", color: r.tipo === "SISBOV" ? "#2e7d32" : "#7b1fa2" }}>
-                    {r.tipo === "SISBOV" ? "NACIONAL · SISBOV" : "INTERNACIONAL"}
+                    {labelTipoBrinco(r.tipo, estilos).toUpperCase()}
                   </span>
                   <Link className="grid-card-btn" to={`/${role}/numeracao/${r.start}`}>
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -8312,6 +9065,110 @@ function NumberingPage({ notify, role }: { notify: (m: string) => void; role: Ro
           ))}
         </div>
       )}
+      </>
+      )}
+
+      {abaNum === "estilos" && (
+        <section className="panel">
+          <div className="panel-head">
+            <div>
+              <h2>Estilos de numeração</h2>
+              <p>
+                Dicionário que governa os tipos de brinco aceitos nos formulários — novo estilo
+                entra por configuração, sem alterar os brincos já emitidos
+              </p>
+            </div>
+            <button
+              className="btn small primary"
+              onClick={() => {
+                setEstiloErro("");
+                setDialog("estilo");
+              }}
+            >
+              <Icon name="plus" size={14} /> Criar novo estilo
+            </button>
+          </div>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Código</th>
+                  <th>Descrição</th>
+                  <th>Prefixo</th>
+                  <th>Como fica a numeração</th>
+                  <th>Teto teórico</th>
+                  <th>Situação</th>
+                  <th>Faixas na régua</th>
+                  <th className="th-actions">Ações</th>
+                </tr>
+              </thead>
+              <tbody>
+                {estilos.map((e) => {
+                  const consumo = consumoEstilo(e.codigo);
+                  return (
+                    <tr key={e.codigo}>
+                      <td>
+                        <strong>{e.codigo}</strong>
+                      </td>
+                      <td>{e.descricao}</td>
+                      <td>
+                        <strong>{e.prefixo}</strong>
+                      </td>
+                      <td>
+                        {(() => {
+                          const ex = exemploNumeracao(e.prefixo, e.digitos, e.codigo);
+                          return (
+                            <div className="estilo-numero">
+                              <span className="estilo-numero-completo">{ex.completo}</span>
+                              <span className="estilo-numero-partes">
+                                <b>{ex.prefixo}</b> prefixo · <b>{ex.estabelecimento}</b>{" "}
+                                estabelecimento · <b>{ex.seq}</b> sequência
+                              </span>
+                            </div>
+                          );
+                        })()}
+                      </td>
+                      <td>
+                        {e.teto} · {e.digitos} posições
+                      </td>
+                      <td>
+                        <Badge tone={e.situacao === "ATIVO" ? "green" : "red"}>
+                          {e.situacao === "ATIVO" ? "Ativo" : "Esgotado"}
+                        </Badge>
+                        {consumo.brincos === 0 && e.situacao === "ATIVO" && (
+                          <span className="proveniencia-tag">sem faixas na régua</span>
+                        )}
+                      </td>
+                      <td>
+                        {consumo.faixas > 0
+                          ? `${consumo.brincos.toLocaleString("pt-BR")} brincos · ${consumo.faixas} faixa${consumo.faixas > 1 ? "s" : ""}`
+                          : "Sem faixas disponíveis na régua"}
+                      </td>
+                      <td className="td-actions">
+                        <div className="action-cell">
+                          {e.situacao === "ESGOTADO" && (
+                            <button className="text-btn" onClick={() => reativarEstilo(e)}>
+                              Reativar
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="panel-foot">
+            <span>
+              O prefixo (3 dígitos, único) redige a numeração de todo brinco emitido no estilo —
+              novo estilo é novo prefixo autorizado pelo PNIB/MAPA. O estilo fica Esgotado quando
+              as faixas da sua régua se esgotam ou o teto teórico é atingido — nesse caso, crie um
+              novo estilo de numeração; a reativação manual serve quando o espaço é ampliado.
+            </span>
+          </div>
+        </section>
+      )}
       {dialog === "pnib" && (
         <ModalShell
           title="Solicitar faixas ao PNIB"
@@ -8344,17 +9201,28 @@ function NumberingPage({ notify, role }: { notify: (m: string) => void; role: Ro
         <ModalShell
           title="Gerar faixa interna"
           subtitle="O sistema aloca o próximo intervalo livre do pool sequencial — sem digitação de números."
-          onClose={() => setDialog(null)}
+          onClose={() => {
+            setDialog(null);
+            setInternaErro("");
+          }}
         >
           <div className="modal-body form-grid">
             <label>
               <span>TIPO DO BRINCO</span>
               <select
                 value={internaTipo}
-                onChange={(e) => setInternaTipo(e.target.value as "SISBOV" | "INTERNACIONAL")}
+                onChange={(e) => {
+                  setInternaTipo(e.target.value);
+                  setInternaErro("");
+                }}
               >
-                <option value="SISBOV">Nacional · SISBOV (105)</option>
-                <option value="INTERNACIONAL">Internacional (076)</option>
+                {estilos
+                  .filter((e) => e.situacao === "ATIVO")
+                  .map((e) => (
+                    <option key={e.codigo} value={e.codigo}>
+                      {e.descricao}
+                    </option>
+                  ))}
               </select>
             </label>
             <label>
@@ -8364,16 +9232,112 @@ function NumberingPage({ notify, role }: { notify: (m: string) => void; role: Ro
                 min={1}
                 max={50000}
                 value={internaQtd}
-                onChange={(e) => setInternaQtd(Number(e.target.value))}
+                onChange={(e) => {
+                  setInternaQtd(Number(e.target.value));
+                  setInternaErro("");
+                }}
               />
             </label>
+            {internaErro && <span className="field-error wide">{internaErro}</span>}
           </div>
           <div className="modal-actions">
-            <button className="btn secondary" onClick={() => setDialog(null)}>
+            <button className="btn secondary" onClick={() => { setDialog(null); setInternaErro(""); }}>
               Cancelar
             </button>
             <button className="btn primary" onClick={gerarFaixaInterna}>
               Gerar faixa do pool
+            </button>
+          </div>
+        </ModalShell>
+      )}
+      {dialog === "estilo" && (
+        <ModalShell
+          title="Criar novo estilo de numeração"
+          subtitle="Novo estilo é novo prefixo autorizado pelo PNIB/MAPA — o estilo passa a valer imediatamente nos formulários de solicitação, faixa interna, pedidos e automações."
+          onClose={() => {
+            setDialog(null);
+            setEstiloErro("");
+          }}
+        >
+          <div className="modal-body form-grid">
+            <label>
+              <span>CÓDIGO *</span>
+              <input
+                value={estiloCodigo}
+                placeholder="Ex.: EUROPEU"
+                onChange={(e) => {
+                  setEstiloCodigo(e.target.value);
+                  setEstiloErro("");
+                }}
+              />
+              {estiloErro && <span className="field-error">{estiloErro}</span>}
+            </label>
+            <label>
+              <span>DESCRIÇÃO</span>
+              <input
+                value={estiloDescricao}
+                placeholder="Ex.: Brinco Europeu (089)"
+                onChange={(e) => setEstiloDescricao(e.target.value)}
+              />
+            </label>
+            <label>
+              <span>PREFIXO (3 DÍGITOS) *</span>
+              <input
+                value={estiloPrefixo}
+                placeholder="Ex.: 089"
+                maxLength={3}
+                inputMode="numeric"
+                onChange={(e) => {
+                  setEstiloPrefixo(e.target.value.replace(/\D/g, "").slice(0, 3));
+                  setEstiloErro("");
+                }}
+              />
+              {(() => {
+                const seqLen = Math.max(1, estiloDigitos - 10);
+                const seq = "0".repeat(seqLen - 1) + "1";
+                const incompleto = estiloPrefixo.length < 3;
+                const pad = estiloPrefixo.padEnd(3, "_");
+                return (
+                  <>
+                    <div className="estilo-numero-preview">
+                      <span className={incompleto ? "dim" : ""}>{pad}</span>
+                      <span className={incompleto ? "dim" : ""}>2100773</span>
+                      <span className={incompleto ? "dim" : ""}>{seq}</span>
+                    </div>
+                    <small className="estilo-preview-hint">
+                      {incompleto
+                        ? "Como fica a numeração — complete os 3 dígitos do prefixo"
+                        : `Como fica a numeração: ${estiloPrefixo}2100773${seq} (prefixo · estabelecimento · sequência)`}
+                    </small>
+                  </>
+                );
+              })()}
+            </label>
+            <label>
+              <span>TETO TEÓRICO</span>
+              <input
+                value={estiloTeto}
+                placeholder="Ex.: 15 dígitos"
+                onChange={(e) => setEstiloTeto(e.target.value)}
+              />
+            </label>
+            <label>
+              <span>Nº DE DÍGITOS *</span>
+              <input
+                type="number"
+                min={1}
+                max={15}
+                value={estiloDigitos}
+                onChange={(e) => setEstiloDigitos(Number(e.target.value))}
+              />
+            </label>
+          </div>
+          <div className="modal-actions">
+            <button className="btn secondary" onClick={() => { setDialog(null); setEstiloErro(""); }}>
+              Cancelar
+            </button>
+            <button className="btn primary" onClick={criarEstilo}>
+              Criar estilo
             </button>
           </div>
         </ModalShell>
@@ -9578,7 +10542,7 @@ type Automacao = {
   padrao?: boolean;
   ativa: boolean;
   origem: "PNIB" | "Interna";
-  tipo: "INTERNACIONAL" | "SISBOV";
+  tipo: string;
   alvoModo: "especifico" | "tipo";
   atores: string[];
   tiposAtores: string[];
@@ -9850,7 +10814,7 @@ const tiposAtoresDisponiveis = [
 type FormAutomacao = {
   id?: number;
   origem: "PNIB" | "Interna";
-  tipo: "INTERNACIONAL" | "SISBOV";
+  tipo: string;
   alvoModo: "especifico" | "tipo";
   tiposAtores: string[];
   atores: string[];
@@ -9885,11 +10849,13 @@ const formNova: FormAutomacao = {
 function AutomacoesPage({
   notify,
   role,
+  estilos,
   auditoriaAutomacoes,
   registraEventoAutomacao,
 }: {
   notify: (m: string) => void;
   role: Role;
+  estilos: EstiloNumeracao[];
   auditoriaAutomacoes: Record<number, RegistroAuditoria[]>;
   registraEventoAutomacao: (id: number, alvo: string, evento: string, detalhe?: string) => void;
 }) {
@@ -10075,7 +11041,7 @@ function AutomacoesPage({
                     </td>
                     <td>
                       <Badge tone={a.tipo === "SISBOV" ? "green" : "purple"}>
-                        {a.tipo === "SISBOV" ? "Nacional · SISBOV" : "Internacional"}
+                        {labelTipoBrinco(a.tipo, estilos)}
                       </Badge>
                     </td>
                     <td className="alvos-cell">
@@ -10138,7 +11104,7 @@ function AutomacoesPage({
                     {a.origem === "PNIB" ? "PNIB" : "Interna"}
                   </span>
                   <span className={`auto-badge ${a.tipo === "SISBOV" ? "sisbov" : "internacional"}`}>
-                    {a.tipo === "SISBOV" ? "Nacional · SISBOV" : "Internacional"}
+                    {labelTipoBrinco(a.tipo, estilos)}
                   </span>
                   <span className="auto-badge gatilho">{gatilhoBadge(a)}</span>
                   {!a.ativa && <span className="auto-badge off">Inativa</span>}
@@ -10230,21 +11196,28 @@ function AutomacoesPage({
               <label>
                 <span>Tipo de brinco</span>
                 <div className="radio-pills">
-                  <button type="button" className={form.origem === "PNIB" || form.tipo === "INTERNACIONAL" ? "active" : ""}>
-                    Internacional
-                  </button>
-                  <button
-                    type="button"
-                    className={form.origem !== "PNIB" && form.tipo === "SISBOV" ? "active" : ""}
-                    disabled={form.origem === "PNIB"}
-                    onClick={() => setForm({ ...form, tipo: "SISBOV" })}
-                  >
-                    Nacional · SISBOV
-                  </button>
+                  {estilos
+                    .filter((e) => e.situacao === "ATIVO")
+                    .map((e) => (
+                      <button
+                        key={e.codigo}
+                        type="button"
+                        className={
+                          (form.origem === "PNIB" ? e.codigo === "INTERNACIONAL" : true) &&
+                          form.tipo === e.codigo
+                            ? "active"
+                            : ""
+                        }
+                        disabled={form.origem === "PNIB" && e.codigo !== "INTERNACIONAL"}
+                        onClick={() => setForm({ ...form, tipo: e.codigo })}
+                      >
+                        {e.descricao}
+                      </button>
+                    ))}
                 </div>
                 {form.origem === "PNIB" && (
                   <p className="form-hint">
-                    Faixas PNIB são sempre do tipo Internacional (076).
+                    Faixas PNIB são sempre do padrão Internacional (076).
                   </p>
                 )}
               </label>
@@ -10513,6 +11486,9 @@ function PedidosSdaPage({
   guardaVolume,
   setGuardaVolume,
   anomaliasVolume,
+  estilos,
+  pedidosFabrica,
+  setPedidosFabrica,
 }: {
   notify: (m: string) => void;
   pedidos: PedidoSda[];
@@ -10522,6 +11498,9 @@ function PedidosSdaPage({
     React.SetStateAction<{ modo: "BLOQUEAR" | "AVISAR"; multiplicador: number }>
   >;
   anomaliasVolume: { quando: string; ator: string; qty: number; media: number; vezes: number; modo: "BLOQUEAR" | "AVISAR" }[];
+  estilos: EstiloNumeracao[];
+  pedidosFabrica: PedidoFabrica[];
+  setPedidosFabrica: React.Dispatch<React.SetStateAction<PedidoFabrica[]>>;
 }) {
   const [recusing, setRecusing] = useState<PedidoSda | null>(null);
   const [abaFila, setAbaFila] = useState<"fila" | "guarda">("fila");
@@ -10566,7 +11545,7 @@ function PedidosSdaPage({
   const [reason, setReason] = useState("");
   const [atending, setAtending] = useState<PedidoSda | null>(null);
   const [atendMode, setAtendMode] = useState<"estoque" | "fabricar">("estoque");
-  const [atendBrincoTipo, setAtendBrincoTipo] = useState<"SISBOV" | "INTERNACIONAL">("INTERNACIONAL");
+  const [atendBrincoTipo, setAtendBrincoTipo] = useState<string>("INTERNACIONAL");
   const [atendOrigem, setAtendOrigem] = useState<"Interna" | "PNIB">("Interna");
   const [atendPnib, setAtendPnib] = useState<"existente" | "nova">("existente");
   const [atendDestino, setAtendDestino] = useState<"sede" | "direto">("direto");
@@ -10602,6 +11581,22 @@ function PedidosSdaPage({
         `Pedido aprovado — transferência ESTOQUE SDA → ${atending.ator} registrada e vinculada. O destino confirma pela leitura do código de barras.`,
       );
     } else {
+      // RN-017: rota B repassa o pedido à fila da fábrica escolhida com origem SEAPI (§6)
+      const novoIdFabrica = Math.max(0, ...pedidosFabrica.map((p) => p.id)) + 1;
+      setPedidosFabrica((current) => [
+        {
+          id: novoIdFabrica,
+          store: atending.ator,
+          city: `${atending.municipio}/RS`,
+          origem: "SEAPI",
+          tipo: atendBrincoTipo,
+          qty: atending.qtd,
+          date: new Date().toLocaleDateString("pt-BR"),
+          situacao: "PENDENTE",
+          destinoSede: atendDestino === "sede",
+        },
+        ...current,
+      ]);
       const origem =
         atendOrigem === "Interna"
           ? "faixa INTERNA gerada automaticamente pelo pool"
@@ -10613,9 +11608,7 @@ function PedidosSdaPage({
           ? "os brincos fabricados entram no estoque central e o pedido segue o ciclo padrão"
           : `a fábrica envia os brincos direto a ${atending.ator}`;
       notify(
-        `Pedido aprovado — fabricação nova via ${atendFabrica.split(" —")[0]} (${
-          atendBrincoTipo === "SISBOV" ? "Nacional · SISBOV" : "Internacional"
-        }, ${origem}). ${destino}.`,
+        `Pedido aprovado — fabricação nova via ${atendFabrica.split(" —")[0]} (${labelTipoBrinco(atendBrincoTipo, estilos)}, ${origem}). O pedido entrou na fila da fábrica com origem SEAPI — ${destino}.`,
       );
     }
     setAtending(null);
@@ -10990,12 +11983,15 @@ function PedidosSdaPage({
                     <select
                       value={atendBrincoTipo}
                       disabled={atendOrigem === "PNIB"}
-                      onChange={(e) =>
-                        setAtendBrincoTipo(e.target.value as "SISBOV" | "INTERNACIONAL")
-                      }
+                      onChange={(e) => setAtendBrincoTipo(e.target.value)}
                     >
-                      <option value="SISBOV">Nacional · SISBOV (105)</option>
-                      <option value="INTERNACIONAL">Internacional (076)</option>
+                      {estilos
+                        .filter((e) => e.situacao === "ATIVO" && (atendOrigem !== "PNIB" || e.codigo === "INTERNACIONAL"))
+                        .map((e) => (
+                          <option key={e.codigo} value={e.codigo}>
+                            {e.descricao}
+                          </option>
+                        ))}
                     </select>
                   </div>
                 </label>
@@ -11335,15 +12331,17 @@ function PedidoSdaFormPage({
   role,
   pedidos,
   setPedidos,
+  estilos,
 }: {
   notify: (m: string) => void;
   role: Role;
   pedidos: PedidoSda[];
   setPedidos: React.Dispatch<React.SetStateAction<PedidoSda[]>>;
+  estilos: EstiloNumeracao[];
 }) {
   const navigate = useNavigate();
   const [newActor, setNewActor] = useState("Agropecuária Pampa Sul Ltda.");
-  const [novoTipo, setNovoTipo] = useState<"INTERNACIONAL" | "SISBOV">("INTERNACIONAL");
+  const [novoTipo, setNovoTipo] = useState<string>("INTERNACIONAL");
   const [novaQtd, setNovaQtd] = useState("");
   const atores = [
     "Agropecuária Pampa Sul Ltda.",
@@ -11413,10 +12411,15 @@ function PedidoSdaFormPage({
             <div>
               <select
                 value={novoTipo}
-                onChange={(e) => setNovoTipo(e.target.value as "INTERNACIONAL" | "SISBOV")}
+                onChange={(e) => setNovoTipo(e.target.value)}
               >
-                <option value="INTERNACIONAL">Internacional (076)</option>
-                <option value="SISBOV">Nacional · SISBOV (105)</option>
+                {estilos
+                  .filter((e) => e.situacao === "ATIVO")
+                  .map((e) => (
+                    <option key={e.codigo} value={e.codigo}>
+                      {e.descricao}
+                    </option>
+                  ))}
               </select>
             </div>
           </label>
@@ -11570,11 +12573,7 @@ export function AprovacaoDetalhePage() {
               </div>
               <div>
                 <dt>Tipo do brinco</dt>
-                <dd>
-                  {pedido.tipoBrinco === "SISBOV"
-                    ? "Nacional · SISBOV (105)"
-                    : "Internacional (076)"}
-                </dd>
+                <dd>{labelTipoBrinco(pedido.tipoBrinco, context.estilos)}</dd>
               </div>
               <div>
                 <dt>Data da solicitação</dt>
@@ -11650,9 +12649,28 @@ export function AprovacaoDetalhePage() {
   );
 }
 
+// Rótulos e badges do ciclo do pedido da fábrica (RN-003 — CR-016/CR-017)
+const situacaoFabricaLabel: Record<PedidoFabrica["situacao"], string> = {
+  PENDENTE: "Pendente",
+  EM_PRODUCAO: "Em produção",
+  ENVIADO: "Enviado",
+  CONCLUIDO: "Concluído",
+  RECUSADO: "Recusado",
+};
+function situacaoFabricaBadge(s: PedidoFabrica["situacao"]) {
+  if (s === "PENDENTE") return <Badge tone="yellow">Pendente</Badge>;
+  if (s === "EM_PRODUCAO") return <Badge tone="blue">Em produção</Badge>;
+  if (s === "ENVIADO") return <Badge tone="green">Enviado</Badge>;
+  if (s === "CONCLUIDO") return <Badge tone="green">Concluído</Badge>;
+  return <Badge tone="red">Recusado</Badge>;
+}
+
 function FactoryPage({
   notify,
   role,
+  estilos,
+  pedidosFabrica,
+  setPedidosFabrica,
   numSolicitacoes,
   setNumSolicitacoes,
   producaoFabrica,
@@ -11660,6 +12678,9 @@ function FactoryPage({
 }: {
   notify: (m: string) => void;
   role: Role;
+  estilos: EstiloNumeracao[];
+  pedidosFabrica: PedidoFabrica[];
+  setPedidosFabrica: React.Dispatch<React.SetStateAction<PedidoFabrica[]>>;
   numSolicitacoes: NumSolicitacao[];
   setNumSolicitacoes: React.Dispatch<React.SetStateAction<NumSolicitacao[]>>;
   producaoFabrica: { pronto: number; numeracaoConcedida: number };
@@ -11668,91 +12689,80 @@ function FactoryPage({
   >;
 }) {
   const [selected, setSelected] = useState<number | null>(null);
+  const [qtdEnvio, setQtdEnvio] = useState("");
+  const [envioErro, setEnvioErro] = useState("");
+  const [recusando, setRecusando] = useState<PedidoFabrica | null>(null);
+  const [motivoRecusaFabrica, setMotivoRecusaFabrica] = useState("");
   const [producaoAberta, setProducaoAberta] = useState(false);
   const [qtdProducao, setQtdProducao] = useState("");
-  const [orders, setOrders] = useState([
-    {
-      id: 47,
-      store: "Agropecuária Pampa Sul Ltda.",
-      city: "Pelotas/RS",
-      origem: "Loja agropecuária",
-      tipo: "INTERNACIONAL",
-      qty: 240,
-      date: "12/06/2025",
-      status: "Pendente",
-      destinoSede: false,
-    },
-    {
-      id: 46,
-      store: "Cooperativa Campos de Cima",
-      city: "Vacaria/RS",
-      origem: "Loja agropecuária",
-      tipo: "SISBOV",
-      qty: 500,
-      date: "11/06/2025",
-      status: "Em produção",
-      destinoSede: false,
-    },
-    {
-      id: 45,
-      store: "Estoque central SDA",
-      city: "Porto Alegre/RS",
-      origem: "SEAPI — fabricação nova para o estoque",
-      tipo: "INTERNACIONAL",
-      qty: 380,
-      date: "10/06/2025",
-      status: "Pendente",
-      destinoSede: true,
-    },
-    {
-      id: 42,
-      store: "Casa Rural Missões Ltda.",
-      city: "Santo Ângelo/RS",
-      origem: "Loja agropecuária",
-      tipo: "INTERNACIONAL",
-      qty: 120,
-      date: "08/06/2025",
-      status: "Enviado",
-      destinoSede: false,
-    },
-  ]);
-  const selectedOrder = orders.find((order) => order.id === selected);
-  const estoqueCobre = !!selectedOrder && producaoFabrica.pronto >= selectedOrder.qty;
-  const faltam = selectedOrder ? Math.max(0, selectedOrder.qty - producaoFabrica.pronto) : 0;
-  const pendentes = orders.filter((o) => o.status === "Pendente").length;
-  const producao = orders.filter((o) => o.status === "Em produção").length;
-  const enviados = orders.filter((o) => o.status === "Enviado").length;
-  function declararDoEstoque() {
+  const orders = pedidosFabrica;
+  const setOrders = setPedidosFabrica;
+  const selectedOrder = orders.find((order) => order.id === selected) ?? null;
+  // Guarda de envio (RN-003/ERR-055): quantidade ≤ estoque interno + numeração concedida
+  const capacidadeEnvio = producaoFabrica.pronto + producaoFabrica.numeracaoConcedida;
+  const pendentes = orders.filter((o) => o.situacao === "PENDENTE").length;
+  const producao = orders.filter((o) => o.situacao === "EM_PRODUCAO").length;
+  const enviados = orders.filter((o) => o.situacao === "ENVIADO" || o.situacao === "CONCLUIDO").length;
+  function abrirDeclararEnvio(order: PedidoFabrica) {
+    setSelected(order.id);
+    setQtdEnvio(String(order.qty));
+    setEnvioErro("");
+  }
+  function declararEnvio() {
     if (!selectedOrder) return;
-    setProducaoFabrica((p) => ({ ...p, pronto: p.pronto - selectedOrder.qty }));
+    const qtd = Number(qtdEnvio);
+    if (!Number.isFinite(qtd) || qtd <= 0) {
+      setEnvioErro("Informe a quantidade enviada (maior que zero).");
+      return;
+    }
+    if (qtd > capacidadeEnvio) {
+      setEnvioErro(
+        `A quantidade excede o disponível (${capacidadeEnvio.toLocaleString("pt-BR")} brincos entre estoque interno e numeração concedida) — solicite numeração à SEAPI.`,
+      );
+      return;
+    }
+    const doEstoque = Math.min(qtd, producaoFabrica.pronto);
+    const daConcedida = qtd - doEstoque;
+    setProducaoFabrica((p) => ({
+      ...p,
+      pronto: p.pronto - doEstoque,
+      numeracaoConcedida: p.numeracaoConcedida - daConcedida,
+    }));
     setOrders((current) =>
-      current.map((o) => (o.id === selectedOrder.id ? { ...o, status: "Enviado" } : o)),
+      current.map((o) => (o.id === selectedOrder.id ? { ...o, situacao: "ENVIADO" } : o)),
     );
     notify(
       selectedOrder.destinoSede
-        ? "Envio declarado. As caixas seguem para o estoque central SDA — a SEAPI confirma pela leitura."
-        : `Envio declarado. ${selectedOrder.store} já pode receber as caixas com o leitor.`,
+        ? `Envio declarado — ${qtd.toLocaleString("pt-BR")} brincos seguem para o estoque central SDA; os intervalos foram registrados no estado único.`
+        : `Envio declarado — ${qtd.toLocaleString("pt-BR")} brincos seguem para ${selectedOrder.store}; os intervalos foram registrados no estado único.`,
     );
     setSelected(null);
+    setQtdEnvio("");
+    setEnvioErro("");
   }
-  function solicitarNumeracao() {
-    if (!selectedOrder) return;
-    setNumSolicitacoes((current) => [
-      {
-        id: Math.max(0, ...current.map((s) => s.id)) + 1,
-        qty: faltam,
-        tipo: selectedOrder.tipo,
-        status: "AGUARDANDO",
-        data: "19/06/2025",
-        vinculada: `Pedido #${selectedOrder.id} — ${selectedOrder.store}`,
-      },
-      ...current,
-    ]);
+  function iniciarProducao(order: PedidoFabrica) {
+    setOrders((current) =>
+      current.map((o) => (o.id === order.id ? { ...o, situacao: "EM_PRODUCAO" } : o)),
+    );
     notify(
-      `Solicitação de numeração enviada à SEAPI — a faixa para produzir ${faltam.toLocaleString("pt-BR")} brincos será concedida pela integração.`,
+      `Pedido em produção — os brincos de ${order.store} serão fabricados com a numeração concedida.`,
     );
-    setSelected(null);
   }
+  function confirmarRecusaFabrica() {
+    if (!recusando || !motivoRecusaFabrica.trim()) return;
+    setOrders((current) =>
+      current.map((o) =>
+        o.id === recusando.id
+          ? { ...o, situacao: "RECUSADO", motivoRecusa: motivoRecusaFabrica.trim() }
+          : o,
+      ),
+    );
+    notify("Pedido recusado com motivo registrado — o solicitante vê a observação na solicitação.");
+    setRecusando(null);
+    setMotivoRecusaFabrica("");
+  }
+  // Ação de numeração da SEAPI fica na página "Numerações à SEAPI" — o modal de envio
+  // bloqueia com mensagem orientando a solicitar numeração (RN-003/ERR-055).
   function registrarProducao() {
     const qtd = Number(qtdProducao);
     if (!Number.isFinite(qtd) || qtd <= 0 || qtd > producaoFabrica.numeracaoConcedida) return;
@@ -11849,7 +12859,7 @@ function FactoryPage({
             <thead>
               <tr>
                 <th>Solicitante</th>
-                <th>Origem do pedido</th>
+                <th>Origem</th>
                 <th>Tipo do brinco</th>
                 <th>Data</th>
                 <th>Quantidade</th>
@@ -11863,60 +12873,48 @@ function FactoryPage({
                   <td className="route-cell">
                     <strong>{o.store}</strong>
                     <span>{o.city}</span>
-                  </td>
-                  <td>{o.origem}</td>
-                  <td>
-                    {o.tipo === "SISBOV" ? "Nacional · SISBOV (105)" : "Internacional (076)"}
-                  </td>
-                  <td>{o.date}</td>
-                  <td>
-                    <strong>{o.qty} brincos</strong>
+                    {o.situacao === "RECUSADO" && o.motivoRecusa && (
+                      <span>Motivo da recusa: {o.motivoRecusa}</span>
+                    )}
                   </td>
                   <td>
-                    <Badge
-                      tone={
-                        o.status === "Enviado"
-                          ? "green"
-                          : o.status === "Em produção"
-                            ? "blue"
-                            : "yellow"
-                      }
-                    >
-                      {o.status}
+                    <Badge tone={o.origem === "SEAPI" ? "purple" : "blue"}>
+                      {o.origem === "SEAPI" ? "SEAPI" : "Loja"}
                     </Badge>
                   </td>
+                  <td>{labelTipoBrinco(o.tipo, estilos)}</td>
+                  <td>{o.date}</td>
+                  <td>
+                    <strong>{o.qty.toLocaleString("pt-BR")} brincos</strong>
+                  </td>
+                  <td>{situacaoFabricaBadge(o.situacao)}</td>
                   <td>
                     <div className="action-cell">
-                      {o.status === "Pendente" && (
-                        <button
-                          className="text-btn"
-                          onClick={() => {
-                            setOrders((current) =>
-                              current.map((x) =>
-                                x.id === o.id ? { ...x, status: "Em produção" } : x,
-                              ),
-                            );
-                            notify(
-                              `Pedido em produção — os brincos de ${o.store} serão fabricados com a numeração concedida.`,
-                            );
-                          }}
-                        >
-                          Iniciar produção
-                        </button>
+                      {o.situacao === "PENDENTE" && (
+                        <>
+                          <button className="text-btn" onClick={() => iniciarProducao(o)}>
+                            Iniciar produção
+                          </button>
+                          <button
+                            className="text-btn danger-link"
+                            onClick={() => {
+                              setRecusando(o);
+                              setMotivoRecusaFabrica("");
+                            }}
+                          >
+                            Recusar
+                          </button>
+                        </>
                       )}
-                      {o.status !== "Enviado" && (
-                        <button
-                          className="btn small primary"
-                          onClick={() => {
-                            setSelected(o.id);
-                          }}
-                        >
+                      {o.situacao === "EM_PRODUCAO" && (
+                        <button className="btn small primary" onClick={() => abrirDeclararEnvio(o)}>
                           Declarar envio
                         </button>
                       )}
-                      {o.status === "Enviado" && (
+                      {(o.situacao === "ENVIADO" || o.situacao === "CONCLUIDO") && (
                         <button className="text-btn">Ver envio</button>
                       )}
+                      {o.situacao === "RECUSADO" && <span className="aging-note">—</span>}
                     </div>
                   </td>
                 </tr>
@@ -11926,7 +12924,8 @@ function FactoryPage({
         </div>
         <div className="panel-foot">
           <span>
-            Numerações solicitadas à SEAPI ficam na página{" "}
+            Pedidos da SEAPI (fabricação nova) chegam aqui após o atendimento na tela de Pedidos de
+            Brincos — numerações solicitadas à SEAPI ficam na página{" "}
             <Link to={`/${role}/numeracao-solicitada`} className="text-btn">
               Numerações à SEAPI
             </Link>
@@ -11937,15 +12936,20 @@ function FactoryPage({
       {selected && selectedOrder && (
         <ModalShell
           title={`Declarar envio — pedido de ${selectedOrder.store}`}
-          subtitle="Envio por quantidade — a numeração aplicada aos brincos é registrada no estado único."
-          onClose={() => setSelected(null)}
+          subtitle="Envio por quantidade — sem formulário de caixas: os intervalos são registrados automaticamente no estado único."
+          onClose={() => {
+            setSelected(null);
+            setEnvioErro("");
+          }}
         >
           <div className="modal-body atend-modal">
             <div className="allocation-note">
               <Icon name="box" />
               <div>
-                <span>ESTOQUE INTERNO DISPONÍVEL</span>
-                <strong>{producaoFabrica.pronto.toLocaleString("pt-BR")} brincos prontos para envio</strong>
+                <span>ESTOQUE INTERNO + NUMERAÇÃO CONCEDIDA</span>
+                <strong>
+                  {capacidadeEnvio.toLocaleString("pt-BR")} brincos disponíveis para envio
+                </strong>
               </div>
             </div>
             <div className="allocation-note">
@@ -11954,19 +12958,36 @@ function FactoryPage({
                 <span>PEDIDO A ATENDER</span>
                 <strong>
                   {selectedOrder.qty.toLocaleString("pt-BR")} brincos ·{" "}
-                  {selectedOrder.tipo === "SISBOV"
-                    ? "Nacional · SISBOV (105)"
-                    : "Internacional (076)"}
+                  {labelTipoBrinco(selectedOrder.tipo, estilos)}
                 </strong>
               </div>
             </div>
-            {!estoqueCobre && (
+            <label className="scan-input">
+              <span>QUANTIDADE ENVIADA</span>
+              <div>
+                <input
+                  type="number"
+                  min={1}
+                  value={qtdEnvio}
+                  onChange={(e) => {
+                    setQtdEnvio(e.target.value);
+                    setEnvioErro("");
+                  }}
+                />
+              </div>
+            </label>
+            {envioErro && (
+              <p className="form-error">
+                <Icon name="alert" size={15} /> {envioErro}
+              </p>
+            )}
+            {Number(qtdEnvio) > capacidadeEnvio && (
               <div className="atend-warn">
                 <Icon name="alert" size={14} />
                 <span>
-                  Estoque interno insuficiente —{" "}
-                  <strong>faltam {faltam.toLocaleString("pt-BR")} brincos</strong>. Solicite
-                  numeração à SEAPI: uma faixa para essa quantidade será concedida para produção.
+                  Quantidade acima do disponível —{" "}
+                  <strong>solicite numeração à SEAPI</strong>: uma faixa para o excedente será
+                  concedida para produção.
                 </span>
               </div>
             )}
@@ -11977,18 +12998,59 @@ function FactoryPage({
             </p>
           </div>
           <div className="modal-actions">
-            <button className="btn secondary" onClick={() => setSelected(null)}>
+            <button
+              className="btn secondary"
+              onClick={() => {
+                setSelected(null);
+                setEnvioErro("");
+              }}
+            >
               Cancelar
             </button>
-            {estoqueCobre ? (
-              <button className="btn primary" onClick={declararDoEstoque}>
-                Enviar do estoque interno
-              </button>
-            ) : (
-              <button className="btn primary" onClick={solicitarNumeracao}>
-                Solicitar numeração à SEAPI ({faltam.toLocaleString("pt-BR")} brincos)
-              </button>
-            )}
+            <button className="btn primary" onClick={declararEnvio}>
+              Declarar envio
+            </button>
+          </div>
+        </ModalShell>
+      )}
+      {recusando && (
+        <ModalShell
+          title={`Recusar pedido de ${recusando.store}`}
+          subtitle="O motivo é obrigatório e fica registrado na trilha de auditoria."
+          onClose={() => {
+            setRecusando(null);
+            setMotivoRecusaFabrica("");
+          }}
+        >
+          <div className="modal-body atend-modal">
+            <label className="scan-input">
+              <span>MOTIVO DA RECUSA</span>
+              <div className="textarea-box">
+                <textarea
+                  value={motivoRecusaFabrica}
+                  onChange={(e) => setMotivoRecusaFabrica(e.target.value)}
+                  placeholder="Ex.: capacidade de produção comprometida no período"
+                />
+              </div>
+            </label>
+          </div>
+          <div className="modal-actions">
+            <button
+              className="btn secondary"
+              onClick={() => {
+                setRecusando(null);
+                setMotivoRecusaFabrica("");
+              }}
+            >
+              Cancelar
+            </button>
+            <button
+              className="btn primary"
+              disabled={!motivoRecusaFabrica.trim()}
+              onClick={confirmarRecusaFabrica}
+            >
+              Confirmar recusa
+            </button>
           </div>
         </ModalShell>
       )}
@@ -12236,14 +13298,16 @@ export function RequestDetailPage() {
 function RequestPage({
   role,
   requests,
+  estilos,
   onCreate,
 }: {
   role: Role;
   requests: RequestRecord[];
-  onCreate: (quantity: number, factory: string, tipoBrinco?: "INTERNACIONAL" | "SISBOV") => void;
+  estilos: EstiloNumeracao[];
+  onCreate: (quantity: number, factory: string, tipoBrinco?: string) => void;
 }) {
   const [qty, setQty] = useState(240);
-  const [novoTipo, setNovoTipo] = useState<"INTERNACIONAL" | "SISBOV">("INTERNACIONAL");
+  const [novoTipo, setNovoTipo] = useState<string>("INTERNACIONAL");
   const [destination, setDestination] = useState("Identifica Brasil S.A. — Porto Alegre/RS");
   const isSeapi = destination === SEAPI_LABEL;
   return (
@@ -12272,12 +13336,14 @@ function RequestPage({
             <label className="wide">
               <span>TIPO DO BRINCO</span>
               <div>
-                <select
-                  value={novoTipo}
-                  onChange={(e) => setNovoTipo(e.target.value as "INTERNACIONAL" | "SISBOV")}
-                >
-                  <option value="INTERNACIONAL">Internacional (076)</option>
-                  <option value="SISBOV">Nacional · SISBOV (105)</option>
+                <select value={novoTipo} onChange={(e) => setNovoTipo(e.target.value)}>
+                  {estilos
+                    .filter((e) => e.situacao === "ATIVO")
+                    .map((e) => (
+                      <option key={e.codigo} value={e.codigo}>
+                        {e.descricao}
+                      </option>
+                    ))}
                 </select>
               </div>
             </label>
@@ -12346,11 +13412,9 @@ function RequestPage({
                   <strong>{r.factory}</strong>
                 </Link>
                 <span>
-                  {r.tipoBrinco === "SISBOV"
-                    ? "Nacional · SISBOV (105)"
-                    : r.tipoBrinco === "INTERNACIONAL"
-                      ? "Internacional (076)"
-                      : "Tipo definido pela SEAPI no atendimento"}
+                  {r.tipoBrinco
+                    ? labelTipoBrinco(r.tipoBrinco, estilos)
+                    : "Tipo definido pela SEAPI no atendimento"}
                 </span>
                 <small>Solicitado em {r.date}</small>
               </div>
