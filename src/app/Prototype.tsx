@@ -181,8 +181,10 @@ type PedidoSda = {
   motivo: string | null;
 };
 
-// RN-022 (ADR-037): dicionário de estilos de numeração — governa os valores válidos de tipo do brinco
-// Cada estilo carrega o PREFIXO (3 dígitos, único) que redige a numeração de todo brinco emitido nele
+// RN-022 (ADR-037 emendado): dicionário de estilos de numeração — governa os valores válidos de tipo do brinco
+// Cada estilo carrega o PREFIXO (3 dígitos, único) que redige a numeração de todo brinco emitido nele.
+// NRO_DIGITOS/teto = TOTAL de dígitos do número completo, incluindo o prefixo (PEND-003):
+// INTERNACIONAL 076 + 2100773 + seq 5 = 15 dígitos · SISBOV 105 + 4300570 + seq 4 = 14 dígitos
 type EstiloNumeracao = {
   codigo: string;
   descricao: string;
@@ -193,9 +195,12 @@ type EstiloNumeracao = {
 };
 
 const estilosSeed: EstiloNumeracao[] = [
-  { codigo: "INTERNACIONAL", descricao: "Internacional (076)", prefixo: "076", teto: "15 dígitos", digitos: 15, situacao: "ATIVO" },
-  { codigo: "SISBOV", descricao: "Nacional · SISBOV (105)", prefixo: "105", teto: "14 dígitos", digitos: 14, situacao: "ATIVO" },
+  { codigo: "INTERNACIONAL", descricao: "Internacional (076)", prefixo: "076", teto: "999999999999999", digitos: 15, situacao: "ATIVO" },
+  { codigo: "SISBOV", descricao: "Nacional · SISBOV (105)", prefixo: "105", teto: "99999999999999", digitos: 14, situacao: "ATIVO" },
 ];
+
+// Teto teórico numérico padrão para o total de dígitos do espaço (10^dígitos - 1)
+const tetoPadrao = (digitos: number) => String(10 ** digitos - 1);
 
 // Rótulo do tipo do brinco pelo dicionário de estilos — fallback para os códigos legados
 function labelTipoBrinco(tipo: string, estilos: EstiloNumeracao[]): string {
@@ -207,11 +212,18 @@ function labelTipoBrinco(tipo: string, estilos: EstiloNumeracao[]): string {
 }
 
 // RN-022 (ADR-037 emendado): exemplo determinístico de numeração do estilo —
-// prefixo (3) + estabelecimento (7 — constante do protótipo) + sequência exemplo
+// dígitos totais INCLUINDO o prefixo (PEND-003): prefixo (3) + estabelecimento (7) + sequência
+// (total - 10); espaço com menos de 10 dígitos não comporta o estabelecimento → prefixo + sequência
 function exemploNumeracao(prefixo: string, digitos: number, codigo?: string) {
-  const estabelecimento =
-    codigo === "SISBOV" ? "4300570" : codigo === "INTERNACIONAL" ? "2100773" : "0000000";
-  const seqLen = Math.max(1, digitos - 10);
+  const temEstabelecimento = digitos >= 10;
+  const estabelecimento = !temEstabelecimento
+    ? ""
+    : codigo === "SISBOV"
+      ? "4300570"
+      : codigo === "INTERNACIONAL"
+        ? "2100773"
+        : "0000000";
+  const seqLen = Math.max(1, digitos - (temEstabelecimento ? 10 : 3));
   const seq = "0".repeat(seqLen - 1) + "1";
   return { prefixo, estabelecimento, seq, completo: prefixo + estabelecimento + seq };
 }
@@ -661,9 +673,9 @@ const producerStock = [
 ];
 // Espalhamento das faixas nos titulares — pedaços de cada faixa e onde estão (Opção 3, estado único)
 const faixaPieces: Record<string, { titular: string; s1: string; s2: string; qty: number; note: string }[]> = {
-  "105430057001001": [
-    { titular: "Prefeitura Municipal de Bagé", s1: "105430057001001", s2: "105430057001400", qty: 400, note: "herdada" },
-    { titular: "Antônio C. Silveira", s1: "105430057001401", s2: "105430057001500", qty: 100, note: "herdada" },
+  "10543005700001": [
+    { titular: "Prefeitura Municipal de Bagé", s1: "10543005700001", s2: "10543005700400", qty: 400, note: "herdada" },
+    { titular: "Antônio C. Silveira", s1: "10543005700401", s2: "10543005700500", qty: 100, note: "herdada" },
   ],
   "076210077200001": [
     { titular: "Agropecuária Pampa Sul Ltda.", s1: "076210077200001", s2: "076210077200240", qty: 240, note: "abastecida 16/06" },
@@ -689,12 +701,13 @@ const faixaPieces: Record<string, { titular: string; s1: string; s2: string; qty
 };
 
 const numberingRanges = [
-  // Semântica de prefixo (ADR-037): SISBOV → números 105... · INTERNACIONAL → números 076...
-  { start: "105430057001001", end: "105430057001500", qty: 500, tipo: "SISBOV", origem: "Interna", situacao: "Distribuída", destino: "Brinco Sul Indústria", dataCadastro: "18/01/2024", fonteInterna: true, criadoPor: "Régua do programa (herdada)", modoGeracao: "Herdada" },
+  // Semântica de prefixo + dígitos totais (ADR-037 emendado, PEND-003):
+  // SISBOV → números 105… com 14 dígitos totais · INTERNACIONAL → números 076… com 15 dígitos totais
+  { start: "10543005700001", end: "10543005700500", qty: 500, tipo: "SISBOV", origem: "Interna", situacao: "Distribuída", destino: "Brinco Sul Indústria", dataCadastro: "18/01/2024", fonteInterna: true, criadoPor: "Régua do programa (herdada)", modoGeracao: "Herdada" },
   { start: "076210077200001", end: "076210077210000", qty: 10000, tipo: "INTERNACIONAL", origem: "Interna", situacao: "Em distribuição", destino: "Identifica Brasil S.A.", dataCadastro: "02/03/2025", fonteInterna: true, criadoPor: "Geração automática — reposição de estoque", modoGeracao: "Automática" },
   { start: "076210077220001", end: "076210077226000", qty: 6000, tipo: "INTERNACIONAL", origem: "Interna", situacao: "Em distribuição", destino: "Prefeitura Municipal de Bagé", dataCadastro: "05/05/2025", fonteInterna: true, criadoPor: "Ana R. Farias — SEAPI", modoGeracao: "Manual" },
-  { start: "105430057000001", end: "105430057006000", qty: 6000, tipo: "SISBOV", origem: "Interna", situacao: "Em distribuição", destino: "Depósito central SEAPI", dataCadastro: "01/06/2025", fonteInterna: true, criadoPor: "Geração automática — reposição de estoque", modoGeracao: "Automática" },
-  { start: "105430057010001", end: "105430057014000", qty: 4000, tipo: "SISBOV", origem: "Interna", situacao: "Disponível", destino: null, dataCadastro: "12/06/2025", fonteInterna: true, criadoPor: "Carlos M. Duarte — SEAPI", modoGeracao: "Manual" },
+  { start: "10543005700001", end: "10543005706000", qty: 6000, tipo: "SISBOV", origem: "Interna", situacao: "Em distribuição", destino: "Depósito central SEAPI", dataCadastro: "01/06/2025", fonteInterna: true, criadoPor: "Geração automática — reposição de estoque", modoGeracao: "Automática" },
+  { start: "10543005701000", end: "10543005704999", qty: 4000, tipo: "SISBOV", origem: "Interna", situacao: "Disponível", destino: null, dataCadastro: "12/06/2025", fonteInterna: true, criadoPor: "Carlos M. Duarte — SEAPI", modoGeracao: "Manual" },
 ];
 
 const initialMoves = [
@@ -8625,7 +8638,7 @@ function NumberingPage({
   const [estiloCodigo, setEstiloCodigo] = useState("");
   const [estiloDescricao, setEstiloDescricao] = useState("");
   const [estiloPrefixo, setEstiloPrefixo] = useState("");
-  const [estiloTeto, setEstiloTeto] = useState("15 dígitos");
+  const [estiloTeto, setEstiloTeto] = useState(tetoPadrao(15));
   const [estiloDigitos, setEstiloDigitos] = useState(15);
   const [estiloErro, setEstiloErro] = useState("");
   const [internaErro, setInternaErro] = useState("");
@@ -8679,12 +8692,17 @@ function NumberingPage({
   function criarEstilo() {
     const codigo = estiloCodigo.trim().toUpperCase();
     const prefixo = estiloPrefixo.trim();
+    const teto = estiloTeto.trim();
     if (!codigo) {
       setEstiloErro("Informe o código do estilo.");
       return;
     }
     if (!/^\d{3}$/.test(prefixo)) {
       setEstiloErro("Informe o prefixo com exatamente 3 dígitos.");
+      return;
+    }
+    if (!/^\d+$/.test(teto)) {
+      setEstiloErro("Informe o teto teórico como número puro (ex.: 99999).");
       return;
     }
     if (estilos.some((e) => e.codigo === codigo)) {
@@ -8703,7 +8721,7 @@ function NumberingPage({
         codigo,
         descricao: estiloDescricao.trim() || codigo,
         prefixo,
-        teto: estiloTeto.trim() || `${estiloDigitos} dígitos`,
+        teto,
         digitos: estiloDigitos,
         situacao: "ATIVO",
       },
@@ -8713,7 +8731,7 @@ function NumberingPage({
     setEstiloCodigo("");
     setEstiloDescricao("");
     setEstiloPrefixo("");
-    setEstiloTeto("15 dígitos");
+    setEstiloTeto(tetoPadrao(15));
     setEstiloDigitos(15);
     setEstiloErro("");
   }
@@ -8737,39 +8755,45 @@ function NumberingPage({
       notify("Estilo esgotado — crie um novo estilo de numeração.");
       return;
     }
-    // Guarda de teto (RN-022): a faixa nova não pode exceder o teto teórico do estilo —
-    // excedendo, o estilo é marcado como Esgotado no dicionário
-    const capacidade = Math.min(Number.MAX_SAFE_INTEGER, 10 ** estilo.digitos);
-    const consumo = consumoEstilo(estilo.codigo).brincos;
-    if (consumo + internaQtd > capacidade) {
+    // Guarda de teto (RN-022, PEND-003): o FIM potencial da faixa nova (próximo número do
+    // estilo + quantidade) não pode ser maior que o teto teórico do estilo — comparado como
+    // número puro. Excedendo, o estilo é marcado como Esgotado no dicionário.
+    const seqLen = Math.max(1, estilo.digitos >= 10 ? estilo.digitos - 10 : estilo.digitos - 3);
+    const temEstabelecimento = estilo.digitos >= 10;
+    const estabelecimento =
+      !temEstabelecimento
+        ? ""
+        : estilo.codigo === "SISBOV"
+          ? "4300570"
+          : estilo.codigo === "INTERNACIONAL"
+            ? "2100773"
+            : "0000000";
+    const base = estilo.prefixo + estabelecimento;
+    const montar = (seq: number) => base + String(seq).padStart(seqLen, "0");
+    const doTipo = ranges.filter((r) => r.tipo === internaTipo);
+    const proximoSeq =
+      doTipo.length > 0
+        ? parseInt(
+            String(Math.max(...doTipo.map((r) => parseInt(r.end, 10)))).slice(-seqLen),
+            10,
+          ) + 1
+        : 1;
+    const teto = Number(estilo.teto);
+    const fimPotencial = montar(proximoSeq + internaQtd - 1);
+    if (!Number.isFinite(teto) || parseInt(fimPotencial, 10) > teto || fimPotencial.length > estilo.digitos) {
       setEstilos((prev) =>
         prev.map((e) => (e.codigo === estilo.codigo ? { ...e, situacao: "ESGOTADO" } : e)),
       );
       setInternaErro(
-        `A faixa excede o teto teórico do estilo ${estilo.descricao} — restam apenas ${Math.max(0, capacidade - consumo).toLocaleString("pt-BR")} números no espaço. O estilo foi marcado como Esgotado — crie um novo estilo de numeração.`,
+        `A faixa excede o teto teórico do estilo ${estilo.descricao} (teto ${teto.toLocaleString("pt-BR")}) — o número projetado (${fimPotencial}) vai além do espaço. O estilo foi marcado como Esgotado — crie um novo estilo de numeração.`,
       );
       notify("A faixa excede o teto teórico do estilo escolhido — estilo marcado como Esgotado; crie um novo estilo de numeração.");
       return;
     }
     const hoje = new Date().toLocaleDateString("pt-BR");
-    // Deriva o próximo contador do tipo: pega o maior end existente
-    const doTipo = ranges.filter((r) => r.tipo === internaTipo);
-    // Prefixo do estilo redige o início do número (ADR-037): SISBOV 105…, Internacional 076…
-    const prefix =
-      estilo.prefixo +
-      (estilo.codigo === "SISBOV" ? "43" : estilo.codigo === "INTERNACIONAL" ? "21" : "000");
-    let nextStart = 0;
-    if (doTipo.length > 0) {
-      const maxEnd = Math.max(...doTipo.map((r) => parseInt(r.end.slice(-6), 10)));
-      nextStart = maxEnd + 1;
-    } else {
-      nextStart = internaTipo === "SISBOV" ? 5001 : 241001;
-    }
-    const start = parseInt(prefix + "0057" + String(nextStart).padStart(6, "0"), 10);
-    const end = start + internaQtd - 1;
     const nova = {
-      start: String(start).padStart(15, "0"),
-      end: String(end).padStart(15, "0"),
+      start: montar(proximoSeq),
+      end: fimPotencial,
       qty: internaQtd,
       tipo: internaTipo,
       origem: "Interna",
@@ -9121,15 +9145,20 @@ function NumberingPage({
                             <div className="estilo-numero">
                               <span className="estilo-numero-completo">{ex.completo}</span>
                               <span className="estilo-numero-partes">
-                                <b>{ex.prefixo}</b> prefixo · <b>{ex.estabelecimento}</b>{" "}
-                                estabelecimento · <b>{ex.seq}</b> sequência
+                                <b>{ex.prefixo}</b> prefixo
+                                {ex.estabelecimento && (
+                                  <>
+                                    {" · "}<b>{ex.estabelecimento}</b> estabelecimento
+                                  </>
+                                )}
+                                {" · "}<b>{ex.seq}</b> sequência
                               </span>
                             </div>
                           );
                         })()}
                       </td>
                       <td>
-                        {e.teto} · {e.digitos} posições
+                        {Number(e.teto).toLocaleString("pt-BR")} · {e.digitos} dígitos totais
                       </td>
                       <td>
                         <Badge tone={e.situacao === "ATIVO" ? "green" : "red"}>
@@ -9293,42 +9322,53 @@ function NumberingPage({
                 }}
               />
               {(() => {
-                const seqLen = Math.max(1, estiloDigitos - 10);
+                const temEst = estiloDigitos >= 10;
+                const seqLen = Math.max(1, estiloDigitos - (temEst ? 10 : 3));
                 const seq = "0".repeat(seqLen - 1) + "1";
                 const incompleto = estiloPrefixo.length < 3;
                 const pad = estiloPrefixo.padEnd(3, "_");
+                const exemplo = pad + (temEst ? "2100773" : "") + seq;
                 return (
                   <>
                     <div className="estilo-numero-preview">
                       <span className={incompleto ? "dim" : ""}>{pad}</span>
-                      <span className={incompleto ? "dim" : ""}>2100773</span>
+                      {temEst && <span className={incompleto ? "dim" : ""}>2100773</span>}
                       <span className={incompleto ? "dim" : ""}>{seq}</span>
                     </div>
                     <small className="estilo-preview-hint">
                       {incompleto
                         ? "Como fica a numeração — complete os 3 dígitos do prefixo"
-                        : `Como fica a numeração: ${estiloPrefixo}2100773${seq} (prefixo · estabelecimento · sequência)`}
+                        : `Como fica a numeração: ${exemplo} — total de ${estiloDigitos} dígitos (prefixo${temEst ? " + estabelecimento" : ""} + sequência)`}
                     </small>
                   </>
                 );
               })()}
             </label>
             <label>
-              <span>TETO TEÓRICO</span>
+              <span>TETO TEÓRICO (NÚMERO MÁXIMO) *</span>
               <input
                 value={estiloTeto}
-                placeholder="Ex.: 15 dígitos"
-                onChange={(e) => setEstiloTeto(e.target.value)}
+                placeholder="Ex.: 99999"
+                inputMode="numeric"
+                onChange={(e) => {
+                  setEstiloTeto(e.target.value.replace(/\D/g, ""));
+                  setEstiloErro("");
+                }}
               />
             </label>
             <label>
-              <span>Nº DE DÍGITOS *</span>
+              <span>TOTAL DE DÍGITOS (INCLUINDO O PREFIXO) *</span>
               <input
                 type="number"
-                min={1}
+                min={4}
                 max={15}
                 value={estiloDigitos}
-                onChange={(e) => setEstiloDigitos(Number(e.target.value))}
+                title="Total de dígitos do número completo: prefixo (3) + estabelecimento (7) + sequência"
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  setEstiloDigitos(n);
+                  setEstiloTeto(tetoPadrao(Math.min(15, Math.max(4, n))));
+                }}
               />
             </label>
           </div>
