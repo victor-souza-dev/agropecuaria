@@ -5664,6 +5664,50 @@ export function EstocadorDetalhePage() {
           </span>
         </div>
       )}
+
+      {revertendo && (
+        <ModalShell
+          title={`Reverter ligação — ${est.name}`}
+          subtitle="O ator volta a operar pelo portal atual. O motivo é obrigatório e fica na trilha de transição."
+          onClose={() => {
+            setRevertendo(false);
+            setMotivoReversao("");
+          }}
+        >
+          <div className="modal-body">
+            <div className="af-conflito" style={{ alignItems: "flex-start" }}>
+              <Icon name="alert" size={18} />
+              <span>
+                A reversão é segura por construção: o <strong>estado nunca foi tocado</strong> —
+                nenhuma custódia migrou, então nada precisa migrar de volta.
+              </span>
+            </div>
+            <label className="field">
+              <span>MOTIVO DA REVERSAO</span>
+              <textarea
+                value={motivoReversao}
+                onChange={(e) => setMotivoReversao(e.target.value)}
+                placeholder="Ex.: instabilidade reportada pelo atendente na operação do novo"
+                rows={4}
+              />
+            </label>
+          </div>
+          <div className="modal-actions">
+            <button
+              className="btn secondary"
+              onClick={() => {
+                setRevertendo(false);
+                setMotivoReversao("");
+              }}
+            >
+              Cancelar
+            </button>
+            <button className="btn primary" disabled={!motivoReversao.trim()} onClick={reverterAtor}>
+              Confirmar reversão
+            </button>
+          </div>
+        </ModalShell>
+      )}
     </>
   );
 }
