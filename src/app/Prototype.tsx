@@ -2847,7 +2847,7 @@ function StockPage({
       brincos: 22,
     },
     {
-      select: "Prefeitura Municipal de Bagé — Portal legado",
+      select: "Prefeitura Municipal de Bagé — Portal Antigo",
       titular: "Prefeitura Municipal de Bagé",
       perfil: "PREFEITURA",
       canal: "PORTAL",
@@ -3027,7 +3027,7 @@ function StockPage({
                     </td>
                     <td>
                       <Badge tone={h.canal === "NOVO" ? "blue" : "neutral"}>
-                        {h.canal === "NOVO" ? "Ligado no novo" : "Portal legado"}
+                        {h.canal === "NOVO" ? "Ligado no novo" : "Portal Antigo"}
                       </Badge>
                     </td>
                     <td>{h.ranges}</td>
@@ -3231,7 +3231,7 @@ function EstoqueTitularPage({ role, nome }: { role: Role; nome: string }) {
   const [filtersExpanded, setFiltersExpanded] = useState(true);
   const holder = nome || "Agropecuária Pampa Sul Ltda.";
   const isLegado = holder.startsWith("Prefeitura Municipal de Bagé");
-  const titularAtual = holder.replace(/ — (PF|Produtor|Portal legado)$/, "");
+  const titularAtual = holder.replace(/ — (PF|Produtor|Portal Antigo)$/, "");
   const blocosDoTitular: {
     start: string;
     end: string;
@@ -3302,7 +3302,7 @@ function EstoqueTitularPage({ role, nome }: { role: Role; nome: string }) {
         <div className="danger-banner amber legacy-banner">
           <Icon name="history" />
           <div>
-            <strong>Titular ainda operando pelo portal legado · somente consulta aqui</strong>
+            <strong>Titular ainda operando pelo Portal Antigo · somente consulta aqui</strong>
             <span>
               O estoque dele é o mesmo registro do novo (estado único). As movimentações de
               brincos do titular continuam no portal até a ligação — quando a SEAPI ativa o
@@ -5057,7 +5057,7 @@ type Estocador = {
 };
 
 // RN-001 (CR-003/ADR-012): habilitação constitutiva do cadastro; carga inicial de identidade traz os estocadores já habilitados.
-// RN-013 emendada (CR-012/ADR-025): sem regimes — canal de operação (ligado no novo × portal herdado) sobre o estado único.
+// RN-013 emendada (CR-012/ADR-025): sem regimes — canal de operação (ligado no novo × Portal Antigo) sobre o estado único.
 const estocadoresBase: Estocador[] = [
   {
     name: "Agropecuária Pampa Sul Ltda.",
@@ -5164,7 +5164,7 @@ for (const est of estocadoresBase) {
       quando: est.ligadoEm ?? "—",
       usuario: "seapi.fiscal",
       evento: "Ligado no novo",
-      detalhe: "acesso no Portal herdado bloqueado",
+      detalhe: "acesso no Portal Antigo bloqueado",
     });
   }
   eventos.unshift({
@@ -5478,7 +5478,7 @@ export function EstocadorDetalhePage() {
       motivoReversao.trim(),
     );
     registraEventoEstocador(est.name, "Reversão de canal", motivoReversao.trim());
-    notify("Estado nunca foi tocado — nenhuma custódia migrou; o ator volta a operar no portal atual.");
+    notify("Estado nunca foi tocado — nenhuma custódia migrou; o ator volta a operar no Portal Antigo.");
     setRevertendo(false);
     setMotivoReversao("");
   }
@@ -5505,7 +5505,7 @@ export function EstocadorDetalhePage() {
           <div>
             <h1>Ficha do estocador — {est.name}</h1>
             <Badge tone={est.canal === "NOVO" ? "blue" : "yellow"}>
-              {est.canal === "NOVO" ? "Ligado no novo" : "Portal herdado"}
+              {est.canal === "NOVO" ? "Ligado no novo" : "Portal Antigo"}
             </Badge>
           </div>
           <p>
@@ -5551,7 +5551,7 @@ export function EstocadorDetalhePage() {
                 <dt>Canal de operação</dt>
                 <dd>
                   <Badge tone={est.canal === "NOVO" ? "blue" : "yellow"}>
-                    {est.canal === "NOVO" ? "Ligado no novo" : "Portal herdado"}
+                    {est.canal === "NOVO" ? "Ligado no novo" : "Portal Antigo"}
                   </Badge>
                 </dd>
               </div>
@@ -5559,7 +5559,7 @@ export function EstocadorDetalhePage() {
                 <dt>Operação no portal</dt>
                 <dd>
                   <Badge tone={est.canal === "NOVO" ? "green" : "yellow"}>
-                    {est.canal === "NOVO" ? "Operando pelo novo" : "Opera pelo portal atual"}
+                    {est.canal === "NOVO" ? "Operando pelo novo" : "Opera pelo Portal Antigo"}
                   </Badge>
                 </dd>
               </div>
@@ -5658,7 +5658,7 @@ export function EstocadorDetalhePage() {
       {est.canal === "HERDADO" && (
         <div className="dash-note">
           <span>
-            Titular operando no Portal atual — use <strong>Reverter ligação</strong> apenas se o
+            Titular operando no Portal Antigo — use <strong>Reverter ligação</strong> apenas se o
             canal precisar voltar; para habilitar o acesso a um canal herdado, use{" "}
             <strong>Ligar no novo</strong> na listagem de estocadores.
           </span>
@@ -5668,7 +5668,7 @@ export function EstocadorDetalhePage() {
       {revertendo && (
         <ModalShell
           title={`Reverter ligação — ${est.name}`}
-          subtitle="O ator volta a operar pelo portal atual. O motivo é obrigatório e fica na trilha de transição."
+          subtitle="O ator volta a operar pelo Portal Antigo. O motivo é obrigatório e fica na trilha de transição."
           onClose={() => {
             setRevertendo(false);
             setMotivoReversao("");
@@ -5678,7 +5678,7 @@ export function EstocadorDetalhePage() {
             <div className="af-conflito" style={{ alignItems: "flex-start" }}>
               <Icon name="alert" size={18} />
               <span>
-                A reversão devolve apenas o <strong>acesso ao portal atual</strong> — a ligação não
+                A reversão devolve apenas o <strong>acesso ao Portal Antigo</strong> — a ligação não
                 moveu nenhuma custódia, então não há nada a desfazer. As movimentações feitas no
                 novo <strong>permanecem válidas</strong>: o estoque retomado é o estado de hoje,
                 não o do dia da ligação.
@@ -5756,7 +5756,7 @@ function EstocadoresPage({
   const rows = holderList.filter((h) => {
     if (filterPerfilH !== "Todos os perfis" && h.perfil !== filterPerfilH) return false;
     if (filterCanalH === "Ligado no novo" && h.canal !== "NOVO") return false;
-    if (filterCanalH === "Portal herdado" && h.canal !== "HERDADO") return false;
+    if (filterCanalH === "Portal Antigo" && h.canal !== "HERDADO") return false;
     if (filterSituacaoH === "Ativos" && !h.active) return false;
     if (filterSituacaoH === "Suspensos" && h.active) return false;
     const q = searchH.trim().toLowerCase();
@@ -5805,7 +5805,7 @@ function EstocadoresPage({
         "Verificação",
         `${pos.custodias} custódias · ${pos.itens} itens — idêntica ao inventário`,
       );
-      registraEventoLocal(ligar.name, "Ligado no novo", "acesso no Portal herdado bloqueado");
+      registraEventoLocal(ligar.name, "Ligado no novo", "acesso no Portal Antigo bloqueado");
       notify("Ligado ao novo — contagem conferida, nada migrou.");
     } else {
       registraEventoTransicao(
@@ -5813,7 +5813,7 @@ function EstocadoresPage({
         "Verificação",
         `divergência: ${pre.custodias}/${pre.itens} no pré × ${pos.custodias}/${pos.itens} no pós — ligação revertida`,
       );
-      notify("Divergência na recontagem — ligação revertida, o ator segue no portal atual.");
+      notify("Divergência na recontagem — ligação revertida, o ator segue no Portal Antigo.");
     }
     setLigar(null);
     setLigarPre(null);
@@ -5907,7 +5907,7 @@ function EstocadoresPage({
               <select className="filter-field" value={filterCanalH} onChange={(e) => setFilterCanalH(e.target.value)}>
                 <option>Todos os canais</option>
                 <option>Ligado no novo</option>
-                <option>Portal herdado</option>
+                <option>Portal Antigo</option>
               </select>
               <select className="filter-field" value={filterSituacaoH} onChange={(e) => setFilterSituacaoH(e.target.value)}>
                 <option>Todas as situações</option>
@@ -5945,7 +5945,7 @@ function EstocadoresPage({
                 </td>
                 <td>
                   <Badge tone={h.canal === "NOVO" ? "blue" : "yellow"}>
-                    {h.canal === "NOVO" ? "Ligado no novo" : "Portal herdado"}
+                    {h.canal === "NOVO" ? "Ligado no novo" : "Portal Antigo"}
                   </Badge>
                 </td>
                 <td>
@@ -6001,7 +6001,7 @@ function EstocadoresPage({
                 <div className="grid-card-divider"></div>
                 <div className="grid-card-info">
                   <div className="grid-card-info-row">
-                    <span>Canal: <strong>{h.canal === "NOVO" ? "Ligado no novo" : "Portal herdado"}</strong></span>
+                    <span>Canal: <strong>{h.canal === "NOVO" ? "Ligado no novo" : "Portal Antigo"}</strong></span>
                   </div>
                   <div className="grid-card-info-row">
                     <span>Proveniência: <strong>{h.origem}</strong></span>
@@ -6098,7 +6098,7 @@ function EstocadoresPage({
             {ligarPasso === 3 && (
               <>
                 <p className="modal-copy">
-                  A ligação opera o ator exclusivamente pelo novo e bloqueia o portal atual (o
+                  A ligação opera o ator exclusivamente pelo novo e bloqueia o Portal Antigo (o
                   bloqueio é por leitura do estado do ator). A contagem é{" "}
                   <strong>recontada automaticamente</strong> no mesmo ato: idêntica ao
                   inventário pré, nada migrou; divergente, a ligação é revertida.
@@ -6212,7 +6212,7 @@ function AdesaoTransicaoPage({
       <div className="dash-note">
         <span>
           Transição por ligação de ator sobre o estado único: o estoque é o mesmo, nada migra.
-          O bloqueio do portal atual é por leitura da situação do ator — ligado no novo significa
+          O bloqueio do Portal Antigo é por leitura da situação do ator — ligado no novo significa
           <strong> operando exclusivamente pelo novo</strong>.
         </span>
       </div>
@@ -6236,12 +6236,12 @@ function AdesaoTransicaoPage({
               <Icon name="check" size={14} />
               <span>
                 <strong>Condição de fim atingida</strong> — todos os atores estão ligados: o módulo
-                de brincos do portal atual pode ser desativado.
+                de brincos do Portal Antigo pode ser desativado.
               </span>
             </div>
           ) : (
             <div className="proj-meta">
-              Fase de convivência — os atores não ligados continuam operando pelo portal atual.
+              Fase de convivência — os atores não ligados continuam operando pelo Portal Antigo.
             </div>
           )}
         </article>
@@ -6262,7 +6262,7 @@ function AdesaoTransicaoPage({
                     {perfil}
                     <small>
                       {c.ligados}/{c.total} ligados ·{" "}
-                      {c.ligados === c.total ? "Operando pelo novo" : "há atores no portal atual"}
+                      {c.ligados === c.total ? "Operando pelo novo" : "há atores no Portal Antigo"}
                     </small>
                   </span>
                   <div className="hbar-track">
@@ -6312,7 +6312,7 @@ function AdesaoTransicaoPage({
                     </td>
                     <td>
                       <Badge tone={ligado ? "blue" : "yellow"}>
-                        {ligado ? "Operando pelo novo" : "Opera pelo portal atual"}
+                        {ligado ? "Operando pelo novo" : "Opera pelo Portal Antigo"}
                       </Badge>
                     </td>
                     <td>
@@ -7691,7 +7691,7 @@ function AtendenteVinculoPage({
             <div className="wide" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <Badge tone="neutral">{labelPerfil(pj.perfil)}</Badge>
               <Badge tone={pj.canal === "NOVO" ? "blue" : "yellow"}>
-                {pj.canal === "NOVO" ? "Operando pelo novo" : "Opera pelo portal atual"}
+                {pj.canal === "NOVO" ? "Operando pelo novo" : "Opera pelo Portal Antigo"}
               </Badge>
               <Badge tone={pj.active ? "green" : "red"}>{pj.active ? "Ativo" : "Suspenso"}</Badge>
             </div>
@@ -7948,7 +7948,7 @@ function HabilitacaoNovoPage({
             <h2>{perfilLoja ? "Agropecuária e atendente" : "Dados do titular"}</h2>
             <p>
               {perfilLoja
-                ? "A agropecuária (PJ) é criada no Portal herdado — aqui você habilita o estocador e vincula a pessoa que opera o balcão."
+                ? "A agropecuária (PJ) é criada no Portal Antigo — aqui você habilita o estocador e vincula a pessoa que opera o balcão."
                 : "Habilitação constitutiva do cadastro — o titular nasce habilitado e ligado neste sistema."}
             </p>
           </div>
@@ -7978,7 +7978,7 @@ function HabilitacaoNovoPage({
             <>
               {!agro ? (
                 <label className="scan-input compact">
-                  <span>AGROPECUÁRIA — BUSCAR A PJ CRIADA NO PORTAL HERDADO (NOME OU CNPJ)</span>
+                  <span>AGROPECUÁRIA — BUSCAR A PJ CRIADA NO PORTAL ANTIGO (NOME OU CNPJ)</span>
                   <div>
                     <Icon name="search" />
                     <input
@@ -7994,7 +7994,7 @@ function HabilitacaoNovoPage({
                   <div>
                     <strong>{agro.nome}</strong>
                     <span>
-                      {agro.doc} · {agro.cidade} · agropecuária criada no Portal herdado
+                      {agro.doc} · {agro.cidade} · agropecuária criada no Portal Antigo
                     </span>
                   </div>
                   <button
@@ -8014,7 +8014,7 @@ function HabilitacaoNovoPage({
                   {resultadosPJ.length === 0 && (
                     <span className="busca-vazia">
                       Nenhuma agropecuária encontrada — a criação de agropecuárias continua no
-                      Portal herdado. Vincule o atendente aqui depois de criá-la lá.
+                      Portal Antigo. Vincule o atendente aqui depois de criá-la lá.
                     </span>
                   )}
                   {resultadosPJ.map((p) => (
@@ -8276,7 +8276,7 @@ function HabilitacaoNovoPage({
           <p className="modal-copy">
             {perfilLoja ? (
               <>
-                A criação da agropecuária continua no <strong>Portal herdado</strong> — aqui você
+                A criação da agropecuária continua no <strong>Portal Antigo</strong> — aqui você
                 apenas habilita o estocador e <strong>vincula o atendente</strong> que opera o
                 balcão. O estoque fica em custódia da agropecuária; a venda ao produtor é
                 registrada pelo atendente, com leitura do código de barras.
@@ -8518,7 +8518,7 @@ const PREFIXO_PERFIL: Record<string, string> = {
 const REGIMES_FILTRO = [
   { id: "TODOS", label: "Todos os regimes" },
   { id: "NOVO", label: "Ligado no novo" },
-  { id: "HERDADO", label: "Portal herdado" },
+  { id: "HERDADO", label: "Portal Antigo" },
 ] as const;
 
 function MiniBars({
@@ -8638,7 +8638,7 @@ function EstocadoresDashboard({
           Dados demonstrativos para validação de layout — não refletem números de produção. Os
           painéis acompanham a rede de estocadores, a fila de aprovações e a cadeia de custódia;
           os indicadores derivam dos registros do sistema (incluindo a visão dos titulares no
-          portal herdado). Recorte atual: <strong>{periodoSel.nome}</strong> · <strong>{perfilNome}</strong> ·{" "}
+          Portal Antigo). Recorte atual: <strong>{periodoSel.nome}</strong> · <strong>{perfilNome}</strong> ·{" "}
           <strong>{regimeNome}</strong>.
         </span>
       </div>
@@ -8724,14 +8724,14 @@ function EstocadoresDashboard({
           <div className="panel-head">
             <div>
               <h2>Estocadores por regime</h2>
-              <p>Ligados no novo × operando no portal herdado (visão unificada)</p>
+              <p>Ligados no novo × operando no Portal Antigo (visão unificada)</p>
             </div>
           </div>
           <SituacaoDonut
             centerLabel="estocadores"
             items={[
               { label: "Ligado no novo", value: ligados, color: "#1565c0" },
-              { label: "Portal herdado", value: noPortal, color: "#d99a3b" },
+              { label: "Portal Antigo", value: noPortal, color: "#d99a3b" },
             ]}
           />
         </section>
