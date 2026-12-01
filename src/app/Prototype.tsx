@@ -7956,9 +7956,9 @@ function HabilitacaoNovoPage({
   const resultados = busca.trim()
     ? baseBusca.filter((p) => `${p.nome} ${p.doc}`.toLowerCase().includes(busca.trim().toLowerCase()))
     : [];
-  // RN-001/RN-012: todos os perfis, exceto Credenciado, são exclusivos de pessoa jurídica
-  // (Credenciado aceita PF e PJ — RN-001); PFs não aparecem para perfis de PJ
-  const perfilExigePJ = perfil !== "CREDENCIADO";
+  // RN-001/RN-012: perfis de PJ (todos, exceto Credenciado e Produtor) exigem titular
+  // pessoa jurídica; o Produtor vincula a pessoa que ele já é — PF ou PJ (RN-013)
+  const perfilExigePJ = perfil !== "CREDENCIADO" && perfil !== "PRODUTOR";
   const resultadosCompat = perfilExigePJ ? resultados.filter((p) => p.natureza === "PJ") : resultados;
   const resultadosPJ = perfilLoja ? resultados.filter((p) => p.natureza === "PJ") : [];
   const resultadosPF = perfilLoja && buscaAtendente.trim()
@@ -8039,13 +8039,11 @@ function HabilitacaoNovoPage({
             <span>PERFIL DE ESTOCADOR — PARA VER AS REGRAS, USE O "i"</span>
             <div className="perfil-regras-controles">
               <select value={perfil} onChange={(e) => setPerfil(e.target.value)}>
-                {perfis
-                  .filter((p) => p.code !== "PRODUTOR")
-                  .map((p) => (
-                    <option key={p.code} value={p.code}>
-                      {p.label ?? labelPerfil(p.code)}
-                    </option>
-                  ))}
+                {perfis.map((p) => (
+                  <option key={p.code} value={p.code}>
+                    {p.label ?? labelPerfil(p.code)}
+                  </option>
+                ))}
               </select>
               <button
                 type="button"
@@ -8058,8 +8056,9 @@ function HabilitacaoNovoPage({
             </div>
           </label>
           <p className="modal-copy" style={{ margin: "-6px 0 0", fontSize: 12 }}>
-            O perfil <strong>Produtor</strong> não é habilitado manualmente — nasce automaticamente
-            na primeira venda ao produtor (RN-013), com perfil travado na matriz de fluxo.
+            O perfil <strong>Produtor</strong> também nasce automaticamente na primeira venda ao
+            produtor (RN-013) — o cadastro manual pela SEAPI antecipa o produtor que ainda não
+            comprou (ex.: destino de uma transferência entre produtores — RN-030).
           </p>
           {perfilLoja ? (
             <>
