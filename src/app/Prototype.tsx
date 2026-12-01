@@ -7854,12 +7854,6 @@ function AtendenteVinculoPage({
           </button>
         </div>
       </section>
-      <div className="dash-note">
-        <span>
-          O atendente fica autorizado a operar em nome da PJ — o vínculo é por CPF e a
-          desativação é lógica: a pessoa permanece no cadastro.
-        </span>
-      </div>
     </div>
   );
 }
