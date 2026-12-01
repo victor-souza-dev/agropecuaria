@@ -10655,7 +10655,7 @@ function PedidosSdaPage({
           className={`dash-tab ${abaFila === "guarda" ? "active" : ""}`}
           onClick={() => setAbaFila("guarda")}
         >
-          Guarda de volume{anomaliasVolume.length > 0 ? ` (${anomaliasVolume.length})` : ""}
+          Fila de anomalias{anomaliasVolume.length > 0 ? ` (${anomaliasVolume.length})` : ""}
         </button>
       </div>
       {abaFila === "fila" && (
@@ -10817,7 +10817,7 @@ function PedidosSdaPage({
       <section className="panel panel-guarda">
         <div className="panel-head">
           <div>
-            <h2>Guarda de volume — pedidos anômalos</h2>
+            <h2>Fila de anomalias</h2>
             <p>
               Detecta pedidos de agropecuárias muito acima do histórico do próprio ator (média
               móvel de 90 dias × multiplicador) — a SEAPI escolhe se o excedente é bloqueado ou
