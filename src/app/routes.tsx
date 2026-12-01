@@ -93,6 +93,10 @@ export const router = createBrowserRouter([
         element: <ModulePage page="habilitacao" />,
       },
       {
+        path: "habilitacao/estocador/:nome",
+        element: <ModulePage page="habilitacao" />,
+      },
+      {
         path: "habilitacao/adesao",
         element: <ModulePage page="habilitacao" />,
       },

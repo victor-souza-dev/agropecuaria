@@ -1160,13 +1160,16 @@ export default function Prototype() {
   const isNumeracaoDashboard = page === "numeracao" && pathSegments.length === 3 && pathSegments[2] === "dashboard";
   const isEstocadoresSubPage =
     page === "habilitacao" &&
-    pathSegments.length === 3 &&
-    (pathSegments[2] === "dashboard" ||
-      pathSegments[2] === "novo" ||
-      pathSegments[2] === "regras" ||
-      pathSegments[2] === "auditoria" ||
-      pathSegments[2] === "estocador-auditoria" ||
-      pathSegments[2] === "adesao");
+    ((pathSegments.length === 3 &&
+      (pathSegments[2] === "dashboard" ||
+        pathSegments[2] === "novo" ||
+        pathSegments[2] === "regras" ||
+        pathSegments[2] === "auditoria" ||
+        pathSegments[2] === "estocador-auditoria" ||
+        pathSegments[2] === "adesao")) ||
+      (pathSegments.length === 4 && pathSegments[2] === "estocador"));
+  const isEstocadorDetalhePage =
+    page === "habilitacao" && pathSegments.length === 4 && pathSegments[2] === "estocador";
   const isEstoqueTitularPage =
     page === "estoque" &&
     pathSegments.length === 3 &&
@@ -1267,13 +1270,15 @@ export default function Prototype() {
       !isFaixaAuditoriaPage &&
       !isAutomacoesAuditoriaPage &&
       !isHistoricoDetailPage &&
-      !isHistoricoAuditoriaPage
+      !isHistoricoAuditoriaPage &&
+      !isEstocadorDetalhePage
     ) {
       navigate(canonicalPath, { replace: true });
     }
   }, [
     isAutomacoesAuditoriaPage,
     isEstocadoresSubPage,
+    isEstocadorDetalhePage,
     isFaixaAuditoriaPage,
     isHistoricoDetailPage,
     isHistoricoAuditoriaPage,
@@ -1401,7 +1406,10 @@ export default function Prototype() {
 
       <main>
         {loading && <PageSkeleton />}
-        {!isTagDetailPage && !isNumeracaoDashboard && !isPedidoSdaDetailPage && (
+        {!isTagDetailPage &&
+          !isNumeracaoDashboard &&
+          !isPedidoSdaDetailPage &&
+          !isEstocadorDetalhePage && (
           <div className="page-heading">
             <div>
               <div className="breadcrumb">
@@ -1620,6 +1628,10 @@ export default function Prototype() {
 export function ModulePage({ page }: { page: Page }) {
   const context = useOutletContext<PrototypeContext>();
   const isNumeracaoDashboard = page === "numeracao" && window.location.pathname.split("/").pop() === "dashboard";
+  // Página de detalhe dedicada: /habilitacao/estocador/<nome>
+  const habilitacaoSegs = window.location.pathname.split("/").filter(Boolean);
+  const ehHabilitacaoEstocador =
+    page === "habilitacao" && habilitacaoSegs.length === 4 && habilitacaoSegs[2] === "estocador";
 
   switch (page) {
     case "transferir":
@@ -1718,6 +1730,8 @@ export function ModulePage({ page }: { page: Page }) {
             trilhaTransicao={context.trilhaTransicao}
           />
         );
+      // Página de detalhe dedicada: /habilitacao/estocador/<nome> (4 segmentos)
+      if (ehHabilitacaoEstocador) return <EstocadorDetalhePage />;
       return (
         <EstocadoresPage
           notify={context.notify}
@@ -5409,6 +5423,234 @@ function InfoTip({ texto }: { texto: string }) {
   );
 }
 
+// Ficha do estocador como PÁGINA dedicada (padrão RangeDetailPage) — rota
+// habilitacao/estocador/:nome; deep link pós-habilitação (?secao=atendentes) rola ao painel
+export function EstocadorDetalhePage() {
+  const { nome } = useParams();
+  const context = useOutletContext<PrototypeContext>();
+  const { role, notify, estocadores, setEstocadores, atendentes, setAtendentes, registraEventoEstocador, registraEventoTransicao } = context;
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const est = estocadores.find((e) => e.name === nome) ?? null;
+  const [revertendo, setRevertendo] = useState(false);
+  const [motivoReversao, setMotivoReversao] = useState("");
+  const [desativando, setDesativando] = useState<string | null>(null);
+  const listaAtendentes = est ? atendentes[est.name] ?? [] : [];
+  useEffect(() => {
+    if (searchParams.get("secao") === "atendentes") {
+      document.getElementById("painel-atendentes")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [searchParams, listaAtendentes.length]);
+  if (!est) {
+    return (
+      <section className="panel movement-not-found">
+        <div className="empty">
+          <div>
+            <Icon name="alert" size={27} />
+          </div>
+          <strong>Estocador não encontrado</strong>
+          <span>O estocador informado não está na listagem de habilitados.</span>
+          <Link className="btn secondary" to={`/${context.role}/habilitacao`}>
+            Voltar aos estocadores
+          </Link>
+        </div>
+      </section>
+    );
+  }
+  function toggleAtivo() {
+    setEstocadores((prev) =>
+      prev.map((x) => (x.name === est!.name ? { ...x, active: !x.active } : x)),
+    );
+    registraEventoEstocador(est!.name, est!.active ? "Suspenso" : "Reativado");
+    notify(est!.active ? "Estocador suspenso com sucesso." : "Estocador reativado com sucesso.");
+  }
+  function reverterAtor() {
+    if (!est || !motivoReversao.trim()) return;
+    const hoje = new Date().toLocaleDateString("pt-BR");
+    setEstocadores((prev) =>
+      prev.map((x) => (x.name === est.name ? { ...x, canal: "HERDADO", ligadoEm: null } : x)),
+    );
+    const contagem = contagemEstoqueAtor(est.name);
+    registraEventoTransicao(
+      est.name,
+      "Reversão",
+      `${contagem.custodias} custódias · ${contagem.itens} itens — nada migrou`,
+      motivoReversao.trim(),
+    );
+    registraEventoEstocador(est.name, "Reversão de canal", motivoReversao.trim());
+    notify("Estado nunca foi tocado — nenhuma custódia migrou; o ator volta a operar no portal atual.");
+    setRevertendo(false);
+    setMotivoReversao("");
+  }
+  function desativarAtendente(cpf: string) {
+    if (!est) return;
+    setAtendentes((prev) => ({
+      ...prev,
+      [est.name]: (prev[est.name] ?? []).map((a) =>
+        a.cpf === cpf ? { ...a, situacao: "DESATIVADO" } : a,
+      ),
+    }));
+    const nome = (atendentes[est.name] ?? []).find((a) => a.cpf === cpf)?.nome ?? "";
+    registraEventoEstocador(est.name, "Atendente desativado", `${nome} — exclusão lógica`);
+    notify("Atendente desativado — exclusão lógica; a pessoa permanece no cadastro.");
+    setDesativando(null);
+  }
+  return (
+    <>
+      <div className="tag-detail-actions tag-detail-hero">
+        <Link className="tag-back-link" to={`/${role}/habilitacao`} aria-label="Voltar aos estocadores">
+          ←
+        </Link>
+        <div className="tag-detail-hero-copy">
+          <div>
+            <h1>Ficha do estocador — {est.name}</h1>
+            <Badge tone={est.canal === "NOVO" ? "blue" : "yellow"}>
+              {est.canal === "NOVO" ? "Ligado no novo" : "Portal herdado"}
+            </Badge>
+          </div>
+          <p>
+            {est.doc} · {est.city} · {labelPerfil(est.perfil)}
+          </p>
+        </div>
+        <div className="header-actions">
+          {est.canal === "NOVO" && (
+            <button className="btn secondary" onClick={() => setRevertendo(true)}>
+              Reverter ligação
+            </button>
+          )}
+          <button className="btn primary" onClick={toggleAtivo}>
+            {est.active ? "Suspender estocador" : "Reativar estocador"}
+          </button>
+        </div>
+      </div>
+
+      <section className="panel tag-info-panel">
+        <div className="panel-head">
+          <div>
+            <h2>Detalhes do cadastro</h2>
+            <p>Identidade, canal de operação e proveniência do estocador</p>
+          </div>
+        </div>
+        <div className="tag-detail-list">
+          <dl>
+            <div>
+              <dt>Perfil de estocador</dt>
+              <dd>{labelPerfil(est.perfil)}</dd>
+            </div>
+            <div>
+              <dt>Canal de operação</dt>
+              <dd>
+                <Badge tone={est.canal === "NOVO" ? "blue" : "yellow"}>
+                  {est.canal === "NOVO" ? "Ligado no novo" : "Portal herdado"}
+                </Badge>
+              </dd>
+            </div>
+            <div>
+              <dt>Operação no portal</dt>
+              <dd>
+                <Badge tone={est.canal === "NOVO" ? "green" : "yellow"}>
+                  {est.canal === "NOVO" ? "Operando pelo novo" : "Opera pelo portal atual"}
+                </Badge>
+              </dd>
+            </div>
+            <div>
+              <dt>Proveniência do cadastro</dt>
+              <dd>{est.origem}</dd>
+            </div>
+            <div>
+              <dt>Operação no novo desde</dt>
+              <dd>{est.ligadoEm ?? "—"}</dd>
+            </div>
+            <div>
+              <dt>Natureza</dt>
+              <dd>{est.type === "PJ" ? "Pessoa jurídica" : "Pessoa física"}</dd>
+            </div>
+            <div>
+              <dt>Atendentes habilitados</dt>
+              <dd>
+                {est.type === "PJ"
+                  ? listaAtendentes.filter((a) => a.situacao === "ATIVO").length
+                  : "—"}
+              </dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      {est.type === "PJ" && est.canal === "NOVO" && (
+        <section className="panel tag-info-panel" id="painel-atendentes">
+          <div className="panel-head">
+            <div>
+              <h2>Atendentes</h2>
+              <span>Usuários autorizados a operar em nome da PJ</span>
+            </div>
+            <button
+              className="btn secondary"
+              onClick={() =>
+                navigate(
+                  `/habilitacao/novo?modo=ATENDENTE&estocador=${encodeURIComponent(est.name)}`,
+                )
+              }
+            >
+              <Icon name="plus" /> Habilitar atendente
+            </button>
+          </div>
+          {listaAtendentes.length === 0 ? (
+            <p className="modal-copy" style={{ padding: "0 20px 14px" }}>
+              Nenhum atendente habilitado — habilite o primeiro vínculo por CPF.
+            </p>
+          ) : (
+            <div className="attendants" style={{ padding: "0 20px 18px" }}>
+              {listaAtendentes.map((a) => (
+                <article key={a.cpf}>
+                  <div className="initials">{iniciaisNome(a.nome)}</div>
+                  <div>
+                    <strong>{a.nome}</strong>
+                    <span>CPF {a.cpf}</span>
+                    <small>{a.usuario}</small>
+                  </div>
+                  {a.situacao === "ATIVO" ? (
+                    desativando === a.cpf ? (
+                      <div className="chip-set">
+                        <button className="chip active" onClick={() => desativarAtendente(a.cpf)}>
+                          Confirmar
+                        </button>
+                        <button className="chip" onClick={() => setDesativando(null)}>
+                          Cancelar
+                        </button>
+                      </div>
+                    ) : (
+                      <button className="text-btn danger-link" onClick={() => setDesativando(a.cpf)}>
+                        Desativar
+                      </button>
+                    )
+                  ) : null}
+                  <Badge tone={a.situacao === "ATIVO" ? "green" : "neutral"}>
+                    {a.situacao === "ATIVO" ? "Ativo" : "Desativado"}
+                  </Badge>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+      {est.canal === "HERDADO" && (
+        <p className="modal-copy" style={{ padding: "0 4px 8px" }}>
+          Titular operando no Portal atual — use <strong>Reverter ligação</strong> apenas se o
+          canal precisar voltar; para habilitar o acesso a um canal herdado, use{" "}
+          <strong>Ligar no novo</strong> na listagem de estocadores.
+        </p>
+      )}
+      <Link
+        className="btn secondary audit-link"
+        to={`/${role}/habilitacao/estocador-auditoria?nome=${encodeURIComponent(est.name)}`}
+      >
+        <Icon name="history" size={15} /> Ver auditoria completa do estocador
+      </Link>
+    </>
+  );
+}
+
 function EstocadoresPage({
   notify,
   role,
@@ -5438,7 +5680,6 @@ function EstocadoresPage({
   const navigate = useNavigate();
   const holderList = estocadores;
   const setHolderList = setEstocadores;
-  const [searchParams, setSearchParams] = useSearchParams();
   const [searchH, setSearchH] = useState("");
   const [filterPerfilH, setFilterPerfilH] = useState("Todos os perfis");
   const [filterCanalH, setFilterCanalH] = useState("Todos os canais");
@@ -5449,17 +5690,6 @@ function EstocadoresPage({
   const [ligarPasso, setLigarPasso] = useState<1 | 2 | 3>(1);
   const [ligarJanela, setLigarJanela] = useState("");
   const [ligarPre, setLigarPre] = useState<{ custodias: number; itens: number } | null>(null);
-  const [revertendo, setRevertendo] = useState<Estocador | null>(null);
-  const [motivoReversao, setMotivoReversao] = useState("");
-  // RN-001-2: atendentes no contexto global — o vínculo acontece na página dedicada
-  // (/habilitacao/novo?modo=ATENDENTE) e a ficha lê/consulta (desativação lógica)
-  const [desativando, setDesativando] = useState<string | null>(null);
-  const [detalheNome, setDetalheNome] = useState<string | null>(() => searchParams.get("estocador"));
-  const detalheAtual = detalheNome ? holderList.find((h) => h.name === detalheNome) ?? null : null;
-  function fecharFicha() {
-    setDetalheNome(null);
-    setSearchParams({}, { replace: true });
-  }
   const rows = holderList.filter((h) => {
     if (filterPerfilH !== "Todos os perfis" && h.perfil !== filterPerfilH) return false;
     if (filterCanalH === "Ligado no novo" && h.canal !== "NOVO") return false;
@@ -5524,45 +5754,6 @@ function EstocadoresPage({
     }
     setLigar(null);
     setLigarPre(null);
-  }
-  function reverterAtor() {
-    if (!revertendo || !motivoReversao.trim()) return;
-    setHolderList((prev) =>
-      prev.map((x) =>
-        x.name === revertendo.name ? { ...x, canal: "HERDADO", ligadoEm: null } : x,
-      ),
-    );
-    registraEventoTransicao(
-      revertendo.name,
-      "Reversão",
-      `${contagemAtor(revertendo).custodias} custódias · ${contagemAtor(revertendo).itens} itens — nada migrou`,
-      motivoReversao.trim(),
-    );
-    registraEventoLocal(revertendo.name, "Reversão de canal", motivoReversao.trim());
-    notify("Estado nunca foi tocado — nenhuma custódia migrou; o ator volta a operar no portal atual.");
-    setRevertendo(null);
-    setMotivoReversao("");
-  }
-  function toggleAtivo(est: Estocador) {
-    setHolderList((prev) =>
-      prev.map((x) => (x.name === est.name ? { ...x, active: !x.active } : x)),
-    );
-    registraEventoLocal(est.name, est.active ? "Suspenso" : "Reativado");
-    notify(est.active ? "Estocador suspenso com sucesso." : "Estocador reativado com sucesso.");
-  }
-  // Exclusão lógica (RN-001-2): a PF permanece no cadastro — só o vínculo desativa.
-  // Consultiva: permanece na ficha; o vínculo (habilitar) acontece na página dedicada.
-  function desativarAtendente(est: Estocador, cpf: string) {
-    setAtendentes((prev) => ({
-      ...prev,
-      [est.name]: (prev[est.name] ?? []).map((a) =>
-        a.cpf === cpf ? { ...a, situacao: "DESATIVADO" } : a,
-      ),
-    }));
-    const nome = (atendentes[est.name] ?? []).find((a) => a.cpf === cpf)?.nome ?? "";
-    registraEventoEstocador(est.name, "Atendente desativado", `${nome} — exclusão lógica`);
-    notify("Atendente desativado — exclusão lógica; a pessoa permanece no cadastro.");
-    setDesativando(null);
   }
   return (
     <div className="page-container">
@@ -5708,12 +5899,7 @@ function EstocadoresPage({
                         Ligar no novo
                       </button>
                     )}
-                    {h.canal === "NOVO" && (
-                      <button className="text-btn" onClick={() => setRevertendo(h)}>
-                        Reverter
-                      </button>
-                    )}
-                    <button className="text-btn" onClick={() => setDetalheNome(h.name)}>
+                    <button className="text-btn" onClick={() => navigate(`/habilitacao/estocador/${encodeURIComponent(h.name)}`)}>
                       Detalhes
                     </button>
                   </div>
@@ -5769,12 +5955,7 @@ function EstocadoresPage({
                         Ligar no novo
                       </button>
                     )}
-                    {h.canal === "NOVO" && (
-                      <button className="text-btn" onClick={() => setRevertendo(h)}>
-                        Reverter
-                      </button>
-                    )}
-                    <button className="text-btn" onClick={() => setDetalheNome(h.name)}>
+                    <button className="text-btn" onClick={() => navigate(`/habilitacao/estocador/${encodeURIComponent(h.name)}`)}>
                       Detalhes
                     </button>
                   </div>
@@ -5928,195 +6109,7 @@ function EstocadoresPage({
           </div>
         </ModalShell>
       )}
-      {revertendo && (
-        <ModalShell
-          title={`Reverter ligação — ${revertendo.name}`}
-          subtitle="O ator volta a operar pelo portal atual. O motivo é obrigatório e fica na trilha de transição."
-          onClose={() => {
-            setRevertendo(null);
-            setMotivoReversao("");
-          }}
-        >
-          <div className="modal-body atend-modal">
-            <div className="atend-warn">
-              <Icon name="alert" size={14} />
-              <span>
-                A reversão é segura por construção: o <strong>estado nunca foi tocado</strong> —
-                nenhuma custódia migrou, então nada precisa migrar de volta.
-              </span>
-            </div>
-            <label className="scan-input">
-              <span>MOTIVO DA REVERSÃO</span>
-              <div className="textarea-box">
-                <textarea
-                  value={motivoReversao}
-                  onChange={(e) => setMotivoReversao(e.target.value)}
-                  placeholder="Ex.: instabilidade reportada pelo atendente na operação do novo"
-                />
-              </div>
-            </label>
-          </div>
-          <div className="modal-actions">
-            <button className="btn secondary" onClick={() => { setRevertendo(null); setMotivoReversao(""); }}>
-              Cancelar
-            </button>
-            <button className="btn primary" disabled={!motivoReversao.trim()} onClick={reverterAtor}>
-              Confirmar reversão
-            </button>
-          </div>
-        </ModalShell>
-      )}
-      {detalheAtual && (
-        <ModalShell
-          title="Ficha do estocador"
-          subtitle={`${detalheAtual.doc} · ${detalheAtual.city}`}
-          onClose={() => fecharFicha()}
-        >
-          <div className="modal-body">
-            <div className="tag-detail-list">
-              <dl>
-                <div>
-                  <dt>Perfil de estocador</dt>
-                  <dd>{labelPerfil(detalheAtual.perfil)}</dd>
-                </div>
-                <div>
-                  <dt>Canal de operação</dt>
-                  <dd>
-                    <Badge tone={detalheAtual.canal === "NOVO" ? "blue" : "yellow"}>
-                      {detalheAtual.canal === "NOVO" ? "Ligado no novo" : "Portal herdado"}
-                    </Badge>
-                  </dd>
-                </div>
-                <div>
-                  <dt>Operação no portal</dt>
-                  <dd>
-                    <Badge tone={detalheAtual.canal === "NOVO" ? "green" : "yellow"}>
-                      {detalheAtual.canal === "NOVO" ? "Operando pelo novo" : "Opera pelo portal atual"}
-                    </Badge>
-                  </dd>
-                </div>
-                <div>
-                  <dt>Proveniência do cadastro</dt>
-                  <dd>{detalheAtual.origem}</dd>
-                </div>
-                <div>
-                  <dt>Operação no novo desde</dt>
-                  <dd>{detalheAtual.ligadoEm ?? "—"}</dd>
-                </div>
-                <div>
-                  <dt>Natureza</dt>
-                  <dd>{detalheAtual.type === "PJ" ? "Pessoa jurídica" : "Pessoa física"}</dd>
-                </div>
-                <div>
-                  <dt>Atendentes habilitados</dt>
-                  <dd>
-                    {detalheAtual.type === "PJ"
-                      ? (atendentes[detalheAtual.name] ?? []).filter((a) => a.situacao === "ATIVO").length
-                      : "—"}
-                  </dd>
-                </div>
-              </dl>
-            </div>
-            {detalheAtual.canal === "HERDADO" && (
-              <p className="modal-copy">
-                Titular operando no Portal atual — use <strong>Ligar no novo</strong> na listagem
-                para abrir o fluxo guiado (agendamento, inventário pré e ligação com recontagem).
-                O estoque é o mesmo estado, nada é migrado.
-              </p>
-            )}
-            {detalheAtual.type === "PJ" && detalheAtual.canal === "NOVO" && (
-              <>
-                <div className="attendant-title">
-                  <div>
-                    <strong>Atendentes</strong>
-                    <span>Usuários autorizados a operar em nome da loja</span>
-                  </div>
-                  <button
-                    className="btn secondary"
-                    onClick={() =>
-                      navigate(
-                        `/${role}/habilitacao/novo?modo=ATENDENTE&estocador=${encodeURIComponent(detalheAtual.name)}`,
-                      )
-                    }
-                  >
-                    <Icon name="plus" /> Habilitar atendente
-                  </button>
-                </div>
-                {(() => {
-                  const lista = atendentes[detalheAtual.name] ?? [];
-                  if (lista.length === 0) {
-                    return (
-                      <p className="modal-copy">
-                        Nenhum atendente habilitado — habilite o primeiro vínculo por CPF.
-                      </p>
-                    );
-                  }
-                  return (
-                    <div className="attendants">
-                      {lista.map((a) => (
-                        <article key={a.cpf}>
-                          <div className="initials">{iniciaisNome(a.nome)}</div>
-                          <div>
-                            <strong>{a.nome}</strong>
-                            <span>CPF {a.cpf}</span>
-                            <small>{a.usuario}</small>
-                          </div>
-                          {a.situacao === "ATIVO" ? (
-                            desativando === a.cpf ? (
-                              <div className="chip-set">
-                                <button className="chip active" onClick={() => desativarAtendente(detalheAtual, a.cpf)}>
-                                  Confirmar
-                                </button>
-                                <button className="chip" onClick={() => setDesativando(null)}>
-                                  Cancelar
-                                </button>
-                              </div>
-                            ) : (
-                              <button className="text-btn danger-link" onClick={() => setDesativando(a.cpf)}>
-                                Desativar
-                              </button>
-                            )
-                          ) : null}
-                          <Badge tone={a.situacao === "ATIVO" ? "green" : "neutral"}>
-                            {a.situacao === "ATIVO" ? "Ativo" : "Desativado"}
-                          </Badge>
-                        </article>
-                      ))}
-                    </div>
-                  );
-                })()}
-              </>
-            )}
-            <Link
-              className="btn secondary audit-link"
-              to={`/${role}/habilitacao/estocador-auditoria?nome=${encodeURIComponent(detalheAtual.name)}`}
-            >
-              <Icon name="history" size={15} /> Ver auditoria completa do estocador
-            </Link>
-          </div>
-          <div className="modal-actions">
-            <button className="btn secondary" onClick={fecharFicha}>
-              Fechar
-            </button>
-            {detalheAtual.canal === "NOVO" && (
-              <button
-                className="btn secondary"
-                onClick={() => {
-                  fecharFicha();
-                  setRevertendo(detalheAtual);
-                  setMotivoReversao("");
-                }}
-              >
-                Reverter ligação
-              </button>
-            )}
-            <button className="btn primary" onClick={() => toggleAtivo(detalheAtual)}>
-              {detalheAtual.active ? "Suspender estocador" : "Reativar estocador"}
-            </button>
-          </div>
-        </ModalShell>
-      )}
-    </div>
+      </div>
   );
 }
 
@@ -6287,6 +6280,8 @@ function AdesaoTransicaoPage({
   );
 }
 
+
+// RN-013 (ADR-038): painel de acompanhamento da adoção — censo, progresso e trilha de transição
 function ProfilesPanel({
   notify,
   perfis,
@@ -7553,7 +7548,9 @@ function AtendenteVinculoPage({
     setIdx(-1);
   }
   function voltarFicha() {
-    navigate(`/${role}/habilitacao?estocador=${encodeURIComponent(estocador)}`);
+    navigate(
+      `/${role}/habilitacao/estocador/${encodeURIComponent(estocador)}?secao=atendentes`,
+    );
   }
   function confirmar() {
     if (!pj) return;
