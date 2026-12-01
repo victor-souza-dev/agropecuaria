@@ -5049,7 +5049,7 @@ type Estocador = {
   city: string;
   type: "PJ" | "PF";
   active: boolean;
-  canal: "NOVO" | "HERDADO";
+  canal: "NOVO" | "ANTIGO";
   perfil: string;
   origem: string;
   ligadoEm: string | null;
@@ -5077,7 +5077,7 @@ const estocadoresBase: Estocador[] = [
     city: "Cruz Alta/RS",
     type: "PJ",
     active: true,
-    canal: "HERDADO",
+    canal: "ANTIGO",
     perfil: "LOJA_AGROPECUARIA",
     origem: "Carga inicial de identidade — 01/05/2025",
     ligadoEm: null,
@@ -5089,7 +5089,7 @@ const estocadoresBase: Estocador[] = [
     city: "Bagé/RS",
     type: "PJ",
     active: true,
-    canal: "HERDADO",
+    canal: "ANTIGO",
     perfil: "PREFEITURA",
     origem: "Carga inicial de identidade — 01/05/2025",
     ligadoEm: null,
@@ -5101,7 +5101,7 @@ const estocadoresBase: Estocador[] = [
     city: "Ijuí/RS",
     type: "PJ",
     active: true,
-    canal: "HERDADO",
+    canal: "ANTIGO",
     perfil: "COOPERATIVA_LEITE",
     origem: "Carga inicial de identidade — 01/05/2025",
     ligadoEm: null,
@@ -5468,7 +5468,7 @@ export function EstocadorDetalhePage() {
     if (!est || !motivoReversao.trim()) return;
     const hoje = new Date().toLocaleDateString("pt-BR");
     setEstocadores((prev) =>
-      prev.map((x) => (x.name === est.name ? { ...x, canal: "HERDADO", ligadoEm: null } : x)),
+      prev.map((x) => (x.name === est.name ? { ...x, canal: "ANTIGO", ligadoEm: null } : x)),
     );
     const contagem = contagemEstoqueAtor(est.name);
     registraEventoTransicao(
@@ -5655,11 +5655,10 @@ export function EstocadorDetalhePage() {
         )}
       </div>
 
-      {est.canal === "HERDADO" && (
+      {est.canal === "ANTIGO" && (
         <div className="dash-note">
           <span>
-            Titular operando no Portal Antigo — use <strong>Reverter ligação</strong> apenas se o
-            canal precisar voltar; para habilitar o acesso a um canal herdado, use{" "}
+            Titular operando no Portal Antigo — para iniciar a adoção, use{" "}
             <strong>Ligar no novo</strong> na listagem de estocadores.
           </span>
         </div>
@@ -5756,7 +5755,7 @@ function EstocadoresPage({
   const rows = holderList.filter((h) => {
     if (filterPerfilH !== "Todos os perfis" && h.perfil !== filterPerfilH) return false;
     if (filterCanalH === "Ligado no novo" && h.canal !== "NOVO") return false;
-    if (filterCanalH === "Portal Antigo" && h.canal !== "HERDADO") return false;
+    if (filterCanalH === "Portal Antigo" && h.canal !== "ANTIGO") return false;
     if (filterSituacaoH === "Ativos" && !h.active) return false;
     if (filterSituacaoH === "Suspensos" && h.active) return false;
     const q = searchH.trim().toLowerCase();
@@ -5957,7 +5956,7 @@ function EstocadoresPage({
                 <td>{h.city}</td>
                 <td className="td-actions">
                   <div className="action-cell">
-                    {h.canal === "HERDADO" && (
+                    {h.canal === "ANTIGO" && (
                       <button className="text-btn" onClick={() => abrirLigacao(h)}>
                         Ligar no novo
                       </button>
@@ -6013,7 +6012,7 @@ function EstocadoresPage({
                     <span className="tag-value" style={h.active ? { color: "#2e7d32" } : { color: "#e65100" }}>{h.active ? "Ativo" : "Suspenso"}</span>
                   </div>
                   <div className="grid-card-tag grid-card-tag--num">
-                    {h.canal === "HERDADO" && (
+                    {h.canal === "ANTIGO" && (
                       <button className="text-btn" onClick={() => abrirLigacao(h)}>
                         Ligar no novo
                       </button>
@@ -8518,7 +8517,7 @@ const PREFIXO_PERFIL: Record<string, string> = {
 const REGIMES_FILTRO = [
   { id: "TODOS", label: "Todos os regimes" },
   { id: "NOVO", label: "Ligado no novo" },
-  { id: "HERDADO", label: "Portal Antigo" },
+  { id: "ANTIGO", label: "Portal Antigo" },
 ] as const;
 
 function MiniBars({
@@ -8574,7 +8573,7 @@ function EstocadoresDashboard({
   >("aprovacoes");
   const [periodoId, setPeriodoId] = useState(90);
   const [perfilFiltro, setPerfilFiltro] = useState("TODOS");
-  const [regimeFiltro, setRegimeFiltro] = useState<"TODOS" | "NOVO" | "HERDADO">("TODOS");
+  const [regimeFiltro, setRegimeFiltro] = useState<"TODOS" | "NOVO" | "ANTIGO">("TODOS");
   const [perfilAberto, setPerfilAberto] = useState(false);
   const perfilRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -8593,7 +8592,7 @@ function EstocadoresDashboard({
   const opcoesPerfil = ["TODOS", ...perfis.map((p) => p.code)];
   const periodoSel = PERIODOS_ESTOQUES.find((p) => p.id === periodoId)!;
   const fP = periodoSel.f;
-  const fR = regimeFiltro === "NOVO" ? 0.11 : regimeFiltro === "HERDADO" ? 0.89 : 1;
+  const fR = regimeFiltro === "NOVO" ? 0.11 : regimeFiltro === "ANTIGO" ? 0.89 : 1;
   const fS = SHARE_PERFIL[perfilFiltro] ?? 0.02;
   const escSnap = (n: number) => (n > 0 ? Math.max(1, Math.round(n * fR * fS)) : 0);
   const escPeriodo = (n: number) => (n > 0 ? Math.max(1, Math.round(n * fP * fR * fS)) : 0);
