@@ -536,7 +536,7 @@ const nav: Record<Role, { id: Page; label: string; icon: string }[]> = {
   loja: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
     { id: "recebimento", label: "Recebimento", icon: "scan" },
-    { id: "venda", label: "Venda ao produtor", icon: "sale" },
+    { id: "venda", label: "Venda de Brincos", icon: "sale" },
     { id: "historico", label: "Movimentações", icon: "history" },
     { id: "solicitar", label: "Solicitar brincos", icon: "request" },
   ],
@@ -1621,7 +1621,7 @@ export default function Prototype() {
             setPendingProducer("");
             setSaleReset((value) => value + 1);
             finishMovement(
-              "Venda declarada. Brincos creditados imediatamente ao estoque do produtor.",
+              "Venda declarada. Brincos creditados imediatamente ao estoque do comprador.",
             );
           }}
           count={pendingSale.length}
@@ -4403,13 +4403,21 @@ function SalePage({ onConfirm }: { onConfirm: (tags: string[], producer: string)
       rangeId: range.id,
     })),
   );
-  const producers = [
+  // CR-026: compradores elegíveis derivados da matriz RN-012 (LOJA VENDA/DESTINO ESCOPO —
+  // seed: PRODUTOR + CREDENCIADO) — modular: novos tipos entram pela config da matriz,
+  // sem mudar a tela
+  const tiposCompradores = [
+    { code: "PRODUTOR", label: "Produtor rural" },
+    { code: "CREDENCIADO", label: "Credenciado" },
+  ];
+  const buyers = [
     {
       id: "RS-4314902-0187",
       name: "João Pedro Fagundes",
       initials: "JF",
       document: "CPF 486.***.***-15",
       city: "Bagé/RS",
+      tipo: "PRODUTOR",
     },
     {
       id: "RS-4300406-0221",
@@ -4417,6 +4425,7 @@ function SalePage({ onConfirm }: { onConfirm: (tags: string[], producer: string)
       initials: "AD",
       document: "CPF 731.***.***-04",
       city: "Alegrete/RS",
+      tipo: "PRODUTOR",
     },
     {
       id: "RS-4316907-0094",
@@ -4424,11 +4433,29 @@ function SalePage({ onConfirm }: { onConfirm: (tags: string[], producer: string)
       initials: "CS",
       document: "CPF 205.***.***-61",
       city: "Santa Maria/RS",
+      tipo: "PRODUTOR",
+    },
+    {
+      id: "RS-4312001-0012",
+      name: "Antônio Carlos Silveira",
+      initials: "AS",
+      document: "CPF 123.***.***-00",
+      city: "Rio Grande/RS",
+      tipo: "CREDENCIADO",
+    },
+    {
+      id: "RS-4312002-0044",
+      name: "Maria Inês Ferreira",
+      initials: "MI",
+      document: "CPF 987.***.***-00",
+      city: "Bagé/RS",
+      tipo: "CREDENCIADO",
     },
   ];
+  const [tipoComprador, setTipoComprador] = useState(tiposCompradores[0].code);
   const [query, setQuery] = useState("");
   const [showResults, setShowResults] = useState(false);
-  const [selectedProducer, setSelectedProducer] = useState<(typeof producers)[number] | null>(null);
+  const [selectedProducer, setSelectedProducer] = useState<(typeof buyers)[number] | null>(null);
   const [saleMode, setSaleMode] = useState<"unit" | "range">("unit");
   const [scan, setScan] = useState("");
   const [rangeScan, setRangeScan] = useState("");
@@ -4436,13 +4463,15 @@ function SalePage({ onConfirm }: { onConfirm: (tags: string[], producer: string)
   const [tags, setTags] = useState<string[]>([]);
   const [error, setError] = useState("");
   const normalizedQuery = query.trim().toLocaleLowerCase("pt-BR");
-  const filteredProducers = producers.filter((producer) =>
-    `${producer.name} ${producer.document} ${producer.id}`
-      .toLocaleLowerCase("pt-BR")
-      .includes(normalizedQuery),
-  );
+  const filteredProducers = buyers
+    .filter((buyer) => buyer.tipo === tipoComprador)
+    .filter((buyer) =>
+      `${buyer.name} ${buyer.document} ${buyer.id}`
+        .toLocaleLowerCase("pt-BR")
+        .includes(normalizedQuery),
+    );
 
-  function selectProducer(producer: (typeof producers)[number]) {
+  function selectProducer(producer: (typeof buyers)[number]) {
     setSelectedProducer(producer);
     setQuery(producer.name);
     setShowResults(false);
@@ -4529,8 +4558,39 @@ function SalePage({ onConfirm }: { onConfirm: (tags: string[], producer: string)
         <section className="panel form-section">
           <div className="section-number">1</div>
           <div className="section-body">
-            <h2>Identifique o produtor</h2>
-            <p>Busque por nome, CPF ou número do estabelecimento rural.</p>
+            <h2>Tipo de comprador</h2>
+            <p>
+              Tipos elegíveis para venda conforme a matriz de perfis (RN-012 — CR-026) — modular:
+              novos tipos entram pela configuração da matriz, sem mudar a tela.
+            </p>
+            <div className="segmented sale-mode-toggle">
+              {tiposCompradores.map((tipo) => (
+                <button
+                  key={tipo.code}
+                  className={tipoComprador === tipo.code ? "selected" : ""}
+                  onClick={() => {
+                    setTipoComprador(tipo.code);
+                    setSelectedProducer(null);
+                    setQuery("");
+                  }}
+                >
+                  {tipo.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+        <section className="panel form-section">
+          <div className="section-number">2</div>
+          <div className="section-body">
+            <h2>Identifique o comprador</h2>
+            <p>
+              Busque por nome, CPF ou número do estabelecimento — atores do tipo{" "}
+              <strong>
+                {tiposCompradores.find((t) => t.code === tipoComprador)?.label ?? tipoComprador}
+              </strong>
+              .
+            </p>
             <div className="producer-search">
               <Icon name="search" />
               <input
@@ -4574,8 +4634,11 @@ function SalePage({ onConfirm }: { onConfirm: (tags: string[], producer: string)
                   ))
                 ) : (
                   <div className="producer-no-results">
-                    <strong>Nenhum produtor encontrado</strong>
-                    <span>Revise o nome, CPF ou número do estabelecimento.</span>
+                    <strong>Nenhum comprador encontrado</strong>
+                    <span>
+                      Nenhum ator do tipo selecionado para "{query}" — revise a busca ou troque o
+                      tipo de comprador.
+                    </span>
                   </div>
                 )}
               </div>
@@ -4606,7 +4669,7 @@ function SalePage({ onConfirm }: { onConfirm: (tags: string[], producer: string)
           </div>
         </section>
         <section className="panel form-section">
-          <div className="section-number">2</div>
+          <div className="section-number">3</div>
           <div className="section-body">
             <div className="sale-mode-heading">
               <div>
@@ -4829,7 +4892,7 @@ function SalePage({ onConfirm }: { onConfirm: (tags: string[], producer: string)
         </div>
         <dl>
           <div>
-            <dt>Produtor</dt>
+            <dt>Comprador</dt>
             <dd>{selectedProducer?.name || "Não selecionado"}</dd>
           </div>
           <div>
@@ -4857,7 +4920,7 @@ function SalePage({ onConfirm }: { onConfirm: (tags: string[], producer: string)
           <Icon name="alert" />
           <p>
             <strong>Venda definitiva</strong>Após confirmar, os brincos serão creditados
-            imediatamente ao produtor.
+            imediatamente ao comprador.
           </p>
         </div>
         <button
@@ -14609,16 +14672,16 @@ function SaleConfirmModal({
 }) {
   return (
     <ModalShell
-      title="Declarar venda ao produtor"
+      title="Declarar venda de brincos"
       subtitle="Revise os dados antes de concluir."
       onClose={close}
     >
       <div className="modal-body">
         <div className="sale-final">
           <div>
-            <span>PRODUTOR</span>
+            <span>COMPRADOR</span>
             <strong>{producer}</strong>
-            <small>Produtor selecionado e regular</small>
+            <small>Comprador selecionado e regular</small>
           </div>
           <div>
             <span>QUANTIDADE</span>
@@ -14631,8 +14694,8 @@ function SaleConfirmModal({
           <div>
             <strong>A venda é definitiva</strong>
             <span>
-              Os brincos serão creditados ao produtor agora. Após declarar, a saída será apenas por
-              devolução.
+              Os brincos serão creditados ao comprador agora. Após declarar, a saída será apenas
+              por devolução.
             </span>
           </div>
         </div>
