@@ -5274,7 +5274,7 @@ function HistoryPage({
         <h3>Movimentações de custódia</h3>
       </section>
       {role !== "seapi" && (
-        <div className="dash-tabs">
+        <div className="dash-tabs" style={{ marginBottom: 14 }}>
           <button
             className={`dash-tab ${abaMov === "movimentos" ? "active" : ""}`}
             onClick={() => setAbaMov("movimentos")}
