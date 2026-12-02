@@ -13271,7 +13271,7 @@ function PedidoSdaFormPage({
     navigate(`/${role}/pedidos-sda`);
   }
   return (
-    <div className="request-layout">
+    <div style={{ maxWidth: 720, margin: "0 auto" }}>
       <section className="panel request-form">
         <div className="panel-head">
           <div>
