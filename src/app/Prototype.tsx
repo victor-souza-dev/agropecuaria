@@ -5169,25 +5169,23 @@ function HistoryPage({
     <div className="page-container">
       <section className="header">
         <h3>Movimentações de custódia</h3>
-        <div className="header-actions">
-          {role !== "seapi" && (
-            <div className="dash-tabs">
-              <button
-                className={abaMov === "movimentos" ? "active" : ""}
-                onClick={() => setAbaMov("movimentos")}
-              >
-                Movimentações
-              </button>
-              <button
-                className={abaMov === "pendencias" ? "active" : ""}
-                onClick={() => setAbaMov("pendencias")}
-              >
-                Pendências{minhasPendencias.length > 0 ? ` (${minhasPendencias.length})` : ""}
-              </button>
-            </div>
-          )}
-        </div>
       </section>
+      {role !== "seapi" && (
+        <div className="dash-tabs">
+          <button
+            className={`dash-tab ${abaMov === "movimentos" ? "active" : ""}`}
+            onClick={() => setAbaMov("movimentos")}
+          >
+            Movimentações
+          </button>
+          <button
+            className={`dash-tab ${abaMov === "pendencias" ? "active" : ""}`}
+            onClick={() => setAbaMov("pendencias")}
+          >
+            Pendências{minhasPendencias.length > 0 ? ` (${minhasPendencias.length})` : ""}
+          </button>
+        </div>
+      )}
       {role !== "seapi" && abaMov === "pendencias" && (
         <section className="panel dash-mt" style={{ borderColor: "#eba539" }}>
           <div className="panel-head">
