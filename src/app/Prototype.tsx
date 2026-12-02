@@ -4420,9 +4420,14 @@ function SalePage({
   const perfilVendedor = "LOJA_AGROPECUARIA";
   const origemVenda = regras[perfilVendedor]?.["Venda"]?.origem ?? { tipo: "LIVRE" };
   const vendaBloqueada = origemVenda.tipo === "BLOQUEIO";
+  // RN-012 — validação dos DOIS lados: o lado ORIGEM da vendedora (ESCOPO) também restringe
+  // a lista — só aparecem compradores que estão simultaneamente nos alvos da origem e cujo
+  // lado DESTINO autoriza a loja como remetente
+  const alvosOrigem = origemVenda.tipo === "ESCOPO" ? (origemVenda.alvos ?? []) : null;
   const tiposCompradores = perfis
     .filter((p) => p.code !== perfilVendedor && p.code !== "FABRICA" && p.code !== "SEAPI")
     .filter((p) => {
+      if (alvosOrigem && !alvosOrigem.includes(p.code)) return false;
       const destino = regras[p.code]?.["Venda"]?.destino ?? { tipo: "LIVRE" };
       if (destino.tipo === "BLOQUEIO") return false;
       if (destino.tipo === "ESCOPO" && !(destino.alvos ?? []).includes(perfilVendedor)) return false;
