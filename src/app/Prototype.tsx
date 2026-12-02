@@ -12722,9 +12722,11 @@ function PedidosSdaPage({
           onClose={() => setConfigAnomalia(false)}
         >
           <div className="modal-body">
-            <div className="filters">
-              <div className="filter-group">
-                <span className="filter-label">Modo da guarda</span>
+            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+              <div>
+                <span className="filter-label" style={{ display: "block", marginBottom: 8 }}>
+                  MODO DA GUARDA
+                </span>
                 <div className="chip-set">
                   {(["BLOQUEAR", "AVISAR"] as const).map((m) => (
                     <button
@@ -12737,8 +12739,10 @@ function PedidosSdaPage({
                   ))}
                 </div>
               </div>
-              <div className="filter-group">
-                <span className="filter-label">Multiplicador do limite</span>
+              <div>
+                <span className="filter-label" style={{ display: "block", marginBottom: 8 }}>
+                  MULTIPLICADOR DO LIMITE
+                </span>
                 <div className="chip-set">
                   {[2, 3, 4].map((m) => (
                     <button
