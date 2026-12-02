@@ -4563,22 +4563,24 @@ function SalePage({ onConfirm }: { onConfirm: (tags: string[], producer: string)
               Tipos elegíveis para venda conforme a matriz de perfis (RN-012 — CR-026) — modular:
               novos tipos entram pela configuração da matriz, sem mudar a tela.
             </p>
-            <label className="scan-input compact">
+            <label className="scan-input compact" style={{ marginTop: 26, marginBottom: 10 }}>
               <span>SELECIONE O TIPO DE ATOR COMPRADOR</span>
-              <select
-                value={tipoComprador}
-                onChange={(e) => {
-                  setTipoComprador(e.target.value);
-                  setSelectedProducer(null);
-                  setQuery("");
-                }}
-              >
-                {tiposCompradores.map((tipo) => (
-                  <option key={tipo.code} value={tipo.code}>
-                    {tipo.label}
-                  </option>
-                ))}
-              </select>
+              <div>
+                <select
+                  value={tipoComprador}
+                  onChange={(e) => {
+                    setTipoComprador(e.target.value);
+                    setSelectedProducer(null);
+                    setQuery("");
+                  }}
+                >
+                  {tiposCompradores.map((tipo) => (
+                    <option key={tipo.code} value={tipo.code}>
+                      {tipo.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </label>
           </div>
         </section>
