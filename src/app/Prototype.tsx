@@ -13254,17 +13254,18 @@ function PedidoSdaFormPage({
   const [destinoFabricacao, setDestinoFabricacao] = useState<"DIRETO" | "SEDE">("DIRETO");
   // Base de atores da SEAPI — o TIPO selecionado liga a busca ao perfil do solicitante
   const baseAtores = [
-    { nome: "Agropecuária Pampa Sul Ltda.", tipo: "LOJA_AGROPECUARIA", municipio: "Pelotas", doc: "05.043.762/0001-68", natureza: "PJ" },
-    { nome: "Comercial Rural Tradição Ltda.", tipo: "LOJA_AGROPECUARIA", municipio: "Santa Maria", doc: "12.345.678/0001-90", natureza: "PJ" },
-    { nome: "Prefeitura Municipal de Bagé", tipo: "PREFEITURA", municipio: "Bagé", doc: "92.876.543/0001-10", natureza: "PJ" },
-    { nome: "Cooperativa Agropecuária Vale do Verde", tipo: "COOPERATIVA_LEITE", municipio: "Frederico Westphalen", doc: "45.678.912/0001-33", natureza: "PJ" },
-    { nome: "Fazenda Boa Vista Agropecuária Ltda.", tipo: "PRODUTOR", municipio: "Uruguaiana", doc: "51.999.888/0001-77", natureza: "PJ" },
-    { nome: "João Pedro Fagundes", tipo: "PRODUTOR", municipio: "Dom Pedrito", doc: "234.567.890-11", natureza: "PF" },
-    { nome: "Antônio Carlos Silveira", tipo: "CREDENCIADO", municipio: "Rio Grande", doc: "123.456.789-00", natureza: "PF" },
+    { nome: "Agropecuária Pampa Sul Ltda.", tipos: ["LOJA_AGROPECUARIA"], municipio: "Pelotas", doc: "05.043.762/0001-68", natureza: "PJ" },
+    { nome: "Comercial Rural Tradição Ltda.", tipos: ["LOJA_AGROPECUARIA"], municipio: "Santa Maria", doc: "12.345.678/0001-90", natureza: "PJ" },
+    { nome: "Prefeitura Municipal de Bagé", tipos: ["PREFEITURA"], municipio: "Bagé", doc: "92.876.543/0001-10", natureza: "PJ" },
+    { nome: "Cooperativa Agropecuária Vale do Verde", tipos: ["COOPERATIVA_LEITE"], municipio: "Frederico Westphalen", doc: "45.678.912/0001-33", natureza: "PJ" },
+    { nome: "Fazenda Boa Vista Agropecuária Ltda.", tipos: ["PRODUTOR"], municipio: "Uruguaiana", doc: "51.999.888/0001-77", natureza: "PJ" },
+    { nome: "João Pedro Fagundes", tipos: ["PRODUTOR"], municipio: "Dom Pedrito", doc: "234.567.890-11", natureza: "PF" },
+    { nome: "Antônio Carlos Silveira", tipos: ["CREDENCIADO", "PRODUTOR"], municipio: "Rio Grande", doc: "123.456.789-00", natureza: "PF" },
+    { nome: "Maria Inês Ferreira", tipos: ["CREDENCIADO", "PRODUTOR"], municipio: "Bagé", doc: "987.654.321-00", natureza: "PF" },
   ];
   type BaseAtor = (typeof baseAtores)[number];
   const tiposAtor = ["LOJA_AGROPECUARIA", "PRODUTOR", "PREFEITURA", "COOPERATIVA_LEITE", "CREDENCIADO"];
-  const atoresDoTipo = baseAtores.filter((a) => a.tipo === tipoAtor);
+  const atoresDoTipo = baseAtores.filter((a) => a.tipos.includes(tipoAtor));
   const resultadosAtor = buscaAtor.trim()
     ? atoresDoTipo.filter((a) => `${a.nome} ${a.doc}`.toLowerCase().includes(buscaAtor.trim().toLowerCase()))
     : [];
@@ -13368,7 +13369,8 @@ function PedidoSdaFormPage({
                         <span className="atendente-info">
                           <strong>{a.nome}</strong>
                           <small>
-                            {a.doc} · {a.municipio} · {labelPerfil(a.tipo)}
+                            {a.doc} · {a.municipio} ·{" "}
+                            {a.tipos.map((t) => labelPerfil(t)).join(", ")}
                           </small>
                         </span>
                       </button>
