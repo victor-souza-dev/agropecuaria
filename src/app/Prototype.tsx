@@ -78,7 +78,7 @@ function pendenciasSeed(): Pendencia[] {
       qtd: 20,
       data: "28/11/2026",
       situacao: "TACITA",
-      motivo: "Consolidado pelo uso — brinco aplicado a animal (aceite tácito)",
+      motivo: "Brinco aplicado a animal pelo destinatário — a transferência foi aceita automaticamente pelo uso",
     },
   ];
 }
@@ -5153,7 +5153,7 @@ function HistoryPage({
     if (p.situacao === "ABERTA") return <Badge tone="yellow">Aguardando decisão</Badge>;
     if (p.situacao === "APROVADA") return <Badge tone="green">Aprovada</Badge>;
     if (p.situacao === "RECUSADA") return <Badge tone="red">Recusada</Badge>;
-    if (p.situacao === "TACITA") return <Badge tone="purple">Aceite tácito</Badge>;
+    if (p.situacao === "TACITA") return <Badge tone="purple">Aceita pelo uso do brinco</Badge>;
     return <Badge tone="neutral">Cancelada</Badge>;
   }
   const rows = moves.filter((m) => {
