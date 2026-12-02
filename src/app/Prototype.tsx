@@ -5191,10 +5191,6 @@ function HistoryPage({
           <div className="panel-head">
             <div>
               <h2>Movimentações pendentes de decisão</h2>
-              <p>
-                Central de pendências do ator {atorLogado} — o decisor vem da célula da matriz
-                (RN-023: aprovador SEAPI ou DESTINO; aceite tácito consolida pelo uso)
-              </p>
             </div>
             <Badge tone="yellow">{minhasPendencias.length} pendências</Badge>
           </div>
