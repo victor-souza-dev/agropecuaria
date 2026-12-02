@@ -139,6 +139,50 @@ function pendenciasSeed(): Pendencia[] {
       data: "25/11/2026",
       situacao: "CANCELADA",
     },
+    // ABERTA — pedido do credenciado aguardando a SEAPI
+    {
+      id: 9,
+      movimento: "Pedido",
+      solicitante: "Antônio Carlos Silveira",
+      destinatario: "SEAPI",
+      aprovador: "SEAPI",
+      qtd: 60,
+      data: "02/12/2026",
+      situacao: "ABERTA",
+    },
+    // ABERTA — venda da loja ao credenciado: o CREDENCIADO decide o aceite (CR-026)
+    {
+      id: 10,
+      movimento: "Venda",
+      solicitante: "Agropecuária Pampa Sul Ltda.",
+      destinatario: "Antônio Carlos Silveira",
+      aprovador: "DESTINO",
+      qtd: 50,
+      data: "02/12/2026",
+      situacao: "ABERTA",
+    },
+    // ABERTA — venda da outra loja para a credenciada Maria Inês (CR-026)
+    {
+      id: 11,
+      movimento: "Venda",
+      solicitante: "Comercial Rural Tradição Ltda.",
+      destinatario: "Maria Inês Ferreira",
+      aprovador: "DESTINO",
+      qtd: 25,
+      data: "01/12/2026",
+      situacao: "ABERTA",
+    },
+    // ABERTA — perda declarada pelo credenciado sob aprovação da SEAPI
+    {
+      id: 12,
+      movimento: "Perda",
+      solicitante: "Antônio Carlos Silveira",
+      destinatario: "SEAPI",
+      aprovador: "SEAPI",
+      qtd: 2,
+      data: "30/11/2026",
+      situacao: "ABERTA",
+    },
   ];
 }
 
