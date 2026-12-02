@@ -37,7 +37,13 @@ type Modal = null | {
 // DESTINO); estados: ABERTA/APROVADA/RECUSADA/TÁCITA (aceite tácito)/CANCELADA
 type Pendencia = {
   id: number;
-  movimento: "Transferência" | "Venda" | "Devolução" | "Perda" | "Saída interna" | "Pedido";
+  movimento:
+    | "Transferência"
+    | "Venda"
+    | "Devolução"
+    | "Perda"
+    | "Saída interna"
+    | "Estorno";
   solicitante: string;
   destinatario: string;
   aprovador: "SEAPI" | "DESTINO";
@@ -60,15 +66,15 @@ function pendenciasSeed(): Pendencia[] {
       data: "02/12/2026",
       situacao: "ABERTA",
     },
-    // ABERTA — decisor SEAPI (a loja aguarda; a SEAPI decide)
+    // ABERTA — decisor SEAPI... para movimento da matriz: a perda da loja sob aprovação
     {
       id: 2,
-      movimento: "Pedido",
+      movimento: "Perda",
       solicitante: "Agropecuária Pampa Sul Ltda.",
       destinatario: "SEAPI",
       aprovador: "SEAPI",
-      qtd: 600,
-      data: "01/12/2026",
+      qtd: 5,
+      data: "27/11/2026",
       situacao: "ABERTA",
     },
     // ACEITE AUTOMÁTICO — movimentação sem exigência de aprovação pela matriz
