@@ -134,11 +134,11 @@ function pendenciasSeed(): Pendencia[] {
       data: "26/11/2026",
       situacao: "APROVADA",
     },
-    // CANCELADA — o próprio solicitante cancelou (Animal Identificado aguardando SEAPI)
+    // CANCELADA — o próprio solicitante cancelou (Animal Identificado aguardando SEAPI — RN-007: movimento exclusivo do estoque SDA)
     {
       id: 8,
       movimento: "Animal Identificado",
-      solicitante: "Agropecuária Pampa Sul Ltda.",
+      solicitante: "Estoque central SDA",
       destinatario: "SEAPI",
       aprovador: "SEAPI",
       qtd: 3,
@@ -1201,7 +1201,7 @@ const initialMoves = [
     date: "03/06/2025",
     time: "17:05",
     type: "Animal Identificado",
-    from: "Agropecuária Pampa Sul",
+    from: "Estoque central SDA",
     to: "—",
     qty: 4,
     read: "Sistema",
@@ -8697,9 +8697,19 @@ function NumeracaoFabricaPage({
                     Brinco Interno
                   </button>
                 </div>
-                <small className="aging-note" style={{ display: "block" }}>
+                <small
+                  className="aging-note"
+                  style={{
+                    display: "block",
+                    ...(origemBrinco === "PNIB" && aprovando.tipo === "SISBOV"
+                      ? { color: "#b91c1c", fontWeight: 600 }
+                      : {}),
+                  }}
+                >
                   {origemBrinco === "PNIB"
-                    ? "A faixa nasce autorizada pelo PNIB (programa nacional) — fonte externa de numeração."
+                    ? aprovando.tipo === "SISBOV"
+                      ? "Faixas PNIB são sempre do padrão Internacional (076) — para brincos SISBOV (105), use a origem Interna."
+                      : "A faixa nasce autorizada pelo PNIB (programa nacional) — fonte externa de numeração."
                     : "A faixa nasce do pool interno da SEAPI (régua do programa) — fonte interna, sem integração externa."}
                 </small>
               </div>
@@ -8740,7 +8750,10 @@ function NumeracaoFabricaPage({
             </button>
             <button
               className="btn primary"
-              disabled={modoFaixa === "existente" && !faixaEscolhida}
+              disabled={
+                (modoFaixa === "existente" && !faixaEscolhida) ||
+                (modoFaixa === "nova" && origemBrinco === "PNIB" && aprovando.tipo === "SISBOV")
+              }
               onClick={() => aprovarConcessao()}
             >
               Aprovar e conceder numeração
