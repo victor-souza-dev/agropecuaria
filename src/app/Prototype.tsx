@@ -13253,6 +13253,7 @@ function PedidoSdaFormPage({
   const [origemBrincos, setOrigemBrincos] = useState<"ESTOQUE_CENTRAL" | "FABRICA">("ESTOQUE_CENTRAL");
   const [destinoFabricacao, setDestinoFabricacao] = useState<"DIRETO" | "SEDE">("DIRETO");
   // Base de atores da SEAPI — o TIPO selecionado liga a busca ao perfil do solicitante
+  // Catálogo completo de tipos (9 do perfilLabel): todo tipo tem representante na base demo
   const baseAtores = [
     { nome: "Agropecuária Pampa Sul Ltda.", tipos: ["LOJA_AGROPECUARIA"], municipio: "Pelotas", doc: "05.043.762/0001-68", natureza: "PJ" },
     { nome: "Comercial Rural Tradição Ltda.", tipos: ["LOJA_AGROPECUARIA"], municipio: "Santa Maria", doc: "12.345.678/0001-90", natureza: "PJ" },
@@ -13262,9 +13263,23 @@ function PedidoSdaFormPage({
     { nome: "João Pedro Fagundes", tipos: ["PRODUTOR"], municipio: "Dom Pedrito", doc: "234.567.890-11", natureza: "PF" },
     { nome: "Antônio Carlos Silveira", tipos: ["CREDENCIADO", "PRODUTOR"], municipio: "Rio Grande", doc: "123.456.789-00", natureza: "PF" },
     { nome: "Maria Inês Ferreira", tipos: ["CREDENCIADO", "PRODUTOR"], municipio: "Bagé", doc: "987.654.321-00", natureza: "PF" },
+    { nome: "Fábrica de Brincos Oficiais RS Ltda.", tipos: ["FABRICA"], municipio: "Porto Alegre", doc: "33.222.111/0001-44", natureza: "PJ" },
+    { nome: "Inspetoria de Defesa Agropecuária — Região Sul", tipos: ["INSPETORIA"], municipio: "Pelotas", doc: "66.111.222/0001-55", natureza: "PJ" },
+    { nome: "Escritório de Defesa Agropecuária — Caxias do Sul", tipos: ["POSTO"], municipio: "Caxias do Sul", doc: "77.222.333/0001-66", natureza: "PJ" },
+    { nome: "Depósito central SEAPI", tipos: ["SEAPI"], municipio: "Porto Alegre", doc: "10.000.000/0001-91", natureza: "PJ" },
   ];
   type BaseAtor = (typeof baseAtores)[number];
-  const tiposAtor = ["LOJA_AGROPECUARIA", "PRODUTOR", "PREFEITURA", "COOPERATIVA_LEITE", "CREDENCIADO"];
+  const tiposAtor = [
+    "LOJA_AGROPECUARIA",
+    "PRODUTOR",
+    "PREFEITURA",
+    "COOPERATIVA_LEITE",
+    "CREDENCIADO",
+    "FABRICA",
+    "INSPETORIA",
+    "POSTO",
+    "SEAPI",
+  ];
   const atoresDoTipo = baseAtores.filter((a) => a.tipos.includes(tipoAtor));
   const resultadosAtor = buscaAtor.trim()
     ? atoresDoTipo.filter((a) => `${a.nome} ${a.doc}`.toLowerCase().includes(buscaAtor.trim().toLowerCase()))
