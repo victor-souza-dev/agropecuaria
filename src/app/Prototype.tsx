@@ -4417,6 +4417,7 @@ function SalePage({
   // vendedor é o da loja (LOJA_AGROPECUARIA); um perfil-comprador entra se o DESTINO da
   // Venda dele não estiver bloqueado e (em ESCOPO) incluir a vendedora. Fábrica e SEAPI
   // ficam fora (não compram no varejo — Venda/DESTINO delas já é BLOQUEIO na matriz).
+  const [tipoComprador, setTipoComprador] = useState("");
   const perfilVendedor = "LOJA_AGROPECUARIA";
   const origemVenda = regras[perfilVendedor]?.["Venda"]?.origem ?? { tipo: "LIVRE" };
   const vendaBloqueada = origemVenda.tipo === "BLOQUEIO";
@@ -4480,7 +4481,6 @@ function SalePage({
       tipo: "CREDENCIADO",
     },
   ];
-  const [tipoComprador, setTipoComprador] = useState(tiposCompradores[0].code);
   const [query, setQuery] = useState("");
   const [showResults, setShowResults] = useState(false);
   const [selectedProducer, setSelectedProducer] = useState<(typeof buyers)[number] | null>(null);
