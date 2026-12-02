@@ -180,6 +180,11 @@ type PedidoSda = {
   mov: string | null;
   fila: "pedido" | "movimentacao";
   aprovador: "SEAPI" | "DESTINO";
+  // RN-023: pedidos registrados pela SEAPI dispensam aprovação — o aprovador é quem registra
+  origem: "ATOR" | "SEAPI";
+  // RN-017/CR-011: origem dos brincos informada pela SEAPI no registro do pedido
+  origemBrincos?: "ESTOQUE_CENTRAL" | "FABRICA";
+  destinoFabricacao?: "DIRETO" | "SEDE";
   motivo: string | null;
 };
 
@@ -364,6 +369,7 @@ function pedidosSdaSeed(): PedidoSda[] {
       mov: null,
       fila: "pedido",
       aprovador: "SEAPI",
+      origem: "ATOR",
       motivo: null,
     },
     {
@@ -379,6 +385,7 @@ function pedidosSdaSeed(): PedidoSda[] {
       mov: null,
       fila: "pedido",
       aprovador: "SEAPI",
+      origem: "ATOR",
       motivo: null,
     },
     {
@@ -394,6 +401,7 @@ function pedidosSdaSeed(): PedidoSda[] {
       mov: "#MOV-2025-1847",
       fila: "pedido",
       aprovador: "SEAPI",
+      origem: "ATOR",
       motivo: null,
     },
     {
@@ -409,6 +417,7 @@ function pedidosSdaSeed(): PedidoSda[] {
       mov: "#MOV-2025-1842",
       fila: "pedido",
       aprovador: "SEAPI",
+      origem: "ATOR",
       motivo: null,
     },
     {
@@ -424,6 +433,7 @@ function pedidosSdaSeed(): PedidoSda[] {
       mov: null,
       fila: "pedido",
       aprovador: "SEAPI",
+      origem: "ATOR",
       motivo:
         "Estoque central sem posição para o tipo solicitado — recomendação: agendar para o próximo atendimento semanal.",
     },
@@ -440,6 +450,7 @@ function pedidosSdaSeed(): PedidoSda[] {
       mov: null,
       fila: "movimentacao",
       aprovador: "SEAPI",
+      origem: "ATOR",
       motivo: null,
     },
     {
@@ -455,6 +466,7 @@ function pedidosSdaSeed(): PedidoSda[] {
       mov: null,
       fila: "movimentacao",
       aprovador: "SEAPI",
+      origem: "ATOR",
       motivo: null,
     },
   ];
@@ -12468,18 +12480,26 @@ function PedidosSdaPage({
   // Demo do fluxo assíncrono PNIB (ADR-019): nenhum estoque de faixa PNIB disponível agora —
   // "usar faixa existente" bloqueia; "solicitar faixa nova" segue como PENDENTE_PNIB.
   const pnibFaixasDisponiveis = 0;
-  function situacaoBadge(s: PedidoSda["situacao"]) {
-    if (s === "SOLICITADO") return <Badge tone="yellow">Solicitado</Badge>;
-    if (s === "ENVIADO") return <Badge tone="blue">Enviado</Badge>;
-    if (s === "CONCLUIDO") return <Badge tone="green">Concluído</Badge>;
+  function situacaoBadge(p: PedidoSda) {
+    if (p.situacao === "SOLICITADO") {
+      // RN-023: pedido registrado pela SEAPI dispensa aprovação — só aguarda envio
+      return p.origem === "SEAPI" ? (
+        <Badge tone="blue">Aguardando envio</Badge>
+      ) : (
+        <Badge tone="yellow">Solicitado</Badge>
+      );
+    }
+    if (p.situacao === "ENVIADO") return <Badge tone="blue">Enviado</Badge>;
+    if (p.situacao === "CONCLUIDO") return <Badge tone="green">Concluído</Badge>;
     return <Badge tone="red">Recusado</Badge>;
   }
   function abrirAtendimento(p: PedidoSda) {
     setAtending(p);
-    setAtendMode("estoque");
+    // a origem escolhida no registro pré-configura o atendimento (RN-017/CR-011)
+    setAtendMode(p.origemBrincos === "FABRICA" ? "fabricar" : "estoque");
+    setAtendDestino(p.origemBrincos === "FABRICA" && p.destinoFabricacao === "SEDE" ? "sede" : "direto");
     setAtendOrigem("Interna");
     setAtendPnib("existente");
-    setAtendDestino("direto");
     setAtendFabrica("Identifica Brasil S.A. — Porto Alegre/RS");
   }
   function confirmarAtendimento() {
@@ -12673,7 +12693,7 @@ function PedidosSdaPage({
                   <td>
                     <strong>{p.qtd}</strong>
                   </td>
-                  <td>{situacaoBadge(p.situacao)}</td>
+                  <td>{situacaoBadge(p)}</td>
                   <td>{p.data}</td>
                   <td>
                     <div className="action-cell">
@@ -12697,7 +12717,7 @@ function PedidosSdaPage({
                             </button>
                           ) : (
                             <button className="text-btn" onClick={() => abrirAtendimento(p)}>
-                              Aprovar e enviar
+                              {p.origem === "SEAPI" ? "Enviar pedido" : "Aprovar e enviar"}
                             </button>
                           )}
                           <button
@@ -13225,25 +13245,35 @@ function PedidoSdaFormPage({
   estilos: EstiloNumeracao[];
 }) {
   const navigate = useNavigate();
-  const [newActor, setNewActor] = useState("Agropecuária Pampa Sul Ltda.");
   const [novoTipo, setNovoTipo] = useState<string>("INTERNACIONAL");
   const [novaQtd, setNovaQtd] = useState("");
-  const atores = [
-    "Agropecuária Pampa Sul Ltda.",
-    "Comercial Rural Tradição Ltda.",
-    "Antônio Carlos Silveira",
-    "Prefeitura Municipal de Bagé",
-    "João Pedro Fagundes",
+  const [tipoAtor, setTipoAtor] = useState("LOJA_AGROPECUARIA");
+  const [buscaAtor, setBuscaAtor] = useState("");
+  const [atorSel, setAtorSel] = useState<BaseAtor | null>(null);
+  const [origemBrincos, setOrigemBrincos] = useState<"ESTOQUE_CENTRAL" | "FABRICA">("ESTOQUE_CENTRAL");
+  const [destinoFabricacao, setDestinoFabricacao] = useState<"DIRETO" | "SEDE">("DIRETO");
+  // Base de atores da SEAPI — o TIPO selecionado liga a busca ao perfil do solicitante
+  const baseAtores = [
+    { nome: "Agropecuária Pampa Sul Ltda.", tipo: "LOJA_AGROPECUARIA", municipio: "Pelotas", doc: "05.043.762/0001-68", natureza: "PJ" },
+    { nome: "Comercial Rural Tradição Ltda.", tipo: "LOJA_AGROPECUARIA", municipio: "Santa Maria", doc: "12.345.678/0001-90", natureza: "PJ" },
+    { nome: "Prefeitura Municipal de Bagé", tipo: "PREFEITURA", municipio: "Bagé", doc: "92.876.543/0001-10", natureza: "PJ" },
+    { nome: "Cooperativa Agropecuária Vale do Verde", tipo: "COOPERATIVA_LEITE", municipio: "Frederico Westphalen", doc: "45.678.912/0001-33", natureza: "PJ" },
+    { nome: "Fazenda Boa Vista Agropecuária Ltda.", tipo: "PRODUTOR", municipio: "Uruguaiana", doc: "51.999.888/0001-77", natureza: "PJ" },
+    { nome: "João Pedro Fagundes", tipo: "PRODUTOR", municipio: "Dom Pedrito", doc: "234.567.890-11", natureza: "PF" },
+    { nome: "Antônio Carlos Silveira", tipo: "CREDENCIADO", municipio: "Rio Grande", doc: "123.456.789-00", natureza: "PF" },
   ];
-  const municipiosPorAtor: Record<string, string> = {
-    "Agropecuária Pampa Sul Ltda.": "Pelotas",
-    "Comercial Rural Tradição Ltda.": "Santa Maria",
-    "Antônio Carlos Silveira": "Rio Grande",
-    "Prefeitura Municipal de Bagé": "Bagé",
-    "João Pedro Fagundes": "Dom Pedrito",
-  };
+  type BaseAtor = (typeof baseAtores)[number];
+  const tiposAtor = ["LOJA_AGROPECUARIA", "PRODUTOR", "PREFEITURA", "COOPERATIVA_LEITE", "CREDENCIADO"];
+  const atoresDoTipo = baseAtores.filter((a) => a.tipo === tipoAtor);
+  const resultadosAtor = buscaAtor.trim()
+    ? atoresDoTipo.filter((a) => `${a.nome} ${a.doc}`.toLowerCase().includes(buscaAtor.trim().toLowerCase()))
+    : [];
   function criarPedido() {
     const qtd = Number(novaQtd);
+    if (!atorSel) {
+      notify("Selecione o ator solicitante na busca.");
+      return;
+    }
     if (!Number.isFinite(qtd) || qtd <= 0) {
       notify("Informe a quantidade de brincos (maior que zero).");
       return;
@@ -13252,10 +13282,10 @@ function PedidoSdaFormPage({
     setPedidos((current) => [
       {
         id: novoId,
-        ator: newActor,
-        municipio: municipiosPorAtor[newActor] ?? "—",
+        ator: atorSel.nome,
+        municipio: atorSel.municipio,
         atendente: null,
-        tipo: "SOLICITAÇÃO · registrada pela SEAPI em nome do ator",
+        tipo: `${labelPerfil(tipoAtor)} · Ligado no novo`,
         qtd,
         tipoBrinco: novoTipo,
         situacao: "SOLICITADO",
@@ -13263,11 +13293,16 @@ function PedidoSdaFormPage({
         mov: null,
         fila: "pedido",
         aprovador: "SEAPI",
+        origem: "SEAPI",
+        origemBrincos,
+        destinoFabricacao: origemBrincos === "FABRICA" ? destinoFabricacao : undefined,
         motivo: null,
       },
       ...current,
     ]);
-    notify("Pedido registrado — entra na fila de Aprovações para aprovação e atendimento.");
+    notify(
+      "Pedido registrado pela SEAPI — dispensado de aprovação (o aprovador é quem registra); segue direto para o atendimento.",
+    );
     navigate(`/${role}/pedidos-sda`);
   }
   return (
@@ -13284,13 +13319,78 @@ function PedidoSdaFormPage({
         </div>
         <div className="modal-body form-grid">
           <label className="wide scan-input compact">
-            <span>ATOR QUE ESTÁ PEDINDO</span>
-            <select value={newActor} onChange={(e) => setNewActor(e.target.value)}>
-              {atores.map((ator) => (
-                <option key={ator}>{ator}</option>
+            <span>TIPO DE ATOR SOLICITANTE</span>
+            <select
+              value={tipoAtor}
+              onChange={(e) => {
+                setTipoAtor(e.target.value);
+                setAtorSel(null);
+                setBuscaAtor("");
+              }}
+            >
+              {tiposAtor.map((t) => (
+                <option key={t} value={t}>
+                  {labelPerfil(t)}
+                </option>
               ))}
             </select>
           </label>
+          <label className="wide scan-input compact">
+            <span>ATOR QUE ESTÁ PEDINDO — BUSCAR POR NOME OU DOC *</span>
+            <div className="autocomplete-box">
+              <input
+                value={atorSel?.nome ?? buscaAtor}
+                placeholder="Digite para buscar o ator..."
+                onChange={(e) => {
+                  setBuscaAtor(e.target.value);
+                  setAtorSel(null);
+                }}
+              />
+              {buscaAtor.trim() && !atorSel && (
+                <div className="autocomplete-menu">
+                  {resultadosAtor.length === 0 ? (
+                    <div className="autocomplete-empty">
+                      Nenhum ator deste tipo na base de cadastro para "{buscaAtor}".
+                    </div>
+                  ) : (
+                    resultadosAtor.map((a) => (
+                      <button
+                        key={a.doc}
+                        type="button"
+                        className="atendente-item"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          setAtorSel(a);
+                          setBuscaAtor("");
+                        }}
+                      >
+                        <span className="initials">{a.natureza}</span>
+                        <span className="atendente-info">
+                          <strong>{a.nome}</strong>
+                          <small>
+                            {a.doc} · {a.municipio} · {labelPerfil(a.tipo)}
+                          </small>
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          </label>
+          {atorSel && (
+            <div className="allocation-note wide">
+              <Icon name="users" />
+              <div>
+                <span>ATOR SELECIONADO</span>
+                <strong>{atorSel.nome}</strong>
+                <small>
+                  {atorSel.doc} · {atorSel.municipio}
+                </small>
+              </div>
+              <Badge tone="green">Na base de cadastro</Badge>
+            </div>
+          )}
           <label className="wide scan-input compact">
             <span>TIPO DO BRINCO</span>
             <div>
@@ -13320,19 +13420,72 @@ function PedidoSdaFormPage({
               />
             </div>
           </label>
+          <div className="wide" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <div>
+              <span className="filter-label" style={{ display: "block", marginBottom: 8 }}>
+                ORIGEM DOS BRINCOS — DEFINIDA NO REGISTRO
+              </span>
+              <div className="chip-set">
+                <button
+                  type="button"
+                  className={`chip ${origemBrincos === "ESTOQUE_CENTRAL" ? "active" : ""}`}
+                  onClick={() => setOrigemBrincos("ESTOQUE_CENTRAL")}
+                >
+                  Do estoque central (SEAPI)
+                </button>
+                <button
+                  type="button"
+                  className={`chip ${origemBrincos === "FABRICA" ? "active" : ""}`}
+                  onClick={() => setOrigemBrincos("FABRICA")}
+                >
+                  Fabricação nova via fábrica
+                </button>
+              </div>
+              {origemBrincos === "ESTOQUE_CENTRAL" && (
+                <small className="aging-note" style={{ display: "block", marginTop: 6 }}>
+                  Estoque central disponível: 1.200 brincos (demo) — sem saldo no atendimento, a
+                  SEAPI pode atender por fabricação nova.
+                </small>
+              )}
+            </div>
+            {origemBrincos === "FABRICA" && (
+              <div>
+                <span className="filter-label" style={{ display: "block", marginBottom: 8 }}>
+                  DESTINO DA FABRICAÇÃO
+                </span>
+                <div className="chip-set">
+                  <button
+                    type="button"
+                    className={`chip ${destinoFabricacao === "DIRETO" ? "active" : ""}`}
+                    onClick={() => setDestinoFabricacao("DIRETO")}
+                  >
+                    Direto ao solicitante
+                  </button>
+                  <button
+                    type="button"
+                    className={`chip ${destinoFabricacao === "SEDE" ? "active" : ""}`}
+                    onClick={() => setDestinoFabricacao("SEDE")}
+                  >
+                    Via SEAPI (sede) — recebe e distribui
+                  </button>
+                </div>
+                <small className="aging-note" style={{ display: "block", marginTop: 6 }}>
+                  A fábrica escolhida no atendimento produz e envia conforme o destino (RN-017).
+                </small>
+              </div>
+            )}
+          </div>
         </div>
         <div style={{ padding: "0 24px 24px" }}>
           <p className="modal-copy">
-            O pedido entra na fila de Aprovações. No atendimento, a SEAPI define{" "}
-            <strong>quais brincos específicos</strong> atenderão a solicitação — do estoque central
-            ou por fabricação nova — e o envio gera uma transferência vinculada ao pedido, com
-            confirmação do destino pela leitura do código de barras.
+            Pedido registrado pela SEAPI em nome do ator — <strong>dispensado de aprovação</strong>{" "}
+            (o aprovador é quem registra — RN-023) e segue direto para o{" "}
+            <strong>atendimento</strong>, com a origem dos brincos já definida no registro.
           </p>
         </div>
         <div className="request-submit">
           <p>
-            <Icon name="alert" /> O pedido entra na fila de Aprovações para aprovação e
-            atendimento.
+            <Icon name="alert" /> Sem etapa de aprovação — o pedido entra na fila aguardando envio.
           </p>
           <div style={{ display: "flex", gap: 12 }}>
             <Link className="btn secondary" to={`/${role}/pedidos-sda`}>
@@ -13340,7 +13493,7 @@ function PedidoSdaFormPage({
             </Link>
             <button
               className="btn primary"
-              disabled={!novaQtd || Number(novaQtd) <= 0}
+              disabled={!atorSel || !novaQtd || Number(novaQtd) <= 0}
               onClick={criarPedido}
             >
               Registrar pedido
