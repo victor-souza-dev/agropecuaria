@@ -12417,6 +12417,7 @@ function PedidosSdaPage({
   const [filaFiltro, setFilaFiltro] = useState("Todas as filas");
   const [aprovadorFiltro, setAprovadorFiltro] = useState("Todos os aprovadores");
   const [municipioFiltro, setMunicipioFiltro] = useState("Todos os municípios");
+  const [anomaliaFiltro, setAnomaliaFiltro] = useState("Todos");
   const [filtersExpanded, setFiltersExpanded] = useState(true);
 
   const municipiosDistintos = [...new Set(pedidos.map((p) => p.municipio))];
@@ -12430,6 +12431,10 @@ function PedidosSdaPage({
     if (aprovadorFiltro === "SEAPI" && p.aprovador !== "SEAPI") return false;
     if (aprovadorFiltro === "Destinatário" && p.aprovador !== "DESTINO") return false;
     if (municipioFiltro !== "Todos os municípios" && p.municipio !== municipioFiltro) return false;
+    // RN-031: recorte por guarda de volume — anomalia = ator + quantidade marcados na fila
+    const temAnomalia = anomaliasVolume.some((a) => a.ator === p.ator && a.qty === p.qtd);
+    if (anomaliaFiltro === "COM_ANOMALIA" && !temAnomalia) return false;
+    if (anomaliaFiltro === "SEM_ANOMALIA" && temAnomalia) return false;
     const q = buscaPedido.trim().toLowerCase();
     if (q && !`${p.ator} ${p.municipio} ${p.tipo}`.toLowerCase().includes(q)) return false;
     return true;
@@ -12439,6 +12444,7 @@ function PedidosSdaPage({
     filaFiltro !== "Todas as filas",
     aprovadorFiltro !== "Todos os aprovadores",
     municipioFiltro !== "Todos os municípios",
+    anomaliaFiltro !== "Todos",
     buscaPedido.trim() !== "",
   ].filter(Boolean).length;
   function clearFilters() {
@@ -12447,6 +12453,7 @@ function PedidosSdaPage({
     setFilaFiltro("Todas as filas");
     setAprovadorFiltro("Todos os aprovadores");
     setMunicipioFiltro("Todos os municípios");
+    setAnomaliaFiltro("Todos");
     setPeriodoDe("");
     setPeriodoAte("");
   }
@@ -12613,6 +12620,11 @@ function PedidosSdaPage({
                   {municipiosDistintos.map((m) => (
                     <option key={m}>{m}</option>
                   ))}
+                </select>
+                <select className="filter-field" value={anomaliaFiltro} onChange={(e) => setAnomaliaFiltro(e.target.value)}>
+                  <option value="Todos">Todos os pedidos</option>
+                  <option value="COM_ANOMALIA">Somente anômalos</option>
+                  <option value="SEM_ANOMALIA">Sem anomalia</option>
                 </select>
               </div>
             </div>
