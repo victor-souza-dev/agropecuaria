@@ -5113,6 +5113,7 @@ function HistoryPage({
   const deValido = validaMesAno(periodoDe);
   const ateValido = validaMesAno(periodoAte);
   const titular = titularPorRole[role];
+  const [abaMov, setAbaMov] = useState<"movimentos" | "pendencias">("movimentos");
   // RN-023/RN-030 — Central de Pendências por papel: o DECISOR vem da célula da matriz
   const atorLogado = atorPorRole[role];
   const souDecisor = (p: Pendencia) =>
@@ -5168,8 +5169,26 @@ function HistoryPage({
     <div className="page-container">
       <section className="header">
         <h3>Movimentações de custódia</h3>
+        <div className="header-actions">
+          {role !== "seapi" && (
+            <div className="dash-tabs">
+              <button
+                className={abaMov === "movimentos" ? "active" : ""}
+                onClick={() => setAbaMov("movimentos")}
+              >
+                Movimentações
+              </button>
+              <button
+                className={abaMov === "pendencias" ? "active" : ""}
+                onClick={() => setAbaMov("pendencias")}
+              >
+                Pendências{minhasPendencias.length > 0 ? ` (${minhasPendencias.length})` : ""}
+              </button>
+            </div>
+          )}
+        </div>
       </section>
-      {role !== "seapi" && minhasPendencias.length > 0 && (
+      {role !== "seapi" && abaMov === "pendencias" && (
         <section className="panel dash-mt" style={{ borderColor: "#eba539" }}>
           <div className="panel-head">
             <div>
@@ -5181,6 +5200,12 @@ function HistoryPage({
             </div>
             <Badge tone="yellow">{minhasPendencias.length} pendências</Badge>
           </div>
+            {minhasPendencias.length === 0 && (
+              <p className="aging-note" style={{ padding: "0 20px 14px" }}>
+                Nenhuma pendência para o seu papel — declarações aguardando sua decisão (aceite,
+                aprovação) aparecem aqui (RN-023/030).
+              </p>
+            )}
           <div className="table-wrap">
             <table className="data-table">
               <thead>
@@ -5259,6 +5284,8 @@ function HistoryPage({
           </div>
         </section>
       )}
+      {abaMov === "movimentos" && (
+      <>
       <form className="filters-card" onSubmit={(e) => e.preventDefault()}>
         <div className="filters-body">
           <div className="filter-row filter-row--full">
@@ -5500,6 +5527,8 @@ function HistoryPage({
           <button>›</button>
         </div>
       </div>
+      </>
+      )}
       {recusaPend && (
         <ModalShell
           title={`Recusar ${recusaPend.movimento.toLowerCase()}`}
