@@ -49,6 +49,7 @@ type Pendencia = {
 
 function pendenciasSeed(): Pendencia[] {
   return [
+    // ABERTA — decisor DESTINO (o produtor decide o aceite)
     {
       id: 1,
       movimento: "Transferência",
@@ -59,6 +60,7 @@ function pendenciasSeed(): Pendencia[] {
       data: "02/12/2026",
       situacao: "ABERTA",
     },
+    // ABERTA — decisor SEAPI (a loja aguarda; a SEAPI decide)
     {
       id: 2,
       movimento: "Pedido",
@@ -69,6 +71,7 @@ function pendenciasSeed(): Pendencia[] {
       data: "01/12/2026",
       situacao: "ABERTA",
     },
+    // ACEITE AUTOMÁTICO — movimentação sem exigência de aprovação pela matriz
     {
       id: 3,
       movimento: "Transferência",
@@ -79,6 +82,62 @@ function pendenciasSeed(): Pendencia[] {
       data: "28/11/2026",
       situacao: "TACITA",
       motivo: "Movimentação sem exigência de aprovação — aceite automático pelo sistema",
+    },
+    // RECUSADA — o credenciado recusou a compra da loja (CR-026: credenciado compra)
+    {
+      id: 4,
+      movimento: "Venda",
+      solicitante: "Agropecuária Pampa Sul Ltda.",
+      destinatario: "Maria Inês Ferreira",
+      aprovador: "DESTINO",
+      qtd: 80,
+      data: "30/11/2026",
+      situacao: "RECUSADA",
+      motivo: "Fora do escopo de compra do credenciado neste momento — quantidade acima da necessidade",
+    },
+    // APROVADA — o credenciado aprovou a transferência da cooperativa (escopo VIA_INTEGRADORA)
+    {
+      id: 5,
+      movimento: "Transferência",
+      solicitante: "Cooperativa Agropecuária Vale do Verde",
+      destinatario: "Antônio Carlos Silveira",
+      aprovador: "DESTINO",
+      qtd: 45,
+      data: "29/11/2026",
+      situacao: "APROVADA",
+    },
+    // ABERTA — Perda sob aprovação da SEAPI (a matriz regula Perda — CR-013)
+    {
+      id: 6,
+      movimento: "Perda",
+      solicitante: "Comercial Rural Tradição Ltda.",
+      destinatario: "SEAPI",
+      aprovador: "SEAPI",
+      qtd: 5,
+      data: "27/11/2026",
+      situacao: "ABERTA",
+    },
+    // APROVADA — Devolução do produtor aceita pela loja (destino)
+    {
+      id: 7,
+      movimento: "Devolução",
+      solicitante: "João Pedro Fagundes",
+      destinatario: "Agropecuária Pampa Sul Ltda.",
+      aprovador: "DESTINO",
+      qtd: 8,
+      data: "26/11/2026",
+      situacao: "APROVADA",
+    },
+    // CANCELADA — o próprio solicitante cancelou (saída interna aguardando SEAPI)
+    {
+      id: 8,
+      movimento: "Saída interna",
+      solicitante: "Agropecuária Pampa Sul Ltda.",
+      destinatario: "SEAPI",
+      aprovador: "SEAPI",
+      qtd: 3,
+      data: "25/11/2026",
+      situacao: "CANCELADA",
     },
   ];
 }
