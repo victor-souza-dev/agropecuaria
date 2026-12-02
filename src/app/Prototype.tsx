@@ -32,6 +32,57 @@ type Modal = null | {
   id?: number;
 };
 
+// RN-023/RN-030 — Central de Pendências (modelo conceitual): pendência = movimentação
+// declarada aguardando decisão; o DECISOR vem da célula da matriz (aprovador SEAPI ou
+// DESTINO); estados: ABERTA/APROVADA/RECUSADA/TÁCITA (aceite tácito)/CANCELADA
+type Pendencia = {
+  id: number;
+  movimento: "Transferência" | "Venda" | "Devolução" | "Perda" | "Saída interna" | "Pedido";
+  solicitante: string;
+  destinatario: string;
+  aprovador: "SEAPI" | "DESTINO";
+  qtd: number;
+  data: string;
+  situacao: "ABERTA" | "APROVADA" | "RECUSADA" | "TACITA" | "CANCELADA";
+  motivo?: string;
+};
+
+function pendenciasSeed(): Pendencia[] {
+  return [
+    {
+      id: 1,
+      movimento: "Transferência",
+      solicitante: "Comercial Rural Tradição Ltda.",
+      destinatario: "João Pedro Fagundes",
+      aprovador: "DESTINO",
+      qtd: 30,
+      data: "02/12/2026",
+      situacao: "ABERTA",
+    },
+    {
+      id: 2,
+      movimento: "Pedido",
+      solicitante: "Agropecuária Pampa Sul Ltda.",
+      destinatario: "SEAPI",
+      aprovador: "SEAPI",
+      qtd: 600,
+      data: "01/12/2026",
+      situacao: "ABERTA",
+    },
+    {
+      id: 3,
+      movimento: "Transferência",
+      solicitante: "Prefeitura Municipal de Bagé",
+      destinatario: "Antônio Carlos Silveira",
+      aprovador: "DESTINO",
+      qtd: 20,
+      data: "28/11/2026",
+      situacao: "TACITA",
+      motivo: "Consolidado pelo uso — brinco aplicado a animal (aceite tácito)",
+    },
+  ];
+}
+
 type PrototypeContext = {
   role: Role;
   producerAdded: string[];
@@ -62,6 +113,8 @@ type PrototypeContext = {
     React.SetStateAction<{ modo: "BLOQUEAR" | "AVISAR"; multiplicador: number }>
   >;
   anomaliasVolume: { quando: string; ator: string; qty: number; media: number; vezes: number; modo: "BLOQUEAR" | "AVISAR" }[];
+  pendencias: Pendencia[];
+  setPendencias: React.Dispatch<React.SetStateAction<Pendencia[]>>;
   registraAnomaliaVolume: (entry: {
     quando: string;
     ator: string;
@@ -574,6 +627,19 @@ const nav: Record<Role, { id: Page; label: string; icon: string }[]> = {
     { id: "estoque", label: "Meu estoque", icon: "box" },
     { id: "transferir", label: "Transferir brincos", icon: "transfer" },
   ],
+};
+
+// Ator titular de cada role — usado pela Central de Pendências (quem logado decide/recebe)
+const atorPorRole: Record<Role, string> = {
+  seapi: "SEAPI",
+  loja: "Agropecuária Pampa Sul Ltda.",
+  pf: "Antônio Carlos Silveira",
+  prefeitura: "Prefeitura Municipal de Bagé",
+  cooperativa: "Cooperativa Agropecuária Vale do Verde",
+  ida: "Inspetoria de Defesa Agropecuária — Região Sul",
+  posto: "Escritório de Defesa Agropecuária — Caxias do Sul",
+  fabrica: "Fábrica de Brincos Oficiais RS Ltda.",
+  produtor: "João Pedro Fagundes",
 };
 
 const pageMeta: Record<Page, [string, string]> = {
@@ -1272,6 +1338,7 @@ export default function Prototype() {
       modo: "AVISAR",
     },
   ]);
+  const [pendencias, setPendencias] = useState<Pendencia[]>(pendenciasSeed());
   // Média mensal de pedidos por ator — baseline da guarda de volume (RN-031, dados demonstrativos)
   const mediaPedidosAtor: Record<string, number> = {
     "Agropecuária Pampa Sul Ltda.": 120,
@@ -1525,6 +1592,8 @@ export default function Prototype() {
               guardaVolume,
               setGuardaVolume,
               anomaliasVolume,
+              pendencias,
+              setPendencias,
               registraAnomaliaVolume,
               mediaPedidosAtor,
               numSolicitacoes,
@@ -1719,6 +1788,9 @@ export function ModulePage({ page }: { page: Page }) {
           expanded={context.expanded}
           setExpanded={context.setExpanded}
           onModal={context.openModal}
+          pendencias={context.pendencias}
+          setPendencias={context.setPendencias}
+          notify={context.notify}
         />
       );
     case "habilitacao": {
@@ -4986,10 +5058,16 @@ function HistoryPage({
   role,
   moves,
   onModal,
+  pendencias,
+  setPendencias,
+  notify,
 }: {
   role: Role;
   moves: typeof initialMoves;
   onModal: (m: Modal) => void;
+  pendencias: Pendencia[];
+  setPendencias: React.Dispatch<React.SetStateAction<Pendencia[]>>;
+  notify: (m: string) => void;
 }) {
   const [buscaMov, setBuscaMov] = useState("");
   const [tipoMov, setTipoMov] = useState("Todos os tipos");
@@ -5035,6 +5113,48 @@ function HistoryPage({
   const deValido = validaMesAno(periodoDe);
   const ateValido = validaMesAno(periodoAte);
   const titular = titularPorRole[role];
+  // RN-023/RN-030 — Central de Pendências por papel: o DECISOR vem da célula da matriz
+  const atorLogado = atorPorRole[role];
+  const souDecisor = (p: Pendencia) =>
+    p.situacao === "ABERTA" &&
+    ((p.aprovador === "DESTINO" && p.destinatario === atorLogado) ||
+      (p.aprovador === "SEAPI" && role === "seapi"));
+  const minhasPendencias = pendencias.filter(
+    (p) =>
+      p.solicitante === atorLogado ||
+      p.destinatario === atorLogado ||
+      (p.aprovador === "SEAPI" && role === "seapi"),
+  );
+  const [recusaPend, setRecusaPend] = useState<Pendencia | null>(null);
+  const [motivoRecusa, setMotivoRecusa] = useState("");
+  function decidirPendencia(id: number, aprovar: boolean, motivo?: string) {
+    setPendencias((current) =>
+      current.map((p) =>
+        p.id === id
+          ? {
+              ...p,
+              situacao: (aprovar ? "APROVADA" : "RECUSADA") as Pendencia["situacao"],
+              motivo: aprovar ? p.motivo : motivo ?? p.motivo,
+            }
+          : p,
+      ),
+    );
+  }
+  function cancelarPendencia(id: number) {
+    setPendencias((current) =>
+      current.map((p) =>
+        p.id === id ? { ...p, situacao: "CANCELADA" as Pendencia["situacao"] } : p,
+      ),
+    );
+    notify("Pendência cancelada — os brincos seguem com você.");
+  }
+  function situacaoPendenciaBadge(p: Pendencia) {
+    if (p.situacao === "ABERTA") return <Badge tone="yellow">Aguardando decisão</Badge>;
+    if (p.situacao === "APROVADA") return <Badge tone="green">Aprovada</Badge>;
+    if (p.situacao === "RECUSADA") return <Badge tone="red">Recusada</Badge>;
+    if (p.situacao === "TACITA") return <Badge tone="purple">Aceite tácito</Badge>;
+    return <Badge tone="neutral">Cancelada</Badge>;
+  }
   const rows = moves.filter((m) => {
     if (role !== "seapi" && m.from !== titular && m.to !== titular) return false;
     if (tipoMov !== "Todos os tipos" && m.type !== tipoMov) return false;
@@ -5049,6 +5169,96 @@ function HistoryPage({
       <section className="header">
         <h3>Movimentações de custódia</h3>
       </section>
+      {role !== "seapi" && minhasPendencias.length > 0 && (
+        <section className="panel dash-mt" style={{ borderColor: "#eba539" }}>
+          <div className="panel-head">
+            <div>
+              <h2>Movimentações pendentes de decisão</h2>
+              <p>
+                Central de pendências do ator {atorLogado} — o decisor vem da célula da matriz
+                (RN-023: aprovador SEAPI ou DESTINO; aceite tácito consolida pelo uso)
+              </p>
+            </div>
+            <Badge tone="yellow">{minhasPendencias.length} pendências</Badge>
+          </div>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Movimento</th>
+                  <th>Contraparte</th>
+                  <th>Qtd</th>
+                  <th>Data</th>
+                  <th>Seu papel</th>
+                  <th>Situação</th>
+                  <th>Ações</th>
+                </tr>
+              </thead>
+              <tbody>
+                {minhasPendencias.map((p) => {
+                  const decisor = souDecisor(p);
+                  const souSolicitante = p.solicitante === atorLogado;
+                  const contraparte = souSolicitante
+                    ? `Para: ${p.destinatario}`
+                    : `De: ${p.solicitante}`;
+                  return (
+                    <tr key={p.id}>
+                      <td>
+                        <strong>{p.movimento}</strong>
+                      </td>
+                      <td>{contraparte}</td>
+                      <td>{p.qtd}</td>
+                      <td>{p.data}</td>
+                      <td>
+                        <Badge tone={decisor ? "blue" : "neutral"}>
+                          {decisor ? "Você decide" : souSolicitante ? "Você solicitou" : "Interessado"}
+                        </Badge>
+                      </td>
+                      <td>{situacaoPendenciaBadge(p)}</td>
+                      <td>
+                        <div className="action-cell">
+                          {decisor && p.situacao === "ABERTA" && (
+                            <>
+                              <button
+                                className="text-btn"
+                                onClick={() => {
+                                  decidirPendencia(p.id, true);
+                                  notify(
+                                    p.aprovador === "DESTINO"
+                                      ? "Aceite registrado — a custódia passou para o seu estoque."
+                                      : "Movimentação aprovada — executada com a custódia movida.",
+                                  );
+                                }}
+                              >
+                                {p.aprovador === "DESTINO" ? "Aceitar" : "Aprovar"}
+                              </button>
+                              <button className="text-btn danger-link" onClick={() => setRecusaPend(p)}>
+                                Recusar
+                              </button>
+                            </>
+                          )}
+                          {souSolicitante && p.situacao === "ABERTA" && (
+                            <button className="text-btn danger-link" onClick={() => cancelarPendencia(p.id)}>
+                              Cancelar
+                            </button>
+                          )}
+                          {p.situacao !== "ABERTA" && <span className="aging-note">—</span>}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="panel-foot">
+            <span>
+              Central de pendências por papel (RN-023/030) — o decisor vem da célula da matriz
+              (aprovador SEAPI ou DESTINO); aceite tácito consolida pelo uso quando configurado.
+            </span>
+          </div>
+        </section>
+      )}
       <form className="filters-card" onSubmit={(e) => e.preventDefault()}>
         <div className="filters-body">
           <div className="filter-row filter-row--full">
@@ -5290,6 +5500,53 @@ function HistoryPage({
           <button>›</button>
         </div>
       </div>
+      {recusaPend && (
+        <ModalShell
+          title={`Recusar ${recusaPend.movimento.toLowerCase()}`}
+          subtitle={`De: ${recusaPend.solicitante} · ${recusaPend.qtd} brincos — os brincos permanecem com o remetente.`}
+          onClose={() => {
+            setRecusaPend(null);
+            setMotivoRecusa("");
+          }}
+        >
+          <div className="modal-body">
+            <label className="scan-input compact">
+              <span>MOTIVO DA RECUSA</span>
+              <div>
+                <textarea
+                  value={motivoRecusa}
+                  onChange={(e) => setMotivoRecusa(e.target.value)}
+                  placeholder="Informe o motivo — o registro é permanente e auditável."
+                  rows={4}
+                />
+              </div>
+            </label>
+          </div>
+          <div className="modal-actions">
+            <button
+              className="btn secondary"
+              onClick={() => {
+                setRecusaPend(null);
+                setMotivoRecusa("");
+              }}
+            >
+              Cancelar
+            </button>
+            <button
+              className="btn danger"
+              disabled={!motivoRecusa.trim()}
+              onClick={() => {
+                decidirPendencia(recusaPend.id, false, motivoRecusa.trim());
+                notify("Transferência recusada — os brincos permanecem com o remetente.");
+                setRecusaPend(null);
+                setMotivoRecusa("");
+              }}
+            >
+              Confirmar recusa
+            </button>
+          </div>
+        </ModalShell>
+      )}
     </div>
   );
 }
