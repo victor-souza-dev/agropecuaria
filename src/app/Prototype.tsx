@@ -145,17 +145,6 @@ function pendenciasSeed(): Pendencia[] {
       data: "25/11/2026",
       situacao: "CANCELADA",
     },
-    // ABERTA — pedido do credenciado aguardando a SEAPI
-    {
-      id: 9,
-      movimento: "Pedido",
-      solicitante: "Antônio Carlos Silveira",
-      destinatario: "SEAPI",
-      aprovador: "SEAPI",
-      qtd: 60,
-      data: "02/12/2026",
-      situacao: "ABERTA",
-    },
     // ABERTA — venda da loja ao credenciado: o CREDENCIADO decide o aceite (CR-026)
     {
       id: 10,
