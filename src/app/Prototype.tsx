@@ -8117,7 +8117,7 @@ function HabilitacaoNovoPage({
   registraEventoEstocador: (nome: string, evento: string, detalhe?: string) => void;
 }) {
   // Deep link da ficha: /habilitacao/novo?modo=ATENDENTE&estocador=<nome> → vínculo de atendente.
-  // Sem query, o formulário segue o fluxo normal de habilitar estoquista.
+  // Sem query, o formulário segue o fluxo normal de habilitar estocador.
   const [searchParams] = useSearchParams();
   const modoAtendente = searchParams.get("modo") === "ATENDENTE";
   const estocadorNome = searchParams.get("estocador");
@@ -8264,7 +8264,7 @@ function HabilitacaoNovoPage({
         </Link>
         <div className="tag-detail-hero-copy">
           <div>
-            <h1>Habilitar estoquista</h1>
+            <h1>Habilitar estocador</h1>
           </div>
           <p>Habilite pessoas físicas e jurídicas como estocadores da cadeia de custódia de brincos.</p>
         </div>
