@@ -1707,6 +1707,8 @@ export function ModulePage({ page }: { page: Page }) {
         <SalePage
           key={context.saleReset}
           onConfirm={(tags, producer) => context.startSale(tags, producer)}
+          regras={context.regras}
+          perfis={context.perfis}
         />
       );
     case "historico":
@@ -4361,7 +4363,15 @@ function ReceivingPage({ onSuccess }: { onSuccess: (message: string, quantity: n
   );
 }
 
-function SalePage({ onConfirm }: { onConfirm: (tags: string[], producer: string) => void }) {
+function SalePage({
+  onConfirm,
+  regras,
+  perfis,
+}: {
+  onConfirm: (tags: string[], producer: string) => void;
+  regras: Record<string, Record<string, { origem: RegraFluxo; destino: RegraFluxo }>>;
+  perfis: PerfilCatalogo[];
+}) {
   const stockRanges = [
     {
       id: "FX-001",
@@ -4403,13 +4413,26 @@ function SalePage({ onConfirm }: { onConfirm: (tags: string[], producer: string)
       rangeId: range.id,
     })),
   );
-  // CR-026: compradores elegíveis derivados da matriz RN-012 (LOJA VENDA/DESTINO ESCOPO —
-  // seed: PRODUTOR + CREDENCIADO) — modular: novos tipos entram pela config da matriz,
-  // sem mudar a tela
-  const tiposCompradores = [
-    { code: "PRODUTOR", label: "Produtor rural" },
-    { code: "CREDENCIADO", label: "Credenciado" },
-  ];
+  // CR-026/RN-012: compradores elegíveis DERIVADOS DA MATRIZ — não hardcoded. O perfil
+  // vendedor é o da loja (LOJA_AGROPECUARIA); um perfil-comprador entra se o DESTINO da
+  // Venda dele não estiver bloqueado e (em ESCOPO) incluir a vendedora. Fábrica e SEAPI
+  // ficam fora (não compram no varejo — Venda/DESTINO delas já é BLOQUEIO na matriz).
+  const perfilVendedor = "LOJA_AGROPECUARIA";
+  const origemVenda = regras[perfilVendedor]?.["Venda"]?.origem ?? { tipo: "LIVRE" };
+  const vendaBloqueada = origemVenda.tipo === "BLOQUEIO";
+  const tiposCompradores = perfis
+    .filter((p) => p.code !== perfilVendedor && p.code !== "FABRICA" && p.code !== "SEAPI")
+    .filter((p) => {
+      const destino = regras[p.code]?.["Venda"]?.destino ?? { tipo: "LIVRE" };
+      if (destino.tipo === "BLOQUEIO") return false;
+      if (destino.tipo === "ESCOPO" && !(destino.alvos ?? []).includes(perfilVendedor)) return false;
+      return true;
+    })
+    .map((p) => ({ code: p.code, label: p.label ?? labelPerfil(p.code) }));
+  const vendaHabilitada = !vendaBloqueada && tiposCompradores.length > 0;
+  const tipoAtivo = tiposCompradores.some((t) => t.code === tipoComprador)
+    ? tipoComprador
+    : tiposCompradores[0]?.code ?? "";
   const buyers = [
     {
       id: "RS-4314902-0187",
@@ -4464,7 +4487,7 @@ function SalePage({ onConfirm }: { onConfirm: (tags: string[], producer: string)
   const [error, setError] = useState("");
   const normalizedQuery = query.trim().toLocaleLowerCase("pt-BR");
   const filteredProducers = buyers
-    .filter((buyer) => buyer.tipo === tipoComprador)
+    .filter((buyer) => buyer.tipo === tipoAtivo)
     .filter((buyer) =>
       `${buyer.name} ${buyer.document} ${buyer.id}`
         .toLocaleLowerCase("pt-BR")
@@ -4560,30 +4583,43 @@ function SalePage({ onConfirm }: { onConfirm: (tags: string[], producer: string)
           <div className="section-body">
             <h2>Tipo de comprador</h2>
             <p>
-              Tipos elegíveis para venda conforme a matriz de perfis (RN-012 — CR-026) — modular:
-              novos tipos entram pela configuração da matriz, sem mudar a tela.
+              Tipos elegíveis <strong>derivados da matriz de perfis</strong> (RN-012 — CR-026): a
+              lista reage à configuração da SEAPI na aba "Perfis e regras de fluxo" — módulo pela
+              matriz, sem mudar a tela.
             </p>
-            <label className="scan-input compact" style={{ marginTop: 26, marginBottom: 10 }}>
-              <span>SELECIONE O TIPO DE ATOR COMPRADOR</span>
-              <div>
-                <select
-                  value={tipoComprador}
-                  onChange={(e) => {
-                    setTipoComprador(e.target.value);
-                    setSelectedProducer(null);
-                    setQuery("");
-                  }}
-                >
-                  {tiposCompradores.map((tipo) => (
-                    <option key={tipo.code} value={tipo.code}>
-                      {tipo.label}
-                    </option>
-                  ))}
-                </select>
+            {vendaHabilitada ? (
+              <label className="scan-input compact" style={{ marginTop: 26, marginBottom: 10 }}>
+                <span>SELECIONE O TIPO DE ATOR COMPRADOR</span>
+                <div>
+                  <select
+                    value={tipoAtivo}
+                    onChange={(e) => {
+                      setTipoComprador(e.target.value);
+                      setSelectedProducer(null);
+                      setQuery("");
+                    }}
+                  >
+                    {tiposCompradores.map((tipo) => (
+                      <option key={tipo.code} value={tipo.code}>
+                        {tipo.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </label>
+            ) : (
+              <div className="atend-warn" style={{ marginTop: 14, borderColor: "#eba539" }}>
+                <Icon name="alert" size={14} />
+                <span>
+                  <strong>Venda indisponível para este perfil</strong> — a matriz de perfis
+                  bloqueou a Venda de origem da Loja ou não há compradores elegíveis (RN-012).
+                </span>
               </div>
-            </label>
+            )}
           </div>
         </section>
+        {vendaHabilitada && (
+        <>
         <section className="panel form-section">
           <div className="section-number">2</div>
           <div className="section-body">
@@ -4888,6 +4924,8 @@ function SalePage({ onConfirm }: { onConfirm: (tags: string[], producer: string)
             )}
           </div>
         </section>
+        </>
+        )}
       </div>
       <aside className="sale-summary">
         <div className="summary-head">
