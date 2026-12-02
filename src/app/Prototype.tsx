@@ -367,6 +367,21 @@ function pedidosSdaSeed(): PedidoSda[] {
       motivo: null,
     },
     {
+      id: 5,
+      ator: "Agropecuária Pampa Sul Ltda.",
+      municipio: "Pelotas",
+      atendente: "Marina Duarte",
+      tipo: "LOJA AGROPECUÁRIA · Ligado no novo",
+      qtd: 600,
+      tipoBrinco: "INTERNACIONAL",
+      situacao: "SOLICITADO",
+      data: "05/06/2025",
+      mov: null,
+      fila: "pedido",
+      aprovador: "SEAPI",
+      motivo: null,
+    },
+    {
       id: 2,
       ator: "Prefeitura Municipal de Bagé",
       municipio: "Bagé",
@@ -1235,6 +1250,14 @@ export default function Prototype() {
       media: 240,
       vezes: 7.5,
       modo: "BLOQUEAR",
+    },
+    {
+      quando: "05/06/2025",
+      ator: "Agropecuária Pampa Sul Ltda.",
+      qty: 600,
+      media: 120,
+      vezes: 5,
+      modo: "AVISAR",
     },
   ]);
   // Média mensal de pedidos por ator — baseline da guarda de volume (RN-031, dados demonstrativos)
@@ -12388,7 +12411,7 @@ function PedidosSdaPage({
   setPedidosFabrica: React.Dispatch<React.SetStateAction<PedidoFabrica[]>>;
 }) {
   const [recusing, setRecusing] = useState<PedidoSda | null>(null);
-  const [abaFila, setAbaFila] = useState<"fila" | "guarda">("fila");
+  const [configAnomalia, setConfigAnomalia] = useState(false);
   const [buscaPedido, setBuscaPedido] = useState("");
   const [situacaoFiltro, setSituacaoFiltro] = useState("Todas as situações");
   const [filaFiltro, setFilaFiltro] = useState("Todas as filas");
@@ -12517,27 +12540,18 @@ function PedidosSdaPage({
       <section className="header">
         <h3>Fila de aprovações</h3>
         <div className="header-actions">
+          <Badge tone={guardaVolume.modo === "BLOQUEAR" ? "red" : "blue"}>
+            Anomalias: {guardaVolume.modo === "BLOQUEAR" ? "Bloquear" : "Avisar"} · ×
+            {guardaVolume.multiplicador}
+          </Badge>
+          <button className="btn secondary" onClick={() => setConfigAnomalia(true)}>
+            <Icon name="alert" size={15} /> Parâmetros de anomalia
+          </button>
           <Link to="novo" className="btn primary">
             <Icon name="plus" /> Novo pedido
           </Link>
         </div>
       </section>
-      <div className="dash-tabs">
-        <button
-          className={`dash-tab ${abaFila === "fila" ? "active" : ""}`}
-          onClick={() => setAbaFila("fila")}
-        >
-          Fila de pedidos
-        </button>
-        <button
-          className={`dash-tab ${abaFila === "guarda" ? "active" : ""}`}
-          onClick={() => setAbaFila("guarda")}
-        >
-          Fila de anomalias{anomaliasVolume.length > 0 ? ` (${anomaliasVolume.length})` : ""}
-        </button>
-      </div>
-      {abaFila === "fila" && (
-      <>
       <form className="filters-card" onSubmit={(e) => e.preventDefault()}>
           <div className="filters-header">
             <button type="button" className="filters-toggle" onClick={() => setFiltersExpanded((v) => !v)}>
@@ -12627,13 +12641,20 @@ function PedidosSdaPage({
                   </td>
                 </tr>
               )}
-              {rows.map((p) => (
+              {rows.map((p) => {
+                const anom = anomaliasVolume.find((a) => a.ator === p.ator && a.qty === p.qtd);
+                return (
                 <tr key={p.id}>
                   <td className="ator-cell">
                     <strong>{p.ator}</strong>
                     <small>{p.tipo}</small>
                     {p.atendente && (
                       <small className="atendente-linha">Solicitado pelo atendente: {p.atendente}</small>
+                    )}
+                    {anom && (
+                      <Badge tone="purple">
+                        Volume anômalo ×{anom.vezes.toLocaleString("pt-BR")} a média
+                      </Badge>
                     )}
                   </td>
                   <td>{p.municipio}</td>
@@ -12681,106 +12702,69 @@ function PedidosSdaPage({
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
       </div>
       <div className="panel-foot">
-        <span>Exibindo {rows.length} de {pedidos.length} registros · estoque central como origem única</span>
+        <span>
+          Exibindo {rows.length} de {pedidos.length} registros · estoque central como origem
+          única. Pedidos sinalizados em <strong>roxo</strong> excederam a guarda de volume
+          (RN-031) — a decisão é a mesma da fila: aprovar envia, recusar registra o motivo.
+        </span>
       </div>
-      </>
-      )}
 
-      {abaFila === "guarda" && (
-      <section className="panel panel-guarda">
-        <div className="panel-head">
-          <div>
-            <h2>Fila de anomalias</h2>
-            <p>
-              Detecta pedidos de agropecuárias muito acima do histórico do próprio ator (média
-              móvel de 90 dias × multiplicador) — a SEAPI escolhe se o excedente é bloqueado ou
-              apenas sinalizado
+      {configAnomalia && (
+        <ModalShell
+          title="Parâmetros da guarda de volume"
+          subtitle="RN-031 — o que configura um pedido anômalo e como a fila o trata."
+          onClose={() => setConfigAnomalia(false)}
+        >
+          <div className="modal-body">
+            <div className="filters">
+              <div className="filter-group">
+                <span className="filter-label">Modo da guarda</span>
+                <div className="chip-set">
+                  {(["BLOQUEAR", "AVISAR"] as const).map((m) => (
+                    <button
+                      key={m}
+                      className={`chip ${guardaVolume.modo === m ? "active" : ""}`}
+                      onClick={() => setGuardaVolume((g) => ({ ...g, modo: m }))}
+                    >
+                      {m === "BLOQUEAR" ? "Bloquear pedido anômalo" : "Apenas avisar a SEAPI"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="filter-group">
+                <span className="filter-label">Multiplicador do limite</span>
+                <div className="chip-set">
+                  {[2, 3, 4].map((m) => (
+                    <button
+                      key={m}
+                      className={`chip ${guardaVolume.multiplicador === m ? "active" : ""}`}
+                      onClick={() => setGuardaVolume((g) => ({ ...g, multiplicador: m }))}
+                    >
+                      ×{m} a média do ator
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <p className="modal-copy">
+              Baseline: média móvel de 90 dias dos pedidos do próprio ator. No modo{" "}
+              <strong>Bloquear</strong>, a declaração é recusada na hora — o pedido não entra na
+              fila. No modo <strong>Avisar</strong>, o pedido entra normalmente com badge de
+              volume anômalo e a SEAPI decide aprovar ou recusar como qualquer outro.
             </p>
           </div>
-          <Badge tone={guardaVolume.modo === "BLOQUEAR" ? "red" : "blue"}>
-            Modo: {guardaVolume.modo === "BLOQUEAR" ? "Bloquear" : "Avisar"} · ×{guardaVolume.multiplicador}
-          </Badge>
-        </div>
-        <div className="filters">
-          <div className="filter-group">
-            <span className="filter-label">Modo da guarda</span>
-            <div className="chip-set">
-              {(["BLOQUEAR", "AVISAR"] as const).map((m) => (
-                <button
-                  key={m}
-                  className={`chip ${guardaVolume.modo === m ? "active" : ""}`}
-                  onClick={() => setGuardaVolume((g) => ({ ...g, modo: m }))}
-                >
-                  {m === "BLOQUEAR" ? "Bloquear pedido anômalo" : "Apenas avisar a SEAPI"}
-                </button>
-              ))}
-            </div>
+          <div className="modal-actions">
+            <button className="btn primary" onClick={() => setConfigAnomalia(false)}>
+              Concluído
+            </button>
           </div>
-          <div className="filter-group">
-            <span className="filter-label">Multiplicador do limite</span>
-            <div className="chip-set">
-              {[2, 3, 4].map((m) => (
-                <button
-                  key={m}
-                  className={`chip ${guardaVolume.multiplicador === m ? "active" : ""}`}
-                  onClick={() => setGuardaVolume((g) => ({ ...g, multiplicador: m }))}
-                >
-                  ×{m} a média do ator
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-        {anomaliasVolume.length === 0 ? (
-          <p className="aging-note" style={{ padding: "0 20px 14px" }}>
-            Nenhuma anomalia de volume detectada no período.
-          </p>
-        ) : (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Quando</th>
-                  <th>Ator</th>
-                  <th>Volume pedido</th>
-                  <th>Média do ator</th>
-                  <th>Detecção</th>
-                </tr>
-              </thead>
-              <tbody>
-                {anomaliasVolume.map((a, i) => (
-                  <tr key={i}>
-                    <td>{a.quando}</td>
-                    <td>
-                      <strong>{a.ator}</strong>
-                    </td>
-                    <td>
-                      <strong>{a.qty.toLocaleString("pt-BR")}</strong>
-                    </td>
-                    <td>{a.media.toLocaleString("pt-BR")} brincos/mês</td>
-                    <td>
-                      <Badge tone={a.modo === "BLOQUEAR" ? "red" : "blue"}>
-                        ×{a.vezes.toLocaleString("pt-BR")} a média — {a.modo === "BLOQUEAR" ? "bloqueado" : "sinalizado"}
-                      </Badge>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        <div className="panel-foot">
-          <span>
-            Baseline: média móvel de 90 dias dos pedidos do próprio ator. O modo Bloquear recusa a
-            declaração na hora; o modo Avisar deixa passar com badge na fila para análise da SEAPI.
-          </span>
-        </div>
-      </section>
+        </ModalShell>
       )}
       {atending && (
         <ModalShell
