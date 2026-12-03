@@ -252,6 +252,9 @@ type PrototypeContext = {
   ) => void;
   pedidosFabrica: PedidoFabrica[];
   setPedidosFabrica: React.Dispatch<React.SetStateAction<PedidoFabrica[]>>;
+  // Faixas de numeração (NumberingPage) — fatia de mundo persistida (`numberingRanges`)
+  faixas: typeof numberingRanges;
+  setFaixas: React.Dispatch<React.SetStateAction<typeof numberingRanges>>;
 };
 
 type NumSolicitacao = {
@@ -278,6 +281,19 @@ function alocarFaixaConcedida(tipo: "INTERNACIONAL" | "SISBOV", qty: number) {
     inicio: prefixo + String(base + 1).padStart(5, "0"),
     fim: prefixo + String(base + qty).padStart(5, "0"),
   };
+}
+
+// Chave de ordenação por data de criação — normaliza o carimbo para AAAAMMDD. Padrão dos
+// caminhos de criação é dd/MM/aaaa (toLocaleDateString("pt-BR")); ISO aaaamm-dd também é
+// aceito (round-trip da persistência/futuros caminhos). Ausente/inválida vira "00000000"
+// (afunda para o fim — nunca quebra o render nem ordena errado).
+function chaveDataCadastro(valor: unknown): string {
+  if (typeof valor !== "string") return "00000000";
+  const br = valor.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (br) return br[3] + br[2] + br[1];
+  const iso = valor.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return iso[1] + iso[2] + iso[3];
+  return "00000000";
 }
 
 function numSolicitacoesSeed(): NumSolicitacao[] {
@@ -903,7 +919,7 @@ const initialMoves = [
     id: 1860,
     date: "18/06/2025",
     time: "10:41",
-    type: "Recebimento",
+    type: "Abastecimento",
     from: "Estoque central SDA",
     to: "Prefeitura Municipal de Bagé",
     qty: 300,
@@ -969,7 +985,7 @@ const initialMoves = [
     id: 1855,
     date: "18/06/2025",
     time: "08:15",
-    type: "Recebimento",
+    type: "Abastecimento",
     from: "Estoque central SDA",
     to: "Identifica Brasil S.A.",
     qty: 200,
@@ -996,7 +1012,7 @@ const initialMoves = [
     id: 1853,
     date: "17/06/2025",
     time: "09:12",
-    type: "Recebimento",
+    type: "Abastecimento",
     from: "Estoque central SDA",
     to: "Cooperativa Vale do Verde",
     qty: 180,
@@ -1036,7 +1052,7 @@ const initialMoves = [
     id: 1850,
     date: "16/06/2025",
     time: "10:20",
-    type: "Recebimento",
+    type: "Abastecimento",
     from: "Estoque central SDA",
     to: "Inspetoria de Defesa Agropecuária",
     qty: 200,
@@ -1076,7 +1092,7 @@ const initialMoves = [
     id: 1846,
     date: "16/06/2025",
     time: "11:05",
-    type: "Recebimento",
+    type: "Abastecimento",
     from: "Estoque central SDA",
     to: "Escritório de Defesa Agropecuária",
     qty: 150,
@@ -1115,7 +1131,7 @@ const initialMoves = [
     id: 1847,
     date: "16/06/2025",
     time: "14:32",
-    type: "Recebimento",
+    type: "Abastecimento",
     from: "Identifica Brasil S.A.",
     to: "Agropecuária Pampa Sul",
     qty: 240,
@@ -1207,7 +1223,7 @@ const initialMoves = [
     id: 1806,
     date: "02/06/2025",
     time: "11:12",
-    type: "Recebimento",
+    type: "Abastecimento",
     from: "Identifica Brasil S.A.",
     to: "Agropecuária Pampa Sul",
     qty: 90,
@@ -1233,7 +1249,7 @@ const initialMoves = [
     id: 1780,
     date: "20/05/2025",
     time: "09:05",
-    type: "Recebimento",
+    type: "Abastecimento",
     from: "Identifica Brasil S.A.",
     to: "Agropecuária Pampa Sul",
     qty: 190,
@@ -1738,6 +1754,11 @@ export default function Prototype() {
   const [atendentes, setAtendentes] = useState(atendentesSeed);
   const [trilhaTransicao, setTrilhaTransicao] = useState<EventoTransicao[]>(trilhaTransicaoSeed);
   const [pedidosFabrica, setPedidosFabrica] = useState<PedidoFabrica[]>(pedidosFabricaSeed);
+  // Faixas de numeração (NumberingPage) — fatia de mundo `numberingRanges`. A lista é
+  // mutável na página (geração de faixa interna × situação na distribuição) e o ponteiro
+  // da régua NÃO se persiste: é derivado do maior `end` por tipo na geração — lista
+  // restaurada ⇒ régua correta, sem sobreposição de intervalos.
+  const [faixas, setFaixas] = useState(numberingRanges);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const currentRole = roles.find((r) => r.id === role)!;
@@ -1772,12 +1793,14 @@ export default function Prototype() {
       pedidosFabrica,
       faixaPieces: clonarProfundo(faixaPieces),
       faixaConcedidaSeq,
+      numberingRanges: faixas,
     };
   }
   composerRef.current = composeEstadoMundo;
 
   function aplicarEstadoMundo(estado: Record<string, unknown>) {
     if (estado.faixaConcedidaSeq != null) faixaConcedidaSeq = estado.faixaConcedidaSeq as number;
+    if (estado.numberingRanges) setFaixas(estado.numberingRanges as typeof numberingRanges);
     if (estado.faixaPieces && typeof estado.faixaPieces === "object") {
       restaurarFaixaPieces(clonarProfundo(estado.faixaPieces) as typeof faixaPieces);
     }
@@ -1881,6 +1904,7 @@ export default function Prototype() {
     atendentes,
     trilhaTransicao,
     pedidosFabrica,
+    faixas,
   ]);
   useEffect(() => {
     const intervalo = window.setInterval(() => {
@@ -2106,7 +2130,7 @@ export default function Prototype() {
                     id: 1848,
                     date: "18/06/2025",
                     time: "15:42",
-                    type: "Recebimento",
+                    type: "Abastecimento",
                     from: "Identifica Brasil S.A.",
                     to: titularPorRole[currentRole.id] ?? currentRole.detail,
                     qty: quantity,
@@ -2159,6 +2183,8 @@ export default function Prototype() {
                 ]),
               pedidosFabrica,
               setPedidosFabrica,
+              faixas,
+              setFaixas,
               perfis,
               setPerfis,
               regras,
@@ -2251,7 +2277,7 @@ export default function Prototype() {
                 id: 1849,
                 date: "18/06/2025",
                 time: "15:44",
-                type: "Devolvido",
+                type: "Devolução",
                 from: "João Pedro Fagundes",
                 to: "Agropecuária Pampa Sul",
                 qty: 12,
@@ -2488,6 +2514,8 @@ export function ModulePage({ page }: { page: Page }) {
         <NumberingPage
           notify={context.notify}
           role={context.role}
+          ranges={context.faixas}
+          setRanges={context.setFaixas}
         />
       );
     case "automacoes": {
@@ -2575,7 +2603,7 @@ export function MovementItemsPage() {
         ? "Perdido"
         : movement.used && index < Math.min(5, movement.qty)
           ? "Usado"
-          : movement.type === "Recebimento" || movement.type === "Devolvido"
+          : movement.type === "Abastecimento" || movement.type === "Devolução"
             ? "Disponível"
             : "Transferido";
     return {
@@ -2618,7 +2646,7 @@ export function MovementItemsPage() {
                 ? "red"
                 : movement.type === "Venda"
                   ? "blue"
-                  : movement.type === "Devolvido"
+                  : movement.type === "Devolução"
                     ? "purple"
                     : "neutral"
             }
@@ -4561,7 +4589,7 @@ function EnviarBrincosPage({
             mesmoTitular(m.to, ator) &&
             m.state === "Concluído" &&
             !m.used &&
-            ["Recebimento", "Venda", "Transferência"].includes(m.type),
+            ["Abastecimento", "Venda", "Transferência"].includes(m.type),
         )
       : [];
   const lancamentoEscolhido = recebidos.find((m) => m.id === lancamentoId) ?? null;
@@ -6415,6 +6443,25 @@ function HistoryPage({
       ? [{ to: `/${role}/recebimento`, label: "Recebimento", icone: "scan" }]
       : []),
   ];
+  // Direção do lançamento na perspectiva de quem vê a lista (refinamento 03/12) — badge curto:
+  // · Titular logado (papéis com titular único): sai da custódia do logado = "Envio" (azul);
+  //   entra = "Recebimento" (verde). Casamento tolerante pelo mesmoTitular (formas curtas).
+  // · Visão SEAPI (gestão — enxerga TODOS os lançamentos, sem titular único): a direção só é
+  //   única quando a linha toca o estoque central SDA/SEAPI — saiu do estoque central = "Envio",
+  //   entrou = "Recebimento"; linha entre dois titulares da rede não tem direção única —
+  //   badge neutro "Entre titulares" (simples e honesto).
+  const direcaoLancamento = (m: (typeof initialMoves)[number]): { label: string; tone: string } => {
+    if (role === "seapi") {
+      const tocaEstoqueCentral = (parte: string) =>
+        parte === "Estoque central SDA" || mesmoTitular(parte, titular);
+      if (tocaEstoqueCentral(m.from)) return { label: "Envio", tone: "blue" };
+      if (tocaEstoqueCentral(m.to)) return { label: "Recebimento", tone: "green" };
+      return { label: "Entre titulares", tone: "neutral" };
+    }
+    if (mesmoTitular(m.from, titular)) return { label: "Envio", tone: "blue" };
+    if (mesmoTitular(m.to, titular)) return { label: "Recebimento", tone: "green" };
+    return { label: "—", tone: "neutral" };
+  };
   return (
     <div className="page-container">
       <section className="header">
@@ -6730,6 +6777,7 @@ function HistoryPage({
             <tr>
               <th>Data</th>
               <th>Tipo</th>
+              <th>Direção</th>
               <th>Origem</th>
               <th>Destino</th>
               <th>Qtd.</th>
@@ -6740,14 +6788,16 @@ function HistoryPage({
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan={7}>
+                <td colSpan={8}>
                   <span className="aging-note" style={{ display: "block", padding: "12px 16px" }}>
                     Nenhum lançamento para o recorte selecionado — ajuste os filtros ou limpe a busca.
                   </span>
                 </td>
               </tr>
             )}
-            {rows.map((m) => (
+            {rows.map((m) => {
+              const direcao = direcaoLancamento(m);
+              return (
                 <tr key={m.id}>
                   <td>
                     {m.date}
@@ -6767,6 +6817,9 @@ function HistoryPage({
                     >
                       {m.type}
                     </Badge>
+                  </td>
+                  <td>
+                    <Badge tone={direcao.tone}>{direcao.label}</Badge>
                   </td>
                   <td>
                     <strong>{m.from}</strong>
@@ -6804,7 +6857,8 @@ function HistoryPage({
                     </div>
                   </td>
                 </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -9326,9 +9380,18 @@ function NumeracaoFabricaPage({
     );
   // Recorte do filtro de origem (RN-008/ADR-010) — a lista do select respeita a origem da faixa
   const faixasFiltradas = aprovando
-    ? faixasDisponiveis(aprovando.tipo).filter(
-        (r) => filtroOrigemFaixa === "Todos" || r.origem === filtroOrigemFaixa,
-      )
+    ? faixasDisponiveis(aprovando.tipo)
+        .filter((r) => filtroOrigemFaixa === "Todos" || r.origem === filtroOrigemFaixa)
+        // Mesma ordem da listagem — data de criação desc, independente do tipo; empate
+        // no mesmo dia → a faixa criada por último vem primeiro (ordem na lista)
+        .map((r, ordem) => ({ r, ordem }))
+        .sort((a, b) => {
+          const ka = chaveDataCadastro(a.r.dataCadastro);
+          const kb = chaveDataCadastro(b.r.dataCadastro);
+          if (ka !== kb) return kb < ka ? -1 : kb > ka ? 1 : 0;
+          return b.ordem - a.ordem;
+        })
+        .map(({ r }) => r)
     : [];
   // Troca de filtro solta a faixa selecionada quando ela sai do recorte (evita conceder faixa invisível)
   function trocarFiltroOrigem(f: "Todos" | "PNIB" | "Interna") {
@@ -11227,11 +11290,14 @@ function EstocadoresDashboard({
 function NumberingPage({
   notify,
   role,
+  ranges,
+  setRanges,
 }: {
   notify: (m: string) => void;
   role: Role;
+  ranges: typeof numberingRanges;
+  setRanges: React.Dispatch<React.SetStateAction<typeof numberingRanges>>;
 }) {
-  const [ranges, setRanges] = useState(numberingRanges);
   const [dialog, setDialog] = useState<"pnib" | "interna" | "distribute" | null>(null);
   const [internaErro, setInternaErro] = useState("");
   const [distribuir, setDistribuir] = useState<(typeof numberingRanges)[number] | null>(null);
@@ -11364,33 +11430,40 @@ function NumberingPage({
     setInternaErro("");
   }
 
-  const rows = ranges.filter((r) => {
-    if (filterOrigem !== "Todas as origens" && r.origem !== filterOrigem) return false;
-    if (filterTipo !== "Todos os tipos") {
-      const filterVal = filterTipo === "Nacional · SISBOV" ? "SISBOV" : "INTERNACIONAL";
-      if (r.tipo !== filterVal) return false;
-    }
-    if (filterSituacao !== "Todas as situações" && r.situacao !== filterSituacao) return false;
-    if (filterFonte === "Antigas" && r.modoGeracao !== "Antigo") return false;
-    if (filterFonte === "Geradas no novo" && r.modoGeracao === "Antigo") return false;
-    if (filterDataDe !== "" || filterDataAte !== "") {
-      const criacao = r.dataCadastro.split("/").reverse().join("-");
-      if (filterDataDe !== "" && criacao < filterDataDe) return false;
-      if (filterDataAte !== "" && criacao > filterDataAte) return false;
-    }
-    if (searchNum.trim() !== "") {
-      const q = searchNum.replace(/\D/g, "");
-      if (q.length > 0) {
-        if (!r.start.includes(q) && !r.end.includes(q)) return false;
+  // Ordenação estrita por data de criação desc, independente do tipo (SISBOV ×
+  // Internacional não influencia): chave normalizada + desempate no mesmo dia pela
+  // ordem de criação (a faixa gerada por último vem primeiro).
+  const rows = ranges
+    .map((r, ordem) => ({ r, ordem }))
+    .filter(({ r }) => {
+      if (filterOrigem !== "Todas as origens" && r.origem !== filterOrigem) return false;
+      if (filterTipo !== "Todos os tipos") {
+        const filterVal = filterTipo === "Nacional · SISBOV" ? "SISBOV" : "INTERNACIONAL";
+        if (r.tipo !== filterVal) return false;
       }
-    }
-    return true;
-  }).sort((a, b) => {
-    // dataCadastro no formato DD/MM/AAAA → ordenar decrescente (mais nova primeiro)
-    const da = a.dataCadastro.split("/").reverse().join("");
-    const db = b.dataCadastro.split("/").reverse().join("");
-    return db.localeCompare(da);
-  });
+      if (filterSituacao !== "Todas as situações" && r.situacao !== filterSituacao) return false;
+      if (filterFonte === "Antigas" && r.modoGeracao !== "Antigo") return false;
+      if (filterFonte === "Geradas no novo" && r.modoGeracao === "Antigo") return false;
+      if (filterDataDe !== "" || filterDataAte !== "") {
+        const criacao = chaveDataCadastro(r.dataCadastro);
+        if (filterDataDe !== "" && criacao < filterDataDe.split("-").join("")) return false;
+        if (filterDataAte !== "" && criacao > filterDataAte.split("-").join("")) return false;
+      }
+      if (searchNum.trim() !== "") {
+        const q = searchNum.replace(/\D/g, "");
+        if (q.length > 0) {
+          if (!r.start.includes(q) && !r.end.includes(q)) return false;
+        }
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const ka = chaveDataCadastro(a.r.dataCadastro);
+      const kb = chaveDataCadastro(b.r.dataCadastro);
+      if (ka !== kb) return kb < ka ? -1 : kb > ka ? 1 : 0;
+      return b.ordem - a.ordem;
+    })
+    .map(({ r }) => r);
   return (
     <div className="page-container">
       <section className="header">
@@ -11879,143 +11952,85 @@ function NumberingPage({
   );
 }
 
-// ==== Dashboard de numeração — dados demonstrativos (não produção) ====
+// ==== Dashboard de numeração — derivação dos DADOS REAIS (faixas + custódia persistidas) ====
+// Fonte única: o estado vivo do mundo — fatia `faixas` do contexto do outlet + `faixaPieces`
+// do módulo. Nada de séries fixas: cada painel nasce de dataCadastro/origem/tipo/qty/criadoPor
+// e da custódia real por faixa. Métrica sem base datada real → estado vazio explicativo
+// (nunca série inventada).
 const fmtBR = (n: number) => n.toLocaleString("pt-BR");
 
-const numberingDemo = {
-  months: ["jan", "fev", "mar", "abr", "mai", "jun"],
-  monthsFull: ["01/2025", "02/2025", "03/2025", "04/2025", "05/2025", "06/2025"],
-  periodos: [
-    { id: "tudo", label: "Todo período", from: 0, to: 5 },
-    { id: "3m", label: "Últimos 3 meses", from: 3, to: 5 },
-    { id: "2m", label: "Últimos 2 meses", from: 4, to: 5 },
-    { id: "custom", label: "Personalizado", from: -1, to: -1 },
-  ],
-  tipos: [
-    { id: "TODOS", label: "Todos" },
-    { id: "INTERNACIONAL", label: "Internacional" },
-    { id: "SISBOV", label: "Nacional · SISBOV" },
-  ],
-  origens: [
-    { id: "TODAS", label: "Todas" },
-    { id: "PNIB", label: "PNIB" },
-    { id: "interna", label: "Interna SDA" },
-  ],
-  tipoLabels: { INTERNACIONAL: "Internacional", SISBOV: "Nacional · SISBOV" },
-  celulas: {
-    INTERNACIONAL: {
-      PNIB: {
-        saidas: [800, 800, 600, 600, 600, 600],
-        saldo: [2200, 1400, 800, 3200, 2600, 2000],
-        entradasPnib: [3000, 0, 0, 3000, 0, 0],
-        entradasInterna: [0, 0, 0, 0, 0, 0],
-        aging: [1200, 500, 300],
-        porCriador: {
-          "Geração automática — PNIB": {
-            saidas: [800, 800, 600, 600, 600, 600],
-            aging: [1200, 500, 300],
-          },
-        },
-      },
-      interna: {
-        saidas: [0, 0, 600, 600, 900, 900],
-        saldo: [1000, 1000, 1400, 800, 900, 2000],
-        entradasPnib: [0, 0, 0, 0, 0, 0],
-        entradasInterna: [1000, 0, 1000, 0, 1000, 2000],
-        aging: [1500, 500, 0],
-        porCriador: {
-          "Geração automática — interna": {
-            saidas: [0, 0, 200, 200, 300, 300],
-            aging: [750, 250, 0],
-          },
-          "Juliana P. Rocha — SEAPI": {
-            saidas: [0, 0, 400, 400, 600, 600],
-            aging: [750, 250, 0],
-          },
-        },
-      },
-    },
-    SISBOV: {
-      PNIB: {
-        saidas: [0, 0, 0, 0, 0, 0],
-        saldo: [0, 0, 0, 0, 0, 0],
-        entradasPnib: [0, 0, 0, 0, 0, 0],
-        entradasInterna: [0, 0, 0, 0, 0, 0],
-        aging: [0, 0, 0],
-        porCriador: {},
-      },
-      interna: {
-        saidas: [400, 1000, 1200, 1800, 2100, 1500],
-        saldo: [2600, 3600, 4400, 5600, 6500, 7000],
-        entradasPnib: [0, 0, 0, 0, 0, 0],
-        entradasInterna: [3000, 2000, 2000, 3000, 3000, 2000],
-        aging: [4000, 2000, 1000],
-        porCriador: {
-          "Geração automática — interna": {
-            saidas: [150, 400, 600, 650, 950, 250],
-            aging: [1800, 800, 400],
-          },
-          "Ana R. Farias — SEAPI": {
-            saidas: [100, 300, 200, 450, 450, 500],
-            aging: [1100, 600, 300],
-          },
-          "Carlos M. Duarte — SEAPI": {
-            saidas: [75, 125, 200, 300, 400, 400],
-            aging: [900, 400, 200],
-          },
-          "Juliana P. Rocha — SEAPI": {
-            saidas: [75, 175, 200, 400, 300, 350],
-            aging: [200, 200, 100],
-          },
-        },
-      },
-    },
-  },
-  destinatarios: [
-    { nome: "Brinco Sul Indústria", value: 8000, tipo: "SISBOV", origem: "interna" },
-    { nome: "Identifica Brasil S.A.", value: 4000, tipo: "INTERNACIONAL", origem: "PNIB" },
-    { nome: "Pecúnia Etiquetas Ltda.", value: 3000, tipo: "INTERNACIONAL", origem: "interna" },
-  ],
-  leadTimePnib: [
-    { id: "SOL-2025-01", autorizacao: 16, entrega: 23 },
-    { id: "SOL-2025-02", autorizacao: 18, entrega: 23 },
-    { id: "SOL-2025-03", autorizacao: 18, entrega: 23 },
-  ],
-  criadores: [
-    { nome: "Geração automática — interna", modo: "auto", origem: "interna", porTipo: { INTERNACIONAL: 2000, SISBOV: 6000 }, serie: [2000, 1000, 1500, 1000, 1500, 1000], seriePorTipo: { INTERNACIONAL: [500, 300, 400, 300, 300, 200], SISBOV: [1500, 700, 1100, 700, 1200, 800] }, color: "#0e8a6d" },
-    { nome: "Geração automática — PNIB", modo: "auto", origem: "PNIB", porTipo: { INTERNACIONAL: 6000, SISBOV: 0 }, serie: [3000, 0, 0, 3000, 0, 0], seriePorTipo: { INTERNACIONAL: [3000, 0, 0, 3000, 0, 0], SISBOV: [0, 0, 0, 0, 0, 0] }, color: "#1565c0" },
-    { nome: "Juliana P. Rocha — SEAPI", modo: "manual", origem: "interna", porTipo: { INTERNACIONAL: 3000, SISBOV: 2000 }, serie: [500, 500, 500, 1000, 500, 2000], seriePorTipo: { INTERNACIONAL: [300, 300, 300, 600, 300, 1200], SISBOV: [200, 200, 200, 400, 200, 800] }, color: "#96d18a" },
-    { nome: "Ana R. Farias — SEAPI", modo: "manual", origem: "interna", porTipo: { INTERNACIONAL: 0, SISBOV: 4000 }, serie: [1000, 500, 500, 500, 1000, 500], seriePorTipo: { INTERNACIONAL: [0, 0, 0, 0, 0, 0], SISBOV: [1000, 500, 500, 500, 1000, 500] }, color: "#4BA044" },
-    { nome: "Carlos M. Duarte — SEAPI", modo: "manual", origem: "interna", porTipo: { INTERNACIONAL: 0, SISBOV: 3000 }, serie: [500, 0, 500, 500, 1000, 500], seriePorTipo: { INTERNACIONAL: [0, 0, 0, 0, 0, 0], SISBOV: [500, 0, 500, 500, 1000, 500] }, color: "#6fbc5e" },
-  ],
-};
-
-const zero6 = () => [0, 0, 0, 0, 0, 0];
 const AGING_LABELS = ["0–30 dias", "31–60 dias", "60+ dias"];
 const AGING_COLORS = ["#4BA044", "#d99a3b", "#d64545"];
 
-const somarSeries = (
-  lista: {
-    saidas: number[];
-    saldo?: number[];
-    entradasPnib: number[];
-    entradasInterna: number[];
-  }[]
-) =>
-  lista.reduce(
-    (acc, c) => ({
-      saidas: acc.saidas.map((v, i) => v + c.saidas[i]),
-      saldo: c.saldo ? acc.saldo.map((v, i) => v + c.saldo[i]) : acc.saldo,
-      entradasPnib: acc.entradasPnib.map((v, i) => v + c.entradasPnib[i]),
-      entradasInterna: acc.entradasInterna.map((v, i) => v + c.entradasInterna[i]),
-    }),
-    { saidas: zero6(), saldo: zero6(), entradasPnib: zero6(), entradasInterna: zero6() }
-  );
-
-const DESTINO_CELULA: Record<string, Record<string, string>> = {
-  INTERNACIONAL: { PNIB: "Identifica Brasil S.A.", interna: "Pecúnia Etiquetas Ltda." },
-  SISBOV: { PNIB: "", interna: "Brinco Sul Indústria" },
+const TIPOS_FILTRO = [
+  { id: "TODOS", label: "Todos" },
+  { id: "INTERNACIONAL", label: "Internacional" },
+  { id: "SISBOV", label: "Nacional · SISBOV" },
+];
+const ORIGENS_FILTRO = [
+  { id: "TODAS", label: "Todas" },
+  { id: "PNIB", label: "PNIB" },
+  { id: "interna", label: "Interna SDA" },
+];
+const PERIODOS_FILTRO = [
+  { id: "tudo", label: "Todo período" },
+  { id: "3m", label: "Últimos 3 meses" },
+  { id: "2m", label: "Últimos 2 meses" },
+  { id: "custom", label: "Personalizado" },
+];
+const TIPO_LABELS: Record<"INTERNACIONAL" | "SISBOV", string> = {
+  INTERNACIONAL: "Internacional",
+  SISBOV: "Nacional · SISBOV",
 };
+const PALETA_CRIADOR = [
+  "#0e8a6d", "#1565c0", "#96d18a", "#4BA044", "#6fbc5e", "#d99a3b", "#8465d6", "#d64545",
+];
+
+// Teto da janela mensal — spans longos (seed 2024 + faixas criadas hoje) viram séries ilegíveis
+const JANELA_MAX_MESES = 12;
+
+// dd/MM/yyyy → Date — null quando o campo não está no formato esperado (dado ausente é honesto)
+const dataDeCadastro = (texto: string): Date | null => {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec((texto ?? "").trim());
+  if (!m) return null;
+  const d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+const chaveMes = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+const rotuloMes = (chave: string) => `${chave.slice(5, 7)}/${chave.slice(0, 4)}`; // "03/2025" (select)
+const rotuloMesCurto = (chave: string) => `${chave.slice(5, 7)}/${chave.slice(2, 4)}`; // "03/25" (eixo)
+
+// Janela mensal CONTÍGUA derivada das datas de cadastro reais do recorte (teto de 12 meses
+// mais recentes — séries mensais e "Total autorizado no período" respeitam esta janela;
+// os snapshots de estoque — saldo, distribuído, aging, criadores, destinatários — não).
+function mesesDaJanela(lista: typeof numberingRanges): string[] {
+  const chaves: string[] = [];
+  for (const f of lista) {
+    const d = dataDeCadastro(f.dataCadastro);
+    if (!d) continue;
+    const c = chaveMes(d);
+    if (!chaves.includes(c)) chaves.push(c);
+  }
+  if (chaves.length === 0) return [];
+  chaves.sort();
+  const primeira = chaves[0];
+  const ultima = chaves[chaves.length - 1];
+  let y = Number(primeira.slice(0, 4));
+  let m = Number(primeira.slice(5, 7));
+  const uy = Number(ultima.slice(0, 4));
+  const um = Number(ultima.slice(5, 7));
+  const span: string[] = [];
+  while (y < uy || (y === uy && m <= um)) {
+    span.push(`${y}-${String(m).padStart(2, "0")}`);
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+  }
+  return span.slice(-JANELA_MAX_MESES);
+}
 
 function SaldoLineChart({ data, months }: { data: number[]; months: string[] }) {
   const W = 720, H = 260;
@@ -12268,15 +12283,17 @@ function AgingChart({ buckets }: { buckets: { label: string; value: number; colo
         </div>
       ))}
       <p className="aging-note">
-        Faixas autorizadas e ainda disponíveis, por tempo desde o cadastro
-        (base 30/06/2025). Barra 60+ crescendo indica superautorização.
+        Faixas com saldo ainda disponível, por tempo desde o cadastro — calculado sobre a data
+        de hoje com os dados reais. Barra 60+ crescendo indica superautorização.
       </p>
     </div>
   );
 }
 
 function NumberingDashboard({ role }: { role: Role }) {
-  const [range, setRange] = useState({ from: 3, to: 5 });
+  const { faixas } = useOutletContext<PrototypeContext>();
+  const [periodo, setPeriodo] = useState<"tudo" | "3m" | "2m" | "custom">("3m");
+  const [customRange, setCustomRange] = useState({ from: 0, to: 0 });
   const [customAberto, setCustomAberto] = useState(false);
   const [tipo, setTipo] = useState<"TODOS" | "INTERNACIONAL" | "SISBOV">("TODOS");
   const [origem, setOrigem] = useState<"TODAS" | "PNIB" | "interna">("TODAS");
@@ -12294,133 +12311,138 @@ function NumberingDashboard({ role }: { role: Role }) {
     return () => document.removeEventListener("mousedown", fechar);
   }, []);
 
-  const nMeses = range.to - range.from + 1;
+  // Recorte por tipo/origem/criador — deriva do estado a cada render (reatividade natural:
+  // seeds → hidratação IndexedDB → edições na gestão; nenhum dado de dashboard é cacheado)
+  const origemDoFiltro = origem === "interna" ? "Interna" : origem;
+  const faixasRecorte = faixas.filter(
+    (r) =>
+      (tipo === "TODOS" || r.tipo === tipo) &&
+      (origem === "TODAS" || r.origem === origemDoFiltro) &&
+      (criadoresSel.length === 0 || criadoresSel.includes(r.criadoPor)),
+  );
 
-  const todosMarcados =
-    criadoresSel.length === 0 || criadoresSel.length === numberingDemo.criadores.length;
-  const criadorSel = todosMarcados
-    ? null
-    : numberingDemo.criadores.filter((c) => criadoresSel.includes(c.nome));
-  const criadorVisiveis = criadorSel
-    ? criadorSel.filter((c) => origem === "TODAS" || c.origem === origem)
-    : [];
-  const criadorCompativel = !criadorSel || criadorVisiveis.length > 0;
+  // Custódia real — brincos que saíram da SEAPI em cada faixa (faixaPieces, estado único)
+  const distribuidosDe = (r: { start: string }) =>
+    (faixaPieces[r.start] ?? []).reduce((n, p) => n + p.qty, 0);
 
-  const saldoDe = (entradas: number[], saidas: number[]) => {
-    const out: number[] = [];
-    let e = 0;
-    let s = 0;
-    entradas.forEach((v, i) => {
-      e += v;
-      s += saidas[i];
-      out.push(e - s);
-    });
-    return out;
-  };
-  const pecasDe = (t: "INTERNACIONAL" | "SISBOV") =>
-    criadorVisiveis
-      .map((c) => {
-        const pc = numberingDemo.celulas[t][c.origem].porCriador[c.nome];
-        if (!pc) return null;
-        const entr = c.seriePorTipo[t];
-        return {
-          entradasPnib: c.origem === "PNIB" ? entr : zero6(),
-          entradasInterna: c.origem === "interna" ? entr : zero6(),
-          saidas: pc.saidas,
-          aging: pc.aging,
-        };
-      })
-      .filter((p): p is NonNullable<typeof p> => p !== null);
+  // ---- Snapshot do estoque (estado ATUAL real — independe da janela mensal) ----
+  const saldoAtual = faixasRecorte.reduce((a, r) => a + r.qty - distribuidosDe(r), 0);
+  const totalDistribuido = faixasRecorte.reduce((a, r) => a + distribuidosDe(r), 0);
 
-  const celulasSelecionadas = (["INTERNACIONAL", "SISBOV"] as const)
-    .filter((t) => tipo === "TODOS" || tipo === t)
-    .flatMap((t) =>
-      (["PNIB", "interna"] as const)
-        .filter((o) => origem === "TODAS" || origem === o)
-        .map((o) => numberingDemo.celulas[t][o])
-    );
+  // ---- Janela mensal derivada das datas de cadastro reais do recorte ----
+  const meses = mesesDaJanela(faixasRecorte);
+  const janela = (() => {
+    if (meses.length === 0) return { from: 0, to: -1 };
+    if (periodo === "tudo") return { from: 0, to: meses.length - 1 };
+    if (periodo === "3m") return { from: Math.max(0, meses.length - 3), to: meses.length - 1 };
+    if (periodo === "2m") return { from: Math.max(0, meses.length - 2), to: meses.length - 1 };
+    return {
+      from: Math.min(customRange.from, meses.length - 1),
+      to: Math.min(Math.max(customRange.from, customRange.to), meses.length - 1),
+    };
+  })();
+  const monthsV = meses.slice(janela.from, janela.to + 1).map(rotuloMesCurto);
 
-  const pecasPorTipo: Record<string, ReturnType<typeof pecasDe>> = criadorSel
-    ? tipo === "TODOS"
-      ? { INTERNACIONAL: pecasDe("INTERNACIONAL"), SISBOV: pecasDe("SISBOV") }
-      : { [tipo]: pecasDe(tipo as "INTERNACIONAL" | "SISBOV") }
-    : {};
-  const pecasTodas = Object.values(pecasPorTipo).flat();
+  // Entradas por mês (autorizações/cadastros) — REAL: origem + dataCadastro de cada faixa
+  const entradas = (() => {
+    const pnib = monthsV.map(() => 0);
+    const interna = monthsV.map(() => 0);
+    const idx = new Map(meses.map((c, i) => [c, i]));
+    for (const r of faixasRecorte) {
+      const d = dataDeCadastro(r.dataCadastro);
+      if (!d) continue;
+      const i = idx.get(chaveMes(d));
+      if (i === undefined || i < janela.from || i > janela.to) continue;
+      if (r.origem === "PNIB") pnib[i - janela.from] += r.qty;
+      else interna[i - janela.from] += r.qty;
+    }
+    return { pnib, interna };
+  })();
+  const totalAutorizado =
+    entradas.pnib.reduce((a, b) => a + b, 0) + entradas.interna.reduce((a, b) => a + b, 0);
+  const pnibV = entradas.pnib;
+  const internaV = entradas.interna;
 
-  const serie = criadorSel
-    ? (() => {
-        const soma = somarSeries(pecasTodas);
-        const entrTot = soma.entradasPnib.map((v, i) => v + soma.entradasInterna[i]);
-        return { ...soma, saldo: saldoDe(entrTot, soma.saidas) };
-      })()
-    : somarSeries(celulasSelecionadas);
+  // Consumo mensal (distribuições) — HONESTAMENTE indisponível: as distribuições registradas
+  // (faixaPieces) não possuem data estruturada (nota em texto livre, seeds sem ano). O parse
+  // da nota não é defensável (formato variável, ano ausente) — as séries mensais de
+  // consumo/saldo e a projeção ficam em estado vazio explicativo até existirem eventos de
+  // distribuição datados no estado.
 
+  // Aging real — faixas com saldo ainda disponível, por tempo desde o cadastro (base: hoje)
+  const hoje = new Date();
   const agingBuckets = AGING_LABELS.map((label, i) => ({
     label,
-    value: criadorSel
-      ? pecasTodas.reduce((a, p) => a + p.aging[i], 0)
-      : celulasSelecionadas.reduce((a, c) => a + c.aging[i], 0),
+    value: 0,
     color: AGING_COLORS[i],
   }));
+  for (const r of faixasRecorte) {
+    const disp = r.qty - distribuidosDe(r);
+    if (disp <= 0) continue;
+    const d = dataDeCadastro(r.dataCadastro);
+    if (!d) continue;
+    const dias = Math.max(0, Math.floor((hoje.getTime() - d.getTime()) / 86400000));
+    agingBuckets[dias <= 30 ? 0 : dias <= 60 ? 1 : 2].value += disp;
+  }
 
-  const cut = (arr: number[]) => arr.slice(range.from, range.to + 1);
-  const monthsV = numberingDemo.months.slice(range.from, range.to + 1);
-  const saidasV = cut(serie.saidas);
-  const saldoV = cut(serie.saldo);
-  const saldoAtual = saldoV[saldoV.length - 1];
-  const mediaPeriodo = Math.round(saidasV.reduce((a, b) => a + b, 0) / saidasV.length);
-  const semConsumo = mediaPeriodo === 0;
-  const entrPnibV = cut(serie.entradasPnib);
-  const entrInternaV = cut(serie.entradasInterna);
-  const totalAutorizado = entrPnibV.reduce((a, b) => a + b, 0) + entrInternaV.reduce((a, b) => a + b, 0);
-  const totalDistribuido = saidasV.reduce((a, b) => a + b, 0);
-  const distribuidaCum = serie.saidas.slice(0, range.to + 1).reduce((a, b) => a + b, 0);
+  // Criadores reais — agregação por criadoPor das faixas do recorte (modo dominante define
+  // a ordem: Automática → Manual → Antigo; cor da paleta por posição)
+  const criadores = (() => {
+    const ordem = (modo: string) => (modo === "Automática" ? 0 : modo === "Manual" ? 1 : 2);
+    const mapa = new Map<
+      string,
+      { nome: string; modo: string; origem: string; value: number; porModo: Record<string, number> }
+    >();
+    for (const r of faixasRecorte) {
+      const nome = (r.criadoPor ?? "").trim() || "Não registrado";
+      let c = mapa.get(nome);
+      if (!c) {
+        c = {
+          nome,
+          modo: r.modoGeracao || "Manual",
+          origem: r.origem === "PNIB" ? "PNIB" : "interna",
+          value: 0,
+          porModo: {},
+        };
+        mapa.set(nome, c);
+      }
+      c.value += r.qty;
+      const mg = r.modoGeracao || "Manual";
+      c.porModo[mg] = (c.porModo[mg] ?? 0) + r.qty;
+    }
+    return [...mapa.values()]
+      .map((c) => {
+        const dominante = Object.entries(c.porModo).sort((a, b) => b[1] - a[1])[0]?.[0];
+        return { ...c, modo: dominante ?? c.modo };
+      })
+      .sort((a, b) =>
+        a.modo !== b.modo ? ordem(a.modo) - ordem(b.modo) : a.nome.localeCompare(b.nome, "pt-BR"),
+      )
+      .map((c, i) => ({ ...c, color: PALETA_CRIADOR[i % PALETA_CRIADOR.length] }));
+  })();
+  const criadorSelecionado = criadoresSel.length > 0 && criadoresSel.length < criadores.length;
+  const criadorVisiveis = criadorSelecionado
+    ? criadores.filter((c) => criadoresSel.includes(c.nome))
+    : [];
+  const criadorCompativel = !criadorSelecionado || criadorVisiveis.length > 0;
 
-  const dias = semConsumo ? 0 : Math.round((saldoAtual / mediaPeriodo) * 30);
-  const esgotamento = new Date(2025, 5, 30);
-  esgotamento.setDate(esgotamento.getDate() + dias);
-  const leadMedio = Math.round(
-    numberingDemo.leadTimePnib.reduce((a, it) => a + it.autorizacao + it.entrega, 0) /
-      numberingDemo.leadTimePnib.length
-  );
-  const mostraLead =
-    origem !== "interna" &&
-    tipo !== "SISBOV" &&
-    (!criadorSel || criadorVisiveis.every((c) => c.origem === "PNIB"));
-  const leadEfetivo = mostraLead ? leadMedio : 0;
-  const coberturaLiquida = dias - leadEfetivo;
-  const status = coberturaLiquida > 90 ? "ok" : coberturaLiquida >= 45 ? "warn" : "danger";
-  const statusLabel =
-    status === "ok" ? "Ritmo saudável" : status === "warn" ? "Atenção" : "Risco de ruptura";
-  const pctBar = Math.max(0, Math.min(100, Math.round((coberturaLiquida / 180) * 100)));
-  const situacao = [
-    { label: "Disponível", value: saldoAtual, color: "#4BA044" },
-    { label: "Distribuída", value: distribuidaCum, color: "#d99a3b" },
-  ];
-
-  const criadoresFiltrados = numberingDemo.criadores
-    .filter((c) => (origem === "TODAS" || c.origem === origem) && (!criadorSel || criadorSel.some((s) => s.nome === c.nome)))
-    .map((c) => ({
-      ...c,
-      value: tipo === "TODOS" ? c.porTipo.INTERNACIONAL + c.porTipo.SISBOV : c.porTipo[tipo],
-    }))
-    .filter((c) => c.value > 0);
-  const totalCriado = criadoresFiltrados.reduce((a, c) => a + c.value, 0);
-  const criadoPnib = criadoresFiltrados
-    .filter((c) => c.origem === "PNIB")
-    .reduce((a, c) => a + c.value, 0);
+  const totalCriado = faixasRecorte.reduce((a, r) => a + r.qty, 0);
+  const criadoPnib = faixasRecorte
+    .filter((r) => r.origem === "PNIB")
+    .reduce((a, r) => a + r.qty, 0);
   const criadoInterna = totalCriado - criadoPnib;
-  const autoPnib = criadoresFiltrados
-    .filter((c) => c.modo === "auto" && c.origem === "PNIB")
-    .reduce((a, c) => a + c.value, 0);
-  const autoInterna = criadoresFiltrados
-    .filter((c) => c.modo === "auto" && c.origem === "interna")
-    .reduce((a, c) => a + c.value, 0);
-  const autoTotal = autoPnib + autoInterna;
-  const manualTotal = totalCriado - autoTotal;
-  const maxCriador = criadoresFiltrados.length
-    ? Math.max(...criadoresFiltrados.map((c) => c.value))
-    : 0;
+  const autoTotal = faixasRecorte
+    .filter((r) => r.modoGeracao === "Automática")
+    .reduce((a, r) => a + r.qty, 0);
+  const autoPnib = faixasRecorte
+    .filter((r) => r.modoGeracao === "Automática" && r.origem === "PNIB")
+    .reduce((a, r) => a + r.qty, 0);
+  const autoInterna = autoTotal - autoPnib;
+  const manualTotal = faixasRecorte
+    .filter((r) => r.modoGeracao === "Manual")
+    .reduce((a, r) => a + r.qty, 0);
+  const antigoTotal = totalCriado - autoTotal - manualTotal;
+  const maxCriador = criadores.length ? Math.max(...criadores.map((c) => c.value)) : 0;
   const notaPartes: string[] = [];
   if (autoTotal > 0) {
     const detalheAuto =
@@ -12430,84 +12452,57 @@ function NumberingDashboard({ role }: { role: Role }) {
           ? "faixas PNIB"
           : "faixas internas";
     notaPartes.push(
-      `${fmtBR(autoTotal)} por geração automática (${detalheAuto}, conforme config SEAPI)`
+      `${fmtBR(autoTotal)} por geração automática (${detalheAuto}, conforme config SEAPI)`,
     );
   }
   if (manualTotal > 0) {
     notaPartes.push(`${fmtBR(manualTotal)} manualmente por analistas da SEAPI`);
   }
+  if (antigoTotal > 0) {
+    notaPartes.push(
+      `${fmtBR(antigoTotal)} pela régua antiga do programa (faixas anteriores ao novo sistema)`,
+    );
+  }
 
-  const destFiltrados = criadorSel
-    ? (() => {
-        const mapa = new Map<string, number>();
-        for (const c of criadorVisiveis) {
-          for (const t of (tipo === "TODOS"
-            ? ["INTERNACIONAL", "SISBOV"]
-            : [tipo]) as ("INTERNACIONAL" | "SISBOV")[]) {
-            const pc = numberingDemo.celulas[t][c.origem].porCriador[c.nome];
-            if (!pc) continue;
-            const nome = DESTINO_CELULA[t]?.[c.origem];
-            if (!nome) continue;
-            mapa.set(nome, (mapa.get(nome) ?? 0) + pc.saidas.reduce((a, b) => a + b, 0));
-          }
-        }
-        return [...mapa.entries()]
-          .map(([nome, value]) => ({ nome, value }))
-          .filter((d) => d.value > 0)
-          .sort((a, b) => b.value - a.value);
-      })()
-    : numberingDemo.destinatarios.filter(
-        (d) => (tipo === "TODOS" || d.tipo === tipo) && (origem === "TODAS" || d.origem === origem)
-      );
+  // Destinatários reais — destino da faixa quando registrado; sem destino, o titular-fábrica
+  // encontrado na custódia; sem nenhum dos dois → "Destino não registrado" (honesto)
+  const destFiltrados = (() => {
+    const mapa = new Map<string, number>();
+    for (const r of faixasRecorte) {
+      const dist = distribuidosDe(r);
+      if (dist <= 0) continue;
+      const pieceFabrica = (faixaPieces[r.start] ?? []).find((p) => FABRICAS_MOCK.includes(p.titular));
+      const nome = r.destino ?? pieceFabrica?.titular ?? "Destino não registrado";
+      mapa.set(nome, (mapa.get(nome) ?? 0) + dist);
+    }
+    return [...mapa.entries()]
+      .map(([nome, value]) => ({ nome, value }))
+      .sort((a, b) => b.value - a.value);
+  })();
   const maxDest = destFiltrados.length ? Math.max(...destFiltrados.map((d) => d.value)) : 0;
 
-  const zeroV = monthsV.map(() => 0);
-  const somaSeriesCriadores = (lista: typeof numberingDemo.criadores) =>
-    lista.reduce((acc, c) => {
-      const s = tipo === "TODOS" ? c.serie : c.seriePorTipo[tipo];
-      return acc.map((v, i) => v + s[i]);
-    }, zero6());
-  const pnibV = criadorSel
-    ? cut(somaSeriesCriadores(criadorVisiveis.filter((c) => c.origem === "PNIB")))
-    : origem === "interna"
-      ? zeroV
-      : cut(serie.entradasPnib);
-  const internaV = criadorSel
-    ? cut(somaSeriesCriadores(criadorVisiveis.filter((c) => c.origem === "interna")))
-    : origem === "PNIB"
-      ? zeroV
-      : cut(serie.entradasInterna);
+  const mostraLead =
+    origem !== "interna" &&
+    tipo !== "SISBOV" &&
+    (!criadorSelecionado || criadorVisiveis.every((c) => c.origem === "PNIB"));
 
+  // Projeção por tipo — saldo REAL do estoque; o consumo médio real depende de distribuições
+  // datadas (indisponíveis hoje — ver saidasV) → media 0 → card honesto "Sem consumo no período"
   const tipoCards = (["INTERNACIONAL", "SISBOV"] as const)
     .filter((t) => tipo === "TODOS" || tipo === t)
-    .map((t) => {
-      let saldoFinal: number;
-      let media: number;
-      if (criadorSel) {
-        const pecasT = pecasDe(t);
-        const saidasT = pecasT.reduce((acc, p) => acc.map((v, i) => v + p.saidas[i]), zero6());
-        const entrT = pecasT.reduce(
-          (acc, p) => acc.map((v, i) => v + p.entradasPnib[i] + p.entradasInterna[i]),
-          zero6()
-        );
-        saldoFinal = saldoDe(entrT, saidasT)[range.to];
-        media = Math.round(
-          saidasT.slice(range.from, range.to + 1).reduce((a, b) => a + b, 0) / nMeses
-        );
-      } else {
-        const sel = (["PNIB", "interna"] as const)
-          .filter((o) => origem === "TODAS" || origem === o)
-          .map((o) => numberingDemo.celulas[t][o]);
-        const saidasTipo = sel.reduce((acc, c) => acc.map((v, i) => v + c.saidas[i]), zero6());
-        saldoFinal = sel.reduce((a, c) => a + c.saldo[range.to], 0);
-        media = Math.round(
-          saidasTipo.slice(range.from, range.to + 1).reduce((a, b) => a + b, 0) / nMeses
-        );
-      }
-      return { tipo: numberingDemo.tipoLabels[t], saldo: saldoFinal, media };
-    });
+    .map((t) => ({
+      tipo: TIPO_LABELS[t],
+      saldo: faixasRecorte
+        .filter((r) => r.tipo === t)
+        .reduce((a, r) => a + r.qty - distribuidosDe(r), 0),
+      media: 0,
+    }));
 
-  const tipoSuffix = tipo === "TODOS" ? "" : ` · ${numberingDemo.tipoLabels[tipo]}`;
+  const tipoSuffix = tipo === "TODOS" ? "" : ` · ${TIPO_LABELS[tipo]}`;
+  const situacao = [
+    { label: "Disponível", value: saldoAtual, color: "#4BA044" },
+    { label: "Distribuída", value: totalDistribuido, color: "#d99a3b" },
+  ];
 
   return (
     <div className="page-container">
@@ -12521,69 +12516,56 @@ function NumberingDashboard({ role }: { role: Role }) {
       </section>
 
       <div className="dash-note">
-        Dados demonstrativos para validação de layout — não refletem números de
-        produção. A projeção usa a média de distribuição do período filtrado
-        ({nMeses} {nMeses === 1 ? "mês" : "meses"}).
+        Dados reais da gestão de numeração — derivados do estado persistido (faixas + custódia
+        em IndexedDB), sem séries fixas. Janela mensal: últimos {meses.length}{" "}
+        {meses.length === 1 ? "mês" : "meses"} com faixas no recorte (teto de 12); as séries
+        mensais usam a data de cadastro de cada faixa. Distribuições sem data estruturada no
+        estado → saldo/consumo mensal e projeção ficam em estado vazio explicativo.
       </div>
 
       <div className="dash-filters">
         <div className="filter-group">
           <span className="filter-label">Período</span>
           <div className="chip-set">
-            {numberingDemo.periodos.map((p) => {
-              const isCustom = p.id === "custom";
-              const presetAtivo =
-                !isCustom && range.from === p.from && range.to === p.to && !customAberto;
-              const active = isCustom
-                ? customAberto ||
-                  !numberingDemo.periodos.some(
-                    (q) => q.id !== "custom" && range.from === q.from && range.to === q.to
-                  )
-                : presetAtivo;
-              return (
-                <button
-                  key={p.id}
-                  className={`chip ${active ? "active" : ""}`}
-                  onClick={() => {
-                    if (isCustom) {
-                      setCustomAberto(true);
-                    } else {
-                      setRange({ from: p.from, to: p.to });
-                      setCustomAberto(false);
-                    }
-                  }}
-                >
-                  {p.label}
-                </button>
-              );
-            })}
+            {PERIODOS_FILTRO.map((p) => (
+              <button
+                key={p.id}
+                className={`chip ${periodo === p.id ? "active" : ""}`}
+                onClick={() => {
+                  setPeriodo(p.id as typeof periodo);
+                  setCustomAberto(p.id === "custom");
+                }}
+              >
+                {p.label}
+              </button>
+            ))}
             {customAberto && (
               <div className="custom-range">
                 <label>
                   De
                   <select
-                    value={range.from}
+                    value={customRange.from}
                     onChange={(e) => {
                       const f = Number(e.target.value);
-                      setRange({ from: f, to: Math.max(f, range.to) });
+                      setCustomRange({ from: f, to: Math.max(f, customRange.to) });
                     }}
                   >
-                    {numberingDemo.monthsFull.map((m, i) => (
-                      <option key={m} value={i}>{m}</option>
+                    {meses.map((c, i) => (
+                      <option key={c} value={i}>{rotuloMes(c)}</option>
                     ))}
                   </select>
                 </label>
                 <label>
                   Até
                   <select
-                    value={range.to}
+                    value={customRange.to}
                     onChange={(e) => {
                       const t = Number(e.target.value);
-                      setRange({ from: Math.min(range.from, t), to: t });
+                      setCustomRange({ from: Math.min(customRange.from, t), to: t });
                     }}
                   >
-                    {numberingDemo.monthsFull.map((m, i) => (
-                      <option key={m} value={i}>{m}</option>
+                    {meses.map((c, i) => (
+                      <option key={c} value={i}>{rotuloMes(c)}</option>
                     ))}
                   </select>
                 </label>
@@ -12594,7 +12576,7 @@ function NumberingDashboard({ role }: { role: Role }) {
         <div className="filter-group">
           <span className="filter-label">Tipo</span>
           <div className="chip-set">
-            {numberingDemo.tipos.map((t) => (
+            {TIPOS_FILTRO.map((t) => (
               <button
                 key={t.id}
                 className={`chip ${tipo === t.id ? "active" : ""}`}
@@ -12608,7 +12590,7 @@ function NumberingDashboard({ role }: { role: Role }) {
         <div className="filter-group">
           <span className="filter-label">Origem</span>
           <div className="chip-set">
-            {numberingDemo.origens.map((o) => (
+            {ORIGENS_FILTRO.map((o) => (
               <button
                 key={o.id}
                 className={`chip ${origem === o.id ? "active" : ""}`}
@@ -12623,14 +12605,14 @@ function NumberingDashboard({ role }: { role: Role }) {
           <span className="filter-label">Criador</span>
           <button
             type="button"
-            className={`filter-select ${criadorSel ? "ativo" : ""}`}
+            className={`filter-select ${criadorSelecionado ? "ativo" : ""}`}
             onClick={() => setMultiAberto(!multiAberto)}
           >
-            {criadorSel === null
+            {!criadorSelecionado
               ? "Todos os criadores"
-              : criadorSel.length === 1
-                ? criadorSel[0].nome
-                : `${criadorSel.length} criadores selecionados`}
+              : criadorVisiveis.length === 1
+                ? criadorVisiveis[0].nome
+                : `${criadorVisiveis.length} criadores selecionados`}
             <svg className="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
           </button>
           {multiAberto && (
@@ -12639,14 +12621,7 @@ function NumberingDashboard({ role }: { role: Role }) {
                 <button
                   type="button"
                   className="ms-action"
-                  onClick={() =>
-                    setCriadoresSel(
-                      numberingDemo.criadores
-                        .slice()
-                        .sort((a, b) => (a.modo === b.modo ? a.nome.localeCompare(b.nome, "pt-BR") : a.modo === "auto" ? -1 : 1))
-                        .map((c) => c.nome)
-                    )
-                  }
+                  onClick={() => setCriadoresSel(criadores.map((c) => c.nome))}
                 >
                   Marcar todos
                 </button>
@@ -12654,27 +12629,22 @@ function NumberingDashboard({ role }: { role: Role }) {
                   Limpar
                 </button>
               </div>
-              {[...numberingDemo.criadores]
-                .sort((a, b) => {
-                  if (a.modo !== b.modo) return a.modo === "auto" ? -1 : 1;
-                  return a.nome.localeCompare(b.nome, "pt-BR");
-                })
-                .map((c) => (
-                  <label className="ms-option" key={c.nome}>
-                    <input
-                      type="checkbox"
-                      checked={criadoresSel.includes(c.nome)}
-                      onChange={() =>
-                        setCriadoresSel(
-                          criadoresSel.includes(c.nome)
-                            ? criadoresSel.filter((n) => n !== c.nome)
-                            : [...criadoresSel, c.nome]
-                        )
-                      }
-                    />
-                    {c.nome}
-                  </label>
-                ))}
+              {criadores.map((c) => (
+                <label className="ms-option" key={c.nome}>
+                  <input
+                    type="checkbox"
+                    checked={criadoresSel.includes(c.nome)}
+                    onChange={() =>
+                      setCriadoresSel(
+                        criadoresSel.includes(c.nome)
+                          ? criadoresSel.filter((n) => n !== c.nome)
+                          : [...criadoresSel, c.nome]
+                      )
+                    }
+                  />
+                  {c.nome}
+                </label>
+              ))}
             </div>
           )}
         </div>
@@ -12708,69 +12678,36 @@ function NumberingDashboard({ role }: { role: Role }) {
           <div>
             <span>Distribuídas</span>
             <strong>{fmtBR(totalDistribuido)}</strong>
-            <small>no período</small>
+            <small>até hoje (estado atual)</small>
           </div>
         </article>
       </div>
 
       <div className="dash-grid">
-        <article className={`proj-card ${status === "ok" ? "" : status}`}>
+        <article className="proj-card">
           <div className="proj-head">
             <h2>Projeção de esgotamento</h2>
-            <span className="proj-pill">{semConsumo ? "Sem distribuições" : statusLabel}</span>
+            <span className="proj-pill">Projeção indisponível</span>
           </div>
-          {semConsumo ? (
-            <>
-              <div className="proj-value">—</div>
-              <div className="proj-sub">
-                Sem distribuições no período filtrado — projeção indisponível
-                para a seleção atual.
-              </div>
-              <div className="proj-track">
-                <span className="proj-fill" style={{ width: "0%" }} />
-              </div>
-              <div className="proj-meta">
-                Ajuste os filtros para recalcular a projeção.
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="proj-value">
-                ≈ {dias} <small>dias</small>
-              </div>
-              <div className="proj-sub">
-                até esgotar as {fmtBR(saldoAtual)} numerações disponíveis
-                (estimativa {esgotamento.toLocaleDateString("pt-BR")}).
-              </div>
-              <div className="proj-sub">
-                Cobertura líquida: <b>{coberturaLiquida} dias</b>
-                {mostraLead
-                  ? `, já descontado o lead time médio de reposição (${leadMedio} dias) — critério do status.`
-                  : " (sem lead time de reposição PNIB aplicável ao filtro) — critério do status."}
-              </div>
-              <div className="proj-track">
-                <span className="proj-fill" style={{ width: `${pctBar}%` }} />
-              </div>
-              <div className="proj-meta">
-                Média do período filtrado: {fmtBR(mediaPeriodo)} numerações/mês ·{" "}
-                {mostraLead
-                  ? `lead time médio PNIB: ${leadMedio} dias`
-                  : "faixas internas — sem lead time PNIB"}{" "}
-                · horizonte de 180 dias
-              </div>
-            </>
-          )}
+          <div className="proj-value">—</div>
+          <div className="proj-sub">
+            As distribuições registradas não possuem data estruturada no estado — sem ritmo de
+            consumo real (numerações/mês), a projeção não é calculada de forma honesta.
+          </div>
+          <div className="proj-track">
+            <span className="proj-fill" style={{ width: "0%" }} />
+          </div>
+          <div className="proj-meta">
+            Distribuído até hoje (estado real): {fmtBR(totalDistribuido)} numerações · a projeção
+            retorna quando existirem eventos de distribuição datados.
+          </div>
         </article>
 
         <section className="panel">
           <div className="panel-head">
             <div>
               <h2>Distribuição por situação</h2>
-              <p>
-                {range.from > 0
-                  ? "Disponível vs distribuída ao fim do período filtrado"
-                  : "Disponível vs distribuída no estoque atual"}
-              </p>
+              <p>Disponível vs distribuída no estoque atual (estado vivo)</p>
             </div>
           </div>
           <SituacaoDonut items={situacao} />
@@ -12784,7 +12721,12 @@ function NumberingDashboard({ role }: { role: Role }) {
             <p>Saldo de numerações não distribuídas por mês{tipoSuffix}</p>
           </div>
         </div>
-        <SaldoLineChart data={saldoV} months={monthsV} />
+        <p className="aging-note">
+          Indisponível com honestidade: as distribuições não possuem data estruturada no estado
+          (a custódia guarda titular e intervalo, sem evento datado) — o saldo mês a mês não é
+          derivável sem inventar datas. Saldo disponível hoje no recorte:{" "}
+          <b>{fmtBR(saldoAtual)}</b> numerações (estado atual).
+        </p>
       </section>
 
       <div className="dash-grid dash-mt">
@@ -12795,15 +12737,19 @@ function NumberingDashboard({ role }: { role: Role }) {
               <p>Numerações distribuídas por mês{tipoSuffix}</p>
             </div>
           </div>
-          <ConsumoBarChart data={saidasV} months={monthsV} />
+          <p className="aging-note">
+            Indisponível com honestidade: sem datas de distribuição no estado não há série
+            mensal de consumo. Total distribuído até hoje no recorte:{" "}
+            <b>{fmtBR(totalDistribuido)}</b> numerações (donut e cards mostram o estado atual).
+          </p>
         </section>
 
         <section className="panel">
           <div className="panel-head">
             <div>
-              <h2>{criadorSel ? "Criações por mês" : "Origem por mês"}</h2>
+              <h2>{criadorSelecionado ? "Criações por mês" : "Origem por mês"}</h2>
               <p>
-                {criadorSel
+                {criadorSelecionado
                   ? criadorCompativel
                     ? criadorVisiveis.length === 1
                       ? `Criações de ${criadorVisiveis[0].nome}`
@@ -12816,10 +12762,10 @@ function NumberingDashboard({ role }: { role: Role }) {
           <OrigemStackedChart pnib={pnibV} interna={internaV} months={monthsV} />
           <div className="chart-legend">
             {pnibV.some((v) => v > 0) && (
-              <span><span className="dot" style={{ background: "#1565c0" }} />{criadorSel ? "Criações" : "PNIB"}</span>
+              <span><span className="dot" style={{ background: "#1565c0" }} />{criadorSelecionado ? "Criações" : "PNIB"}</span>
             )}
             {internaV.some((v) => v > 0) && (
-              <span><span className="dot" style={{ background: "#e65100" }} />{criadorSel ? "Criações" : "Interna SDA"}</span>
+              <span><span className="dot" style={{ background: "#e65100" }} />{criadorSelecionado ? "Criações" : "Interna SDA"}</span>
             )}
           </div>
         </section>
@@ -12836,7 +12782,7 @@ function NumberingDashboard({ role }: { role: Role }) {
         <div className="hbar-list">
           {totalCriado > 0 ? (
             <>
-              {!criadorSel && (
+              {!criadorSelecionado && (
                 <>
                   <div className="comp-bar">
                     {criadoPnib > 0 && (
@@ -12864,7 +12810,7 @@ function NumberingDashboard({ role }: { role: Role }) {
                   </div>
                 </>
               )}
-              {criadoresFiltrados.map((c) => (
+              {criadores.map((c) => (
                 <div className="hbar-row creator" key={c.nome}>
                   <span className="hbar-name" title={c.nome}>{c.nome}</span>
                   <div className="hbar-track">
@@ -12876,14 +12822,14 @@ function NumberingDashboard({ role }: { role: Role }) {
                 </div>
               ))}
               <p className="aging-note">
-                {criadorSel
+                {criadorSelecionado
                   ? `${fmtBR(totalCriado)} numerações criadas pelos criadores filtrados — ${notaPartes.join(" e ")}.`
                   : `${fmtBR(totalCriado)} numerações criadas — ${notaPartes.join(" e ")}.`}
               </p>
             </>
           ) : (
             <p className="aging-note">
-              {criadorSel && !criadorCompativel
+              {criadorSelecionado && !criadorCompativel
                 ? "Os criadores selecionados não possuem criações na origem filtrada."
                 : "Nenhuma criação para o filtro selecionado."}
             </p>
@@ -12900,7 +12846,12 @@ function NumberingDashboard({ role }: { role: Role }) {
                 <p>Solicitação → autorização → fabricação/entrega</p>
               </div>
             </div>
-            <LeadTimeChart items={numberingDemo.leadTimePnib} />
+            <p className="aging-note">
+              Sem base real modelada: as solicitações/concessões do estado não registram datas
+              separadas de autorização e de entrega — o lead time por solicitação não é
+              derivável sem inventar números. O painel volta quando o estado tiver os dois
+              eventos datados.
+            </p>
           </section>
         )}
 
@@ -12908,7 +12859,7 @@ function NumberingDashboard({ role }: { role: Role }) {
           <div className="panel-head">
             <div>
               <h2>Projeção por tipo</h2>
-              <p>Dias restantes por categoria · média do período filtrado</p>
+              <p>Dias restantes por categoria · saldo real do estoque</p>
             </div>
           </div>
           <TipoProjection items={tipoCards} />

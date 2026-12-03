@@ -9,7 +9,7 @@
 // vigente, é DESCARTADO e o mundo re-semeia — protege o cliente contra seeds velhos quando
 // editamos os seeds de demonstração.
 
-export const SEED_VERSION = "demo-2026-12-03-a";
+export const SEED_VERSION = "demo-2026-12-03-b";
 
 const DB_NAME = "rastreabilidade-brincos";
 const DB_VERSION = 1;
