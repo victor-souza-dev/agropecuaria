@@ -14728,7 +14728,7 @@ function NumeracoesSolicitadasPage({
               <div>
                 <select
                   value={novaTipo}
-                  onChange={(e) => setNovoTipo(e.target.value as "INTERNACIONAL" | "SISBOV")}
+                  onChange={(e) => setNovaTipo(e.target.value as "INTERNACIONAL" | "SISBOV")}
                 >
                   <option value="INTERNACIONAL">Internacional (076)</option>
                   <option value="SISBOV">Nacional · SISBOV (105)</option>
@@ -15531,11 +15531,6 @@ function FactoryPage({
   const [motivoRecusaFabrica, setMotivoRecusaFabrica] = useState("");
   const [producaoAberta, setProducaoAberta] = useState(false);
   const [qtdProducao, setQtdProducao] = useState("");
-  // Estados do fluxo "Solicitar faixa à SEAPI" inline na insuficiência (CR-018)
-  const [faixaAberta, setFaixaAberta] = useState(false);
-  const [faixaTipo, setFaixaTipo] = useState("INTERNACIONAL");
-  const [faixaQtd, setFaixaQtd] = useState("");
-  const [envioErro, setEnvioErro] = useState("");
   // Atalho da insuficiência (CR-018): solicitação de faixa à SEAPI INLINE no próprio modal
   // de envio (sem modal sobre modal) — MESMO caminho/estado do fluxo existente ("Nova
   // solicitação de numeração", numSolicitacoes, helper novaNumSolicitacao). Tipo/quantidade
@@ -15637,7 +15632,9 @@ function FactoryPage({
     setMotivoRecusaFabrica("");
   }
   // Registrar produção (modal próprio) consome a concedida e credita prontos — é a saída
-  // para o bloqueio de envio (RN-003/ERR-055, erro derivado no render).
+  // para o bloqueio de envio (RN-003/ERR-055, erro derivado no render). Guarda (ADR-030):
+  // só produz até a concedida disponível — o modal exibe o contador, mostra erro ao exceder
+  // e desabilita o submit (mesma tríade do modal de envio).
   function registrarProducao() {
     const qtd = Number(qtdProducao);
     if (!Number.isFinite(qtd) || qtd <= 0 || qtd > producaoFabrica.numeracaoConcedida) return;
@@ -16011,13 +16008,14 @@ function FactoryPage({
               className="btn secondary"
               onClick={() => {
                 setSelected(null);
-                setEnvioErro("");
-                setFaixaAberta(false);
+                setFaixaTipoAjuste(null);
+                setFaixaQtdAjuste("");
+                setFaixaSolicitada(null);
               }}
             >
               Cancelar
             </button>
-            <button className="btn primary" onClick={declararEnvio}>
+            <button className="btn primary" disabled={!!erroEnvio} onClick={declararEnvio}>
               Declarar envio
             </button>
           </div>
@@ -16064,66 +16062,6 @@ function FactoryPage({
           </div>
         </ModalShell>
       )}
-      {faixaAberta && selectedOrder && (
-        <ModalShell
-          title="Solicitar faixa à SEAPI"
-          subtitle="Mesmo fluxo da página Solicitar faixa de numeração — a solicitação nasce AGUARDANDO na fila da SEAPI; a concessão é ato da SEAPI."
-          onClose={() => setFaixaAberta(false)}
-        >
-          <div className="modal-body atend-modal">
-            <div className="allocation-note">
-              <Icon name="request" />
-              <div>
-                <span>DÉFICIT DO PEDIDO EM EDIÇÃO</span>
-                <strong>
-                  Pedido #{selectedOrder.id} · faltam{" "}
-                  {Math.max(0, Number(qtdEnvio) - prontosParaEnvio).toLocaleString("pt-BR")}{" "}
-                  brincos prontos
-                </strong>
-              </div>
-            </div>
-            <label className="scan-input">
-              <span>TIPO DO BRINCO</span>
-              <div>
-                <select
-                  value={faixaTipo}
-                  onChange={(e) => setFaixaTipo(e.target.value as "INTERNACIONAL" | "SISBOV")}
-                >
-                  <option value="INTERNACIONAL">Internacional (076)</option>
-                  <option value="SISBOV">Nacional · SISBOV (105)</option>
-                </select>
-              </div>
-            </label>
-            <label className="scan-input">
-              <span>QUANTIDADE DA FAIXA</span>
-              <div>
-                <input
-                  type="number"
-                  min={1}
-                  value={faixaQtd}
-                  onChange={(e) => setFaixaQtd(e.target.value)}
-                />
-              </div>
-            </label>
-            <p className="modal-copy">
-              A quantidade vem pré-preenchida com o déficit do pedido e pode ser ajustada. Com a
-              faixa concedida pela SEAPI, registre a produção e conclua o envio deste pedido.
-            </p>
-          </div>
-          <div className="modal-actions">
-            <button className="btn secondary" onClick={() => setFaixaAberta(false)}>
-              Cancelar
-            </button>
-            <button
-              className="btn primary"
-              disabled={!(Number(faixaQtd) > 0)}
-              onClick={solicitarFaixaParaDeficit}
-            >
-              Enviar solicitação
-            </button>
-          </div>
-        </ModalShell>
-      )}
       {producaoAberta && (
         <ModalShell
           title="Registrar produção"
@@ -16154,8 +16092,9 @@ function FactoryPage({
             </label>
             {Number(qtdProducao) > producaoFabrica.numeracaoConcedida && (
               <p className="form-error">
-                <Icon name="alert" size={15} /> A quantidade não pode exceder a numeração
-                concedida ({producaoFabrica.numeracaoConcedida.toLocaleString("pt-BR")} brincos).
+                <Icon name="alert" size={15} /> A quantidade excede a numeração concedida
+                disponível ({producaoFabrica.numeracaoConcedida.toLocaleString("pt-BR")} brincos) —
+                produza até esse limite ou solicite nova faixa à SEAPI.
               </p>
             )}
             <p className="modal-copy">
