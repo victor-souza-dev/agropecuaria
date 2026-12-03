@@ -3265,7 +3265,9 @@ function BlocoAuditoria({
 export function RangeDetailPage() {
   const { rangeId } = useParams();
   const context = useOutletContext<PrototypeContext>();
-  const range = numberingRanges.find((r) => r.start === rangeId || r.end === rangeId)
+  // Estado elevado (faixas do outlet) — cobre faixas geradas/concedidas na sessão; o
+  // fallback sintético permanece só para IDs avulsos fora do estado
+  const range = context.faixas.find((r) => r.start === rangeId || r.end === rangeId)
     // Fallback para faixas geradas dinamicamente (pool ou manual) que não estão na const global
     ?? (rangeId ? {
       // Generalizado para o comprimento do próprio rangeId (SISBOV 14 × INTERNACIONAL 15)
@@ -9299,8 +9301,9 @@ function AuditoriaEstocadorPage({
 // Página dedicada de auditoria da faixa — rastro derivado do registro (?id= via rota)
 export function AuditoriaFaixaPage() {
   const { rangeId } = useParams();
-  const { role } = useOutletContext<PrototypeContext>();
-  const range = numberingRanges.find((r) => r.start === rangeId || r.end === rangeId);
+  const { role, faixas } = useOutletContext<PrototypeContext>();
+  // Estado elevado (faixas do outlet) — reflete concessões/distribuições da sessão
+  const range = faixas.find((r) => r.start === rangeId || r.end === rangeId);
   const pecasFaixa = range ? faixaPieces[range.start] ?? [] : [];
   const auditoriaFaixa: RegistroAuditoria[] = [];
   if (range) {
@@ -9372,8 +9375,11 @@ function NumeracaoFabricaPage({
   const [filtroOrigemFaixa, setFiltroOrigemFaixa] = useState<"Todos" | "PNIB" | "Interna">("Todos");
   const [origemBrinco, setOrigemBrinco] = useState<"PNIB" | "Interna">("Interna");
   const aguardando = numSolicitacoes.filter((s) => s.status === "AGUARDANDO");
+  // Fonte única: estado elevado `faixas` (setFaixas — persistido e hidratado), não a const
+  // do módulo — faixas geradas nesta sessão aparecem e faixas já distribuídas somem do select.
+  const { faixas, setFaixas, producaoFabrica, setProducaoFabrica } = useOutletContext<PrototypeContext>();
   const faixasDisponiveis = (tipo: string) =>
-    numberingRanges.filter(
+    faixas.filter(
       (r) =>
         r.situacao === "Disponível" &&
         (tipo === "SISBOV" ? r.tipo === "SISBOV" : r.tipo === "INTERNACIONAL"),
@@ -9408,22 +9414,65 @@ function NumeracaoFabricaPage({
     let inicio: string;
     let fim: string;
     let origem: "PNIB" | "Interna";
+    let qtyConcedida: number;
     if (modoFaixa === "existente") {
-      const existente = numberingRanges.find((r) => r.start === faixaEscolhida);
+      // Fonte única: o estado elevado `faixas` (não a const do módulo) — faixa escolhida
+      // reflete as distribuições já feitas na sessão
+      const existente = faixas.find((r) => r.start === faixaEscolhida);
       if (!existente) {
         notify("Selecione a faixa existente que será destinada à fábrica.");
         return;
       }
       inicio = existente.start;
       fim = existente.end;
+      qtyConcedida = existente.qty;
       // Faixa existente já tem origem própria registrada (RN-008/ADR-010) — herdada, não perguntada
       origem = existente.origem === "PNIB" ? "PNIB" : "Interna";
     } else {
       const gerada = alocarFaixaConcedida(aprovando.tipo, aprovando.qty);
       inicio = gerada.inicio;
       fim = gerada.fim;
+      qtyConcedida = aprovando.qty;
       origem = origemBrinco;
     }
+    const hoje = new Date().toLocaleDateString("pt-BR");
+    const fabrica = titularPorRole.fabrica;
+    // Escrita única da concessão (ADR-030/RN-003 — CR-018): (1) ciclo de vida da faixa via
+    // estado elevado setFaixas — a faixa vira "Distribuída" com destino à fábrica (saída do
+    // estoque central — disponivelFaixa cai pela custódia); (2) entrada na custódia da
+    // fábrica (faixaPieces, titular = fábrica); (3) entrada no estoque de numeração
+    // concedida da fábrica (producaoFabrica — persistido, consumido por produção/envio).
+    if (modoFaixa === "existente") {
+      setFaixas((prev) =>
+        prev.map((x) =>
+          x.start === inicio ? { ...x, situacao: "Distribuída", destino: fabrica } : x,
+        ),
+      );
+    } else {
+      setFaixas((prev) => [
+        ...prev,
+        {
+          start: inicio,
+          end: fim,
+          qty: qtyConcedida,
+          tipo: aprovando.tipo,
+          origem,
+          situacao: "Distribuída",
+          destino: fabrica,
+          dataCadastro: hoje,
+          fonteInterna: origem === "Interna",
+          criadoPor: `Concessão à fábrica — SEAPI (${aprovando.vinculada})`,
+          modoGeracao: "Manual",
+        },
+      ]);
+    }
+    (faixaPieces[inicio] ??= []).push({
+      titular: fabrica,
+      s1: inicio,
+      s2: fim,
+      qty: qtyConcedida,
+      note: `concedida em ${hoje} — SEAPI`,
+    });
     setNumSolicitacoes((current) =>
       current.map((x) =>
         x.id === aprovando.id
@@ -9431,8 +9480,12 @@ function NumeracaoFabricaPage({
           : x,
       ),
     );
+    setProducaoFabrica((p) => ({
+      ...p,
+      numeracaoConcedida: p.numeracaoConcedida + qtyConcedida,
+    }));
     notify(
-      `Numeração concedida — origem do brinco: ${origem === "PNIB" ? "PNIB" : "Interna (pool interno)"}. ${aprovando.vinculada} recebe os intervalos automaticamente e a fábrica pode produzir e imprimir.`,
+      `Numeração concedida — origem do brinco: ${origem === "PNIB" ? "PNIB" : "Interna (pool interno)"}. ${aprovando.vinculada} recebe ${qtyConcedida.toLocaleString("pt-BR")} brincos no estoque de numeração concedida e pode produzir e imprimir.`,
     );
     setAprovando(null);
   }
