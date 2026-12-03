@@ -278,10 +278,13 @@ export function temRecebimentoPapel(role: Role): boolean {
 // ─────────────────────────────────────────────────────────────────────────────
 // Compradores da venda (CR-026/RN-012) — DERIVADOS DA MATRIZ, antes inline na tela de
 // Venda do papel loja. O perfil vendedor é o da loja (catálogo, id "loja"); um perfil-
-// comprador entra se o DESTINO da Venda dele não estiver bloqueado e (em ESCOPO) incluir
-// a vendedora. Fábrica e SEAPI ficam fora (não compram no varejo — Venda/DESTINO delas já
-// é BLOQUEIO na matriz). O lado ORIGEM da vendedora (ESCOPO) também restringe — RN-012,
-// validação dos DOIS lados.
+// comprador entra pela MESMA mecânica da candidatosDestino (RN-033): interseção dos DOIS
+// lados — o lado ORIGEM da vendedora restringe quando ESCOPO (LIVRE não restringe; BLOQUEIO
+// nem abre a tela) × o lado DESTINO de cada candidato (LIVRE entra; BLOQUEIO fora; ESCOPO
+// só com a vendedora nos alvos). NADA hardcoded: fábrica e SEAPI ficam fora no seed porque
+// a Venda/DESTINO delas é BLOQUEIO — o seed muda, a lista muda (padrão PERFIS §2). O
+// CREDENCIADO não vende (Venda/ORIGEM BLOQUEIO — CR-025) mas compra: para SER comprador só
+// o lado DESTINO do candidato importa.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const PERFIL_LOJA_AGROPECUARIA =
@@ -294,18 +297,21 @@ export function consultaVendaDaLoja(
   const perfilVendedor = PERFIL_LOJA_AGROPECUARIA;
   const origemVenda = regras[perfilVendedor]?.["Venda"]?.origem ?? { tipo: "LIVRE" };
   const bloqueada = origemVenda.tipo === "BLOQUEIO";
-  const alvosOrigem = origemVenda.tipo === "ESCOPO" ? (origemVenda.alvos ?? []) : null;
-  const compradores = perfis
-    .filter((p) => p.code !== perfilVendedor && p.code !== "FABRICA" && p.code !== "SEAPI")
-    .filter((p) => {
-      if (alvosOrigem && !alvosOrigem.includes(p.code)) return false;
-      const destino = regras[p.code]?.["Venda"]?.destino ?? { tipo: "LIVRE" };
-      if (destino.tipo === "BLOQUEIO") return false;
-      if (destino.tipo === "ESCOPO" && !(destino.alvos ?? []).includes(perfilVendedor))
-        return false;
-      return true;
-    })
-    .map((p) => ({ code: p.code, label: p.label ?? labelPerfil(p.code) }));
+  // Mesma mecânica da candidatosDestino (RN-033) — sem exclusão fora da matriz: com o lado
+  // ORIGEM da vendedora LIVRE, TODOS os tipos do catálogo (menos a própria vendedora) cujo
+  // DESTINO da Venda autoriza entram — o seed muda, a lista muda (padrão PERFIS §2).
+  const compradores = bloqueada
+    ? []
+    : perfis
+        .filter((p) => p.code !== perfilVendedor)
+        .filter((p) => origemVenda.tipo !== "ESCOPO" || (origemVenda.alvos ?? []).includes(p.code))
+        .filter((p) => {
+          const destino = regras[p.code]?.["Venda"]?.destino;
+          if (!destino || destino.tipo === "LIVRE") return true;
+          if (destino.tipo === "BLOQUEIO") return false;
+          return (destino.alvos ?? []).includes(perfilVendedor);
+        })
+        .map((p) => ({ code: p.code, label: p.label ?? labelPerfil(p.code) }));
   return { bloqueada, compradores };
 }
 
