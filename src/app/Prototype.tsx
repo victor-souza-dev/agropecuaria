@@ -16,6 +16,7 @@ type Page =
   | "estoque"
   | "recebimento"
   | "venda"
+  | "enviar"
   | "historico"
   | "habilitacao"
   | "pedidos-sda"
@@ -780,6 +781,10 @@ const pageMeta: Record<Page, [string, string]> = {
     "Transferir brincos",
     "Envie brincos da sua custódia para outro produtor rural — a transferência fica registrada na cadeia.",
   ],
+  enviar: [
+    "Enviar brincos",
+    "Declare os lançamentos de saída da sua custódia — os tipos disponíveis derivam da matriz de perfis do seu papel (RN-033).",
+  ],
 };
 
 function pageTitle(role: Role, page: Page): string {
@@ -791,6 +796,34 @@ function pageSubtitle(role: Role, page: Page): string {
   if (role === "seapi" && page === "estoque")
     return "Visão administrativa: estoques de todos os titulares. Selecione um titular para abrir a posição detalhada dele.";
   return pageMeta[page][1];
+}
+
+// Lançamentos com ORIGEM ≠ BLOQUEIO na matriz do perfil — os tipos que o papel pode ENVIAR
+// (RN-033: derivação pelo papel; sem restrição registrada = LIVRE). Abastecimento (origem é a
+// fábrica) e Estorno (exclusivo da SEAPI na matriz) nunca aparecem para estocadores.
+function movimentosEnvioDoPerfil(perfil: string, regras: Record<string, PerfilRegras>): string[] {
+  return perfilMovimentos
+    .filter((m) => m !== "Abastecimento" && m !== "Estorno")
+    .filter((m) => (regras[perfil]?.[m]?.origem?.tipo ?? "LIVRE") !== "BLOQUEIO");
+}
+
+// Menu efetivo do papel (RN-033 — derivação pela matriz): o item "Enviar brincos" (tela
+// modular de declaração de envio) entra SOMENTE se o perfil tiver algum lançamento com
+// ORIGEM ≠ BLOQUEIO. A fábrica não recebe a tela — ENVIO_FABRICA é fora da matriz
+// (RN-012/CR-013) e o "Meus envios" dela fica como está.
+function navComDerivados(role: Role, regras: Record<string, PerfilRegras>): { id: Page; label: string; icon: string }[] {
+  const base = nav[role];
+  if (role === "fabrica") return base;
+  if (movimentosEnvioDoPerfil(perfilPorRole[role], regras).length === 0) return base;
+  return [...base, { id: "enviar", label: "Enviar brincos", icon: "transfer" }];
+}
+
+// Flag ORIGEM do perfil (CR-033): a célula Enviar do lançamento exige leitura do brinco —
+// a declaração do envio opera em modo leitor (entrada manual bloqueada). BLOQUEIO prevalece
+// (a tela nem abre para o lançamento — ausente do acesso, RN-033).
+function leitorExigidoNaOrigem(perfil: string, movimento: string, regras: Record<string, PerfilRegras>): boolean {
+  const regra = regras[perfil]?.[movimento]?.origem;
+  return !!regra && regra.tipo !== "BLOQUEIO" && !!regra.exigeLeitor;
 }
 
 const stockBase = [
@@ -1611,7 +1644,10 @@ export default function Prototype() {
     /^\d+$/.test(pathSegments[2] ?? "");
   const routePage = isPedidoSdaFormPage ? "pedidos-sda-novo" : pathSegments[1];
   const role: Role = roles.some((item) => item.id === routeRole) ? (routeRole as Role) : "loja";
-  const allowedPages = nav[role].map((item) => item.id);
+  // A matriz vem antes da derivação do menu — o item "Enviar brincos" é derivado dela (RN-033)
+  const [regras, setRegras] = useState(perfilRulesSeed);
+  const navDoPapel = navComDerivados(role, regras);
+  const allowedPages = navDoPapel.map((item) => item.id);
   const page: Page = allowedPages.includes(routePage as Page)
     ? (routePage as Page)
     : isPedidoSdaFormPage
@@ -1687,7 +1723,6 @@ export default function Prototype() {
   const [pendingProducer, setPendingProducer] = useState("");
   const [saleReset, setSaleReset] = useState(0);
   const [perfis, setPerfis] = useState<PerfilCatalogo[]>(PERFIS_INICIAIS);
-  const [regras, setRegras] = useState(perfilRulesSeed);
   const [auditoriaMatriz, setAuditoriaMatriz] = useState<AuditoriaMatrizRow[]>(AUDITORIA_SEED);
   const [auditoriaAutomacoes, setAuditoriaAutomacoes] = useState(auditoriaAutomacoesSeed);
   const [auditoriaEstocadores, setAuditoriaEstocadores] = useState(auditoriaEstocadoresSeed);
@@ -1794,7 +1829,7 @@ export default function Prototype() {
   }
 
   function changeRole(next: Role) {
-    const allowed = nav[next].map((item) => item.id);
+    const allowed = navComDerivados(next, regras).map((item) => item.id);
     const destination = allowed.includes(page) ? page : allowed[0];
     showLoading();
     navigate(`/${next}/${destination}`);
@@ -1865,7 +1900,7 @@ export default function Prototype() {
         </div>
         <nav>
           <small>CADEIA DE CUSTÓDIA</small>
-          {nav[role]
+          {navDoPapel
             .filter((item) => !(role === "seapi" && item.id === "automacoes"))
             .map((item) => (
             <Link
@@ -2055,7 +2090,11 @@ export default function Prototype() {
         <TransferModal close={() => setModal(null)} finish={finishMovement} />
       )}
       {modal?.type === "perda" && (
-        <LossModal close={() => setModal(null)} finish={finishMovement} />
+        <LossModal
+          close={() => setModal(null)}
+          finish={finishMovement}
+          exigeLeitor={leitorExigidoNaOrigem(perfilPorRole[role], "Perda", regras)}
+        />
       )}
       {modal?.type === "venda" && (
         <SaleConfirmModal
@@ -2078,6 +2117,7 @@ export default function Prototype() {
       {modal?.type === "devolver" && (
         <ReverseModal
           close={() => setModal(null)}
+          exigeLeitor={leitorExigidoNaOrigem(perfilPorRole[role], "Devolução", regras)}
           finish={() => {
             setMoves((prev) => [
               {
@@ -2123,7 +2163,22 @@ export function ModulePage({ page }: { page: Page }) {
 
   switch (page) {
     case "transferir":
-      return <ProdutorTransferirPage notify={context.notify} />;
+      return (
+        <ProdutorTransferirPage
+          notify={context.notify}
+          role={context.role}
+          regras={context.regras}
+        />
+      );
+    case "enviar":
+      return (
+        <EnviarBrincosPage
+          role={context.role}
+          regras={context.regras}
+          moves={context.moves}
+          notify={context.notify}
+        />
+      );
     case "estoque": {
       const sub = window.location.pathname.split("/").pop();
       if (sub === "estocador") {
@@ -4225,8 +4280,24 @@ const PRODUTORES_DEMO = [
   { nome: "Cláudia Regina Prass", doc: "555.666.777-88", cidade: "Hulha Negra/RS" },
 ];
 
-function ProdutorTransferirPage({ notify }: { notify: (m: string) => void }) {
+function ProdutorTransferirPage({
+  notify,
+  role,
+  regras,
+}: {
+  notify: (m: string) => void;
+  role: Role;
+  regras: Record<string, PerfilRegras>;
+}) {
   const navigate = useNavigate();
+  // Flag ORIGEM da matriz (CR-033): a regra do perfil não pode ser contornada pela tela
+  // dedicada — com o flag, a entrada da faixa é só por leitura (HID): a leitura seleciona a
+  // faixa na custódia; a seleção por clique fica desabilitada. Sem flag: fluxo manual de sempre.
+  const regraOrigem = regras[perfilPorRole[role]]?.["Transferência"]?.origem;
+  const leitorExigido = !!regraOrigem && regraOrigem.tipo !== "BLOQUEIO" && !!regraOrigem.exigeLeitor;
+  const [leituraInicio, setLeituraInicio] = useState("");
+  const [leituraFim, setLeituraFim] = useState("");
+  const [erroLeitura, setErroLeitura] = useState("");
   const [selecionadas, setSelecionadas] = useState<string[]>([]);
   const [buscaDestino, setBuscaDestino] = useState("");
   const [destino, setDestino] = useState<(typeof PRODUTORES_DEMO)[number] | null>(null);
@@ -4253,6 +4324,35 @@ function ProdutorTransferirPage({ notify }: { notify: (m: string) => void }) {
     if (!transferivel) return;
     setSelecionadas((cur) => (cur.includes(s1) ? cur.filter((x) => x !== s1) : [...cur, s1]));
   }
+  // Modo leitor (CR-033): a leitura do intervalo seleciona a faixa correspondente na custódia
+  function concluirLeitura(inicioV: string, fimV: string) {
+    const s = Number(inicioV);
+    const e = Number(fimV);
+    if (!s || !e || e <= s) {
+      setErroLeitura("Leia o código inicial e o final completos — 15 dígitos (076) ou 14 (105).");
+      return;
+    }
+    const alvo = faixas.find((f) => s >= Number(f.s1) && e <= Number(f.s2));
+    if (!alvo) {
+      setErroLeitura("Faixa não encontrada na sua custódia — a leitura não corresponde a nenhuma faixa sua.");
+      return;
+    }
+    if (!alvo.transferivel) {
+      setErroLeitura("A faixa lida tem brincos já aplicados a animais — não é transferível.");
+      return;
+    }
+    setSelecionadas([alvo.s1]);
+    setErroLeitura("");
+  }
+  function simularInicioLeitura() {
+    const code = "076210077200371";
+    setLeituraInicio(code);
+  }
+  function simularFimLeitura() {
+    const code = "076210077200375";
+    setLeituraFim(code);
+    concluirLeitura(leituraInicio || "076210077200371", code);
+  }
   function confirmar() {
     if (selecionadas.length === 0 || !destino) return;
     notify(
@@ -4275,10 +4375,75 @@ function ProdutorTransferirPage({ notify }: { notify: (m: string) => void }) {
         <div className="panel-head">
           <div>
             <h2>1 · Escolha as faixas da sua custódia</h2>
-            <p>Faixas com brincos já aplicados a animais não podem ser transferidas.</p>
+            <p>
+              {leitorExigido
+                ? "A matriz do seu perfil exige o leitor no envio (Transferência · Enviar): a leitura do intervalo seleciona a faixa — a seleção por clique está desabilitada (RN-012)."
+                : "Faixas com brincos já aplicados a animais não podem ser transferidas."}
+            </p>
           </div>
           <Badge tone="blue">{qtySelecionada} brincos selecionados</Badge>
         </div>
+        {leitorExigido && (
+          <>
+            <div className="info-note" style={{ marginTop: 4, borderColor: "#8b6ce0" }}>
+              <Icon name="scan" size={16} />
+              <span>
+                <Badge tone="purple">Leitor exigido pela matriz</Badge> A célula Enviar do seu
+                perfil ({labelPerfil(perfilPorRole[role])} · Transferência · Enviar) exige a
+                leitura do brinco eletrônico — use <strong>Simular leitura</strong> para
+                demonstrar; a regra da matriz vale também na tela dedicada (RN-012).
+              </span>
+            </div>
+            <div className="dual-barcode-reader" style={{ marginTop: 10 }}>
+              <label className="scan-input">
+                <span>1 · CÓDIGO INICIAL DA FAIXA</span>
+                <div>
+                  <Icon name="scan" />
+                  <input
+                    autoFocus
+                    inputMode="numeric"
+                    maxLength={15}
+                    readOnly
+                    value={leituraInicio}
+                    onChange={(e) => setLeituraInicio(e.target.value.replace(/\D/g, ""))}
+                    placeholder="Código inicial (105 ou 076)"
+                  />
+                  <button onClick={simularInicioLeitura}>Simular leitura</button>
+                </div>
+              </label>
+              <div className="barcode-connector">→</div>
+              <label className="scan-input">
+                <span>2 · CÓDIGO FINAL DA FAIXA</span>
+                <div>
+                  <Icon name="scan" />
+                  <input
+                    inputMode="numeric"
+                    maxLength={15}
+                    readOnly
+                    value={leituraFim}
+                    onChange={(e) => setLeituraFim(e.target.value.replace(/\D/g, ""))}
+                    placeholder="Código final (105 ou 076)"
+                  />
+                  <button onClick={simularFimLeitura}>Simular leitura</button>
+                </div>
+              </label>
+            </div>
+            <div className="envio-status" style={{ display: "flex", alignItems: "center", gap: 10, margin: "10px 0 0" }}>
+              <Badge tone={leituraInicio || leituraFim ? "green" : "yellow"}>
+                {leituraInicio || leituraFim ? "Leitura recebida" : "Aguardando o leitor…"}
+              </Badge>
+              <small style={{ color: "#84909e" }}>
+                Entrada manual desabilitada pela matriz — a leitura seleciona a faixa da sua custódia.
+              </small>
+            </div>
+            {erroLeitura && (
+              <p className="dual-reader-error">
+                <Icon name="alert" size={14} />
+                {erroLeitura}
+              </p>
+            )}
+          </>
+        )}
         <div className="envios-lista">
           {faixas.map((f) => (
             <div key={f.s1} className="envio-card">
@@ -4287,7 +4452,7 @@ function ProdutorTransferirPage({ notify }: { notify: (m: string) => void }) {
                   <input
                     type="checkbox"
                     checked={selecionadas.includes(f.s1)}
-                    disabled={!f.transferivel}
+                    disabled={!f.transferivel || leitorExigido}
                     onChange={() => toggle(f.s1, f.transferivel)}
                   />
                   <strong>
@@ -4382,6 +4547,440 @@ function ProdutorTransferirPage({ notify }: { notify: (m: string) => void }) {
         </button>
       </div>
     </>
+  );
+}
+
+// ================================================================
+// Tela — Enviar brincos (modular por papel — RN-033/CR-033)
+// Espelho modular do Recebimento: lista os lançamentos com ORIGEM ≠ BLOQUEIO na matriz do
+// perfil logado; o destino de cada declaração é a interseção ESCOPO origem × DESTINO do
+// candidato (RN-033). Tipos com fluxo dedicado (Venda — CR-026; Transferência do produtor —
+// RN-030) viram deep link para as telas existentes; os demais são declarados INLINE aqui
+// (padrão para tipos novos), com modo leitor quando a célula ORIGEM exige (CR-033 — mesmo
+// padrão visual do Recebimento). A fábrica não recebe a tela (ENVIO_FABRICA fora da matriz).
+// ================================================================
+
+// Casamento tolerante de titular (nível demo): os lançamentos usam formas curtas do nome
+// ("Agropecuária Pampa Sul" × "Agropecuária Pampa Sul Ltda.", "Antônio C. Silveira" ×
+// "Antônio Carlos Silveira") — prefixo ou primeira+última palavra iguais = mesmo titular
+function mesmoTitular(a: string, b: string): boolean {
+  const norm = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[.\u2014\u2013-]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  const na = norm(a);
+  const nb = norm(b);
+  if (na === nb || na.startsWith(nb) || nb.startsWith(na)) return true;
+  const ta = na.split(" ");
+  const tb = nb.split(" ");
+  return ta[0] === tb[0] && ta[ta.length - 1] === tb[tb.length - 1];
+}
+
+// Candidatos de destino da declaração = interseção dos dois lados (RN-033): alvos do ESCOPO
+// da origem × DESTINO de cada candidato (não BLOQUEIO; ESCOPO com o remetente nos alvos).
+// Nada hardcoded: o seed muda, a lista muda (padrão da tela de venda — PERFIS §2).
+function candidatosDestino(perfil: string, movimento: string, regras: Record<string, PerfilRegras>): string[] {
+  const origem = regras[perfil]?.[movimento]?.origem;
+  if (!origem || origem.tipo === "BLOQUEIO") return [];
+  return Object.keys(regras)
+    .filter((c) => c !== perfil && c !== "FABRICA")
+    .filter((c) => origem.tipo !== "ESCOPO" || (origem.alvos ?? []).includes(c))
+    .filter((c) => {
+      const destino = regras[c]?.[movimento]?.destino;
+      if (!destino || destino.tipo === "LIVRE") return true;
+      if (destino.tipo === "BLOQUEIO") return false;
+      return (destino.alvos ?? []).includes(perfil);
+    })
+    .map(labelPerfil);
+}
+
+// Declaração inline de um lançamento de envio — entrada da faixa por leitura (HID):
+// com o flag ORIGEM da célula, os campos ficam readOnly (modo leitor — CR-033); sem o
+// flag, a digitação manual é aceita como no Recebimento (o sistema valida o formato,
+// não o hardware — RN-002).
+function DeclaracaoEnvioInline({
+  movimento,
+  perfil,
+  regras,
+  moves,
+  ator,
+  notify,
+}: {
+  movimento: string;
+  perfil: string;
+  regras: Record<string, PerfilRegras>;
+  moves: typeof initialMoves;
+  ator: string;
+  notify: (m: string) => void;
+}) {
+  const leitorExigido = leitorExigidoNaOrigem(perfil, movimento, regras);
+  const [inicio, setInicio] = useState("");
+  const [fim, setFim] = useState("");
+  const [erro, setErro] = useState("");
+  const [motivo, setMotivo] = useState("");
+  const [destino, setDestino] = useState("");
+  const [lancamentoId, setLancamentoId] = useState<number | null>(null);
+
+  // Devolução: escolher o lançamento RECEBIDO a devolver — só o que entrou para a custódia
+  // do logado com brincos ainda não aplicados (RN-005); o modelo do modal existente (§11).
+  const recebidos =
+    movimento === "Devolução"
+      ? moves.filter(
+          (m) =>
+            mesmoTitular(m.to, ator) &&
+            m.state === "Concluído" &&
+            !m.used &&
+            ["Recebimento", "Venda", "Transferência"].includes(m.type),
+        )
+      : [];
+  const lancamentoEscolhido = recebidos.find((m) => m.id === lancamentoId) ?? null;
+
+  const candidatos = movimento === "Transferência" ? candidatosDestino(perfil, movimento, regras) : [];
+  const faixaFaixa =
+    inicio && fim && Number(fim) > Number(inicio) ? Number(fim) - Number(inicio) + 1 : 0;
+  const leituraRecebida = !!inicio && !!fim;
+
+  function validarFaixa(iV: string, fV: string): string[] {
+    const erros: string[] = [];
+    const ok = (c: string) => /^105\d{11}$/.test(c) || /^076\d{12}$/.test(c);
+    if (!ok(iV) || !ok(fV)) {
+      erros.push("Leia códigos completos — 105 (Nacional · SISBOV, 14 dígitos) ou 076 (Internacional, 15 dígitos).");
+      return erros;
+    }
+    if (iV.slice(0, 3) !== fV.slice(0, 3)) erros.push("A faixa não pode misturar padrões de numeração (105 × 076).");
+    else if (iV === fV) erros.push("Código inicial e final idênticos — uma faixa nunca contém um único brinco.");
+    else if (Number(fV) < Number(iV)) erros.push("O código final deve ser maior que o código inicial.");
+    return erros;
+  }
+
+  function concluirLeitura(iV: string, fV: string) {
+    const erros = validarFaixa(iV, fV);
+    if (erros.length === 0 && movimento === "Devolução" && lancamentoEscolhido) {
+      const partes = lancamentoEscolhido.items.split(" a ").map((x) => Number(x.replace(/\D/g, "")));
+      if (Number(iV) < partes[0] || Number(fV) > partes[1]) {
+        erros.push("A faixa lida não corresponde ao lançamento escolhido — confira a leitura.");
+      }
+    }
+    setErro(erros[0] ?? "");
+  }
+
+  // Simulação alimenta os campos como o leitor HID — na Devolução, com a faixa do lançamento escolhido
+  function faixaDaSimulacao(): [string, string] {
+    if (movimento === "Devolução" && lancamentoEscolhido) {
+      const partes = lancamentoEscolhido.items.split(" a ").map((x) => x.replace(/\D/g, ""));
+      return [partes[0], partes[1]];
+    }
+    return ["076210077200001", "076210077200240"];
+  }
+  function simularInicio() {
+    const [a] = faixaDaSimulacao();
+    setInicio(a);
+    if (fim) concluirLeitura(a, fim);
+  }
+  function simularFim() {
+    const [, b] = faixaDaSimulacao();
+    setFim(b);
+    concluirLeitura(inicio || faixaDaSimulacao()[0], b);
+  }
+
+  const podeDeclarar =
+    leituraRecebida &&
+    !erro &&
+    (movimento === "Transferência" ? !!destino : movimento === "Devolução" ? !!lancamentoEscolhido : !!motivo.trim());
+
+  function declarar() {
+    const qtd = faixaFaixa;
+    if (movimento === "Transferência") {
+      notify(`${qtd} brincos transferidos para ${destino} — lançamento registrado na cadeia de custódia.`);
+    } else if (movimento === "Devolução") {
+      notify(`Devolução registrada — ${qtd} brincos retornam ao estoque de origem, vinculados ao lançamento #${lancamentoEscolhido?.id}.`);
+    } else if (movimento === "Perda") {
+      notify(`Perda registrada com justificativa na trilha de auditoria — ${qtd} brincos saem de circulação (RN-011).`);
+    } else {
+      notify(`Animal Identificado registrado — ${qtd} brincos saem com documentação na trilha.`);
+    }
+    setInicio("");
+    setFim("");
+    setErro("");
+    setMotivo("");
+    setDestino("");
+    setLancamentoId(null);
+  }
+
+  return (
+    <>
+      {leitorExigido && (
+        <div className="info-note" style={{ marginTop: 4, borderColor: "#8b6ce0" }}>
+          <Icon name="scan" size={16} />
+          <span>
+            <Badge tone="purple">Leitor exigido pela matriz</Badge> A célula Enviar do seu perfil (
+            {labelPerfil(perfil)} · {movimento} · Enviar) exige a leitura do brinco eletrônico — os
+            campos abaixo aceitam somente o leitor; use <strong>Simular leitura</strong> para
+            demonstrar. A entrada manual está bloqueada (RN-012).
+          </span>
+        </div>
+      )}
+      {movimento === "Devolução" && (
+        <label className="scan-input compact" style={{ marginTop: 8 }}>
+          <span>LANÇAMENTO RECEBIDO A DEVOLVER — SOMENTE BRINCOS NÃO APLICADOS (RN-005)</span>
+          <select
+            value={lancamentoId ?? ""}
+            onChange={(e) => {
+              setLancamentoId(e.target.value ? Number(e.target.value) : null);
+              setInicio("");
+              setFim("");
+              setErro("");
+            }}
+          >
+            <option value="">Selecione o lançamento recebido...</option>
+            {recebidos.map((m) => (
+              <option key={m.id} value={m.id}>
+                #{m.id} · {m.type} de {m.from} · {m.qty} brincos · {m.date}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {movimento === "Devolução" && recebidos.length === 0 && (
+        <p className="modal-copy">
+          Nenhum lançamento recebido elegível para devolução — só é devolvível o que entrou para a
+          sua custódia com brincos ainda não aplicados (RN-005).
+        </p>
+      )}
+      {movimento === "Transferência" && (
+        <label className="scan-input compact" style={{ marginTop: 8 }}>
+          <span>DESTINATÁRIO — INTERSEÇÃO DOS ESCOPOS (RN-033)</span>
+          <select value={destino} onChange={(e) => setDestino(e.target.value)}>
+            <option value="">Selecione o titular de destino...</option>
+            {candidatos.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {movimento === "Transferência" && candidatos.length === 0 && (
+        <p className="modal-copy">
+          Nenhum destinatário elegível — a interseção entre o seu escopo de envio e o destino dos
+          candidatos está vazia na matriz (RN-033).
+        </p>
+      )}
+      <div className="dual-barcode-reader" style={{ marginTop: 8 }}>
+        <label className="scan-input">
+          <span>1 · CÓDIGO INICIAL DA FAIXA</span>
+          <div>
+            <Icon name="scan" />
+            <input
+              autoFocus
+              inputMode="numeric"
+              maxLength={15}
+              readOnly={leitorExigido}
+              value={inicio}
+              onChange={(e) => {
+                const digits = e.target.value.replace(/\D/g, "").slice(0, 15);
+                setInicio(digits);
+              }}
+              onKeyDown={(e) => e.key === "Enter" && concluirLeitura(inicio, fim)}
+              placeholder="Código inicial (105 ou 076)"
+            />
+            <button onClick={simularInicio}>{leitorExigido ? "Simular leitura" : "Simular"}</button>
+          </div>
+        </label>
+        <div className="barcode-connector">→</div>
+        <label className="scan-input">
+          <span>2 · CÓDIGO FINAL DA FAIXA</span>
+          <div>
+            <Icon name="scan" />
+            <input
+              inputMode="numeric"
+              maxLength={15}
+              readOnly={leitorExigido}
+              value={fim}
+              onChange={(e) => {
+                const digits = e.target.value.replace(/\D/g, "").slice(0, 15);
+                setFim(digits);
+              }}
+              onKeyDown={(e) => e.key === "Enter" && concluirLeitura(inicio, fim)}
+              placeholder="Código final (105 ou 076)"
+            />
+            <button onClick={simularFim}>{leitorExigido ? "Simular leitura" : "Simular"}</button>
+          </div>
+        </label>
+      </div>
+      {leitorExigido && (
+        <div className="envio-status" style={{ display: "flex", alignItems: "center", gap: 10, margin: "10px 0 0" }}>
+          <Badge tone={inicio || fim ? "green" : "yellow"}>
+            {inicio || fim ? "Leitura recebida" : "Aguardando o leitor…"}
+          </Badge>
+          <small style={{ color: "#84909e" }}>
+            Entrada manual desabilitada pela matriz — o foco permanece nos campos do leitor.
+          </small>
+        </div>
+      )}
+      {erro && (
+        <p className="dual-reader-error">
+          <Icon name="alert" size={14} />
+          {erro}
+        </p>
+      )}
+      {(movimento === "Perda" || movimento === "Animal Identificado") && (
+        <label className="scan-input compact" style={{ marginTop: 8 }}>
+          <span>{movimento === "Perda" ? "JUSTIFICATIVA OBRIGATÓRIA (RN-011)" : "DOCUMENTAÇÃO OBRIGATÓRIA (RN-007)"}</span>
+          <textarea
+            value={motivo}
+            onChange={(e) => setMotivo(e.target.value)}
+            maxLength={300}
+            placeholder={
+              movimento === "Perda"
+                ? "Descreva as circunstâncias da perda..."
+                : "Descreva o uso interno, a amostra ou o descarte administrativo..."
+            }
+          />
+        </label>
+      )}
+      {movimento === "Perda" && (
+        <p className="modal-copy">
+          Sem destinatário — o destino é "—": a perda fecha a custódia na posse de quem declarou
+          (RN-011).
+        </p>
+      )}
+      <div className="add-box-action">
+        <span>
+          {faixaFaixa > 0
+            ? `${faixaFaixa.toLocaleString("pt-BR")} brincos na faixa lida.`
+            : "Leia o código inicial e o final da faixa a enviar."}
+        </span>
+        <button className="btn primary" disabled={!podeDeclarar} onClick={declarar}>
+          <Icon name="transfer" size={15} />{" "}
+          {movimento === "Transferência"
+            ? "Declarar transferência"
+            : movimento === "Devolução"
+              ? "Confirmar devolução"
+              : movimento === "Perda"
+                ? "Confirmar registro de perda"
+                : "Registrar Animal Identificado"}
+        </button>
+      </div>
+    </>
+  );
+}
+
+function EnviarBrincosPage({
+  role,
+  regras,
+  moves,
+  notify,
+}: {
+  role: Role;
+  regras: Record<string, PerfilRegras>;
+  moves: typeof initialMoves;
+  notify: (m: string) => void;
+}) {
+  const perfil = perfilPorRole[role];
+  const ator = atorPorRole[role];
+  // Tipos com fluxo dedicado (decisão do operador — convivência): deep link quando o PAPEL tem
+  // a tela dedicada; sem a tela dedicada no papel, a declaração inline genérica cobre.
+  const rotaDedicada = (m: string): string | null => {
+    if (m === "Venda" && role === "loja") return `/${role}/venda`;
+    if (m === "Transferência" && role === "produtor") return `/${role}/transferir`;
+    return null;
+  };
+  const notaDedicada = (m: string): string => {
+    if (m === "Venda")
+      return "Compradores elegíveis pela matriz (CR-026) · leitura individual obrigatória (RN-009) — o fluxo dedicado mantém o comprador tipado e o aceite próprio.";
+    return "Produtor → produtor (RN-030) · aceite do destino quando configurado pela matriz (RN-023) — o flag de leitor da ORIGEM vale lá também (a matriz não pode ser contornada pela tela dedicada).";
+  };
+  // Animal Identificado: registro exclusivo da Secretaria no protótipo (RN-007 — decisão do operador)
+  const tiposVisiveis = movimentosEnvioDoPerfil(perfil, regras).filter(
+    (m) => m !== "Animal Identificado" || role === "seapi",
+  );
+
+  return (
+    <div className="page-container">
+      <section className="panel">
+        <div className="panel-head">
+          <div>
+            <h2>Enviar brincos</h2>
+            <p>
+              Lançamentos de saída da sua custódia ({labelPerfil(perfil)}) — os tipos disponíveis
+              derivam da matriz (ORIGEM ≠ Bloqueio, RN-033) e os destinos, da interseção dos
+              escopos. Editou a matriz, esta tela muda na hora (efeito prospectivo — RN-029).
+            </p>
+          </div>
+          <span className="head-badge">{tiposVisiveis.length} tipos disponíveis</span>
+        </div>
+        {tiposVisiveis.length === 0 ? (
+          <div className="empty">
+            <div>
+              <Icon name="transfer" size={27} />
+            </div>
+            <strong>Nenhum lançamento disponível para envio neste perfil</strong>
+            <span>
+              A matriz de regras de fluxo (RN-012) não autoriza envios para {labelPerfil(perfil)} —
+              a SEAPI pode abrir editando a matriz em Perfis e regras de fluxo; o efeito é
+              prospectivo.
+            </span>
+          </div>
+        ) : (
+          <div className="envios-lista">
+            {tiposVisiveis.map((m) => {
+              const rota = rotaDedicada(m);
+              return (
+                <div key={m} className="envio-card">
+                  <div className="envio-head">
+                    <div className="movement-name">
+                      <strong>{m}</strong>
+                      <InfoTip texto={movimentoDesc[m] ?? ""} />
+                    </div>
+                    <span className="badge-combo">
+                      {leitorExigidoNaOrigem(perfil, m, regras) && (
+                        <span
+                          title="A célula Enviar do seu perfil exige leitura — a declaração opera em modo leitor (RN-012/CR-033)"
+                        >
+                          <Badge tone="purple">Exige leitor no envio</Badge>
+                        </span>
+                      )}
+                      {rota && <Badge tone="blue">Fluxo dedicado</Badge>}
+                    </span>
+                  </div>
+                  {rota ? (
+                    <>
+                      <span className="envio-qty">{notaDedicada(m)}</span>
+                      <div style={{ display: "flex" }}>
+                        <Link className="btn primary" to={rota}>
+                          <Icon name="transfer" size={15} /> Abrir a tela dedicada
+                        </Link>
+                      </div>
+                    </>
+                  ) : (
+                    <DeclaracaoEnvioInline
+                      movimento={m}
+                      perfil={perfil}
+                      regras={regras}
+                      moves={moves}
+                      ator={ator}
+                      notify={notify}
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        <div className="audit-note">
+          <Icon name="alert" />
+          <span>
+            Esta tela é o padrão para tipos novos criados na matriz — os fluxos dedicados (Venda,
+            Transferência do produtor) continuam disponíveis e a regra da matriz vale neles
+            também. A fábrica declara o envio dela pela fila de pedidos (ENVIO_FABRICA — fora da
+            matriz, CR-013).
+          </span>
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -6215,9 +6814,13 @@ type RegraFluxo = {
   tipo: "LIVRE" | "BLOQUEIO" | "ESCOPO";
   alvos?: string[];
   aprovacao?: { aprovador: "SEAPI" | "DESTINO" } | null;
-  // Flag por célula (mesmo modelo do APROVACAO): na célula de Recebimento (Abastecimento ·
-  // lado Receber), exige que a confirmação de custódia seja feita com o leitor de brinco
-  // eletrônico — a entrada manual fica desabilitada na tela de Recebimento do perfil
+  // Flag por célula (mesmo modelo do APROVACAO), nos DOIS lados da matriz (CR-033):
+  // · lado DESTINO (Receber) — o recebimento do perfil exige leitura do brinco eletrônico
+  //   (entrada manual desabilitada na tela de Recebimento do perfil);
+  // · lado ORIGEM (Enviar) — a declaração do envio exige leitura (entrada manual desabilitada
+  //   na tela Enviar brincos e nas telas dedicadas — a matriz não pode ser contornada).
+  // BLOQUEIO prevalece (célula bloqueada nem abre); na Venda/ORIGEM o flag é redundante —
+  // a venda já exige leitura individual (RN-009).
   exigeLeitor?: boolean;
 };
 
@@ -6252,11 +6855,13 @@ function perfilRulesSeed(): Record<string, Record<string, { origem: RegraFluxo; 
   }
   // PRODUTOR: não abastece nem recebe abastecimento direto — brincos chegam por venda (RN-006) ou transferência
   base["PRODUTOR"]["Abastecimento"] = { origem: { tipo: "BLOQUEIO" }, destino: { tipo: "BLOQUEIO" } };
-  // VENDA é a venda ao produtor (RN-006, leitura obrigatória — RN-015): executada por Habilitado e Loja Agropecuária;
+  // VENDA é a venda ao produtor (RN-006, leitura individual obrigatória — RN-009/015): exclusiva
+  // da Loja Agropecuária (CR-025 — o credenciado não vende, apenas recebe como comprador CR-026);
   // os órgãos (Prefeitura/Cooperativa/IDA/Posto/SEAPI) não vendem nem compram brincos
   for (const code of ["PREFEITURA", "COOPERATIVA_LEITE", "INSPETORIA", "POSTO", "SEAPI"]) {
     base[code]["Venda"] = { origem: { tipo: "BLOQUEIO" }, destino: { tipo: "BLOQUEIO" } };
   }
+  base["CREDENCIADO"]["Venda"] = { origem: { tipo: "BLOQUEIO" }, destino: { tipo: "LIVRE" } };
   // PRODUTOR: recebe venda com crédito imediato (RN-006 — sem aprovação) e não vende
   base["PRODUTOR"]["Venda"] = { origem: { tipo: "BLOQUEIO" }, destino: { tipo: "LIVRE" } };
   // TRANSFERÊNCIA produtor → produtor (RN-030): o produtor pode enviar brincos para OUTRO PRODUTOR
@@ -6283,6 +6888,11 @@ function perfilRulesSeed(): Record<string, Record<string, { origem: RegraFluxo; 
   // Loja Agropecuária exige a leitura do brinco eletrônico — a tela de Recebimento do papel Loja
   // opera em modo leitor (entrada manual bloqueada). Demais perfis (demo): fluxo manual de sempre.
   base["LOJA_AGROPECUARIA"]["Abastecimento"].destino = { tipo: "LIVRE", exigeLeitor: true };
+  // Flag ORIGEM (lado Enviar — CR-033): o envio da Loja por Transferência exige leitura — a
+  // declaração do envio opera em modo leitor (tela Enviar brincos e telas dedicadas; a regra
+  // da matriz não pode ser contornada pela tela dedicada). Cobertura demo dos DOIS lados:
+  // a ORIGEM sinalizada aqui, a DESTINO no Abastecimento acima.
+  base["LOJA_AGROPECUARIA"]["Transferência"].origem = { tipo: "LIVRE", exigeLeitor: true };
   return base;
 }
 
@@ -6296,8 +6906,10 @@ function celulaNaoAplicavel(perfil: string, movement: string, side: "origem" | "
   return null;
 }
 
-// Rótulo legível de uma restrição — usado no histórico de auditoria da matriz (RN-029)
-function regraLabel(r: RegraFluxo): string {
+// Rótulo legível de uma restrição — usado no histórico de auditoria da matriz (RN-029).
+// O lado desambigua o rastro da flag de leitor: "· exige leitor no envio" (ORIGEM) ×
+// "· exige leitor no recebimento" (DESTINO).
+function regraLabel(r: RegraFluxo, side?: "origem" | "destino"): string {
   if (r.tipo === "BLOQUEIO") return "Bloqueado";
   const base =
     r.tipo === "ESCOPO"
@@ -6306,10 +6918,17 @@ function regraLabel(r: RegraFluxo): string {
   const comAprovacao = r.aprovacao
     ? `${base} · com aprovação (${r.aprovacao.aprovador === "SEAPI" ? "SEAPI" : "destinatário"})`
     : base;
-  return r.exigeLeitor ? `${comAprovacao} · exige leitor` : comAprovacao;
+  if (!r.exigeLeitor) return comAprovacao;
+  const sufixoLeitor =
+    side === "origem"
+      ? "· exige leitor no envio"
+      : side === "destino"
+        ? "· exige leitor no recebimento"
+        : "· exige leitor";
+  return `${comAprovacao} ${sufixoLeitor}`;
 }
 
-function badgeRegraFluxo(regra: RegraFluxo) {
+function badgeRegraFluxo(regra: RegraFluxo, side?: "origem" | "destino") {
   if (regra.tipo === "BLOQUEIO") return <Badge tone="red">Bloqueio</Badge>;
   const partes: React.ReactNode[] = [];
   if (regra.tipo === "ESCOPO") {
@@ -6343,7 +6962,11 @@ function badgeRegraFluxo(regra: RegraFluxo) {
     partes.push(
       <span
         key="leitor"
-        title="O recebimento deste perfil exige leitura do brinco pelo leitor — entrada manual desabilitada na tela de Recebimento"
+        title={
+          side === "origem"
+            ? "O envio deste perfil exige leitura do brinco pelo leitor — entrada manual desabilitada na declaração do envio (tela Enviar brincos e telas dedicadas)"
+            : "O recebimento deste perfil exige leitura do brinco pelo leitor — entrada manual desabilitada na tela de Recebimento"
+        }
       >
         <Badge tone="purple">Exige leitor</Badge>
       </span>,
@@ -7633,8 +8256,8 @@ function ProfilesPanel({
         usuario: "seapi.fiscal",
         perfil: labelDe(selected),
         celula: `${editor.movement} · ${editor.side === "origem" ? "Enviar" : "Receber"}`,
-        de: regraLabel(anterior),
-        para: regraLabel(nova),
+        de: regraLabel(anterior, editor.side),
+        para: regraLabel(nova, editor.side),
       });
     }
     setRegras((current) => ({
@@ -7779,7 +8402,7 @@ function ProfilesPanel({
                       </span>
                     ) : (
                       <button className="text-btn" onClick={() => abrirEditor(movement, "destino")}>
-                        {badgeRegraFluxo(rules[selected][movement].destino)}
+                        {badgeRegraFluxo(rules[selected][movement].destino, "destino")}
                       </button>
                     )}
                   </td>
@@ -7793,7 +8416,7 @@ function ProfilesPanel({
                       </span>
                     ) : (
                       <button className="text-btn" onClick={() => abrirEditor(movement, "origem")}>
-                        {badgeRegraFluxo(rules[selected][movement].origem)}
+                        {badgeRegraFluxo(rules[selected][movement].origem, "origem")}
                       </button>
                     )}
                   </td>
@@ -8017,9 +8640,7 @@ function ProfilesPanel({
               )}
             </div>
             )}
-            {editor.movement === "Abastecimento" &&
-              editor.side === "destino" &&
-              draft.alvosTipo !== "BLOQUEIO" && (
+            {draft.alvosTipo !== "BLOQUEIO" && (
               <div className="approval-block">
                 <label className={`scope-option ${draft.exigeLeitor ? "selected" : ""}`}>
                   <input
@@ -8032,9 +8653,11 @@ function ProfilesPanel({
                   <div>
                     <strong>Exigir leitor</strong>
                     <span>
-                      O recebimento deste perfil exige a leitura do brinco eletrônico pelo leitor de
-                      código de barras — a entrada manual fica desabilitada na tela de Recebimento do
-                      perfil (RN-012).
+                      {editor.movement === "Venda" && editor.side === "origem"
+                        ? "Redundante neste lançamento: a venda já exige a leitura individual de cada brinco (RN-009). O checkbox fica disponível por uniformidade da matriz (RN-012) — marcá-lo não muda a operação."
+                        : editor.side === "origem"
+                          ? "A declaração do envio deste perfil exige a leitura do brinco eletrônico — a entrada manual fica desabilitada na declaração (tela Enviar brincos e telas dedicadas de envio) (RN-012)."
+                          : "O recebimento deste perfil exige a leitura do brinco eletrônico pelo leitor de código de barras — a entrada manual fica desabilitada na tela de Recebimento do perfil (RN-012)."}
                     </span>
                   </div>
                 </label>
@@ -9622,7 +10245,7 @@ function HabilitacaoNovoPage({
                             <Badge tone="neutral">Não aplicável</Badge>
                           </span>
                         ) : (
-                          badgeRegraFluxo(regrasPerfil[movement].destino)
+                          badgeRegraFluxo(regrasPerfil[movement].destino, "destino")
                         )}
                       </td>
                       <td>
@@ -9634,7 +10257,7 @@ function HabilitacaoNovoPage({
                             <Badge tone="neutral">Não aplicável</Badge>
                           </span>
                         ) : (
-                          badgeRegraFluxo(regrasPerfil[movement].origem)
+                          badgeRegraFluxo(regrasPerfil[movement].origem, "origem")
                         )}
                       </td>
                     </tr>
@@ -15134,8 +15757,19 @@ function TransferModal({ close, finish }: { close: () => void; finish: (m: strin
   );
 }
 
-function LossModal({ close, finish }: { close: () => void; finish: (m: string) => void }) {
+function LossModal({
+  close,
+  finish,
+  exigeLeitor,
+}: {
+  close: () => void;
+  finish: (m: string) => void;
+  exigeLeitor?: boolean;
+}) {
   const [reason, setReason] = useState("");
+  // Flag ORIGEM da matriz (CR-033): os modais existentes também honram a regra — o registro
+  // só confirma depois da leitura pelo leitor (simulada na demo); entrada manual não basta.
+  const [lido, setLido] = useState(false);
   return (
     <ModalShell
       title="Registrar perda"
@@ -15152,6 +15786,25 @@ function LossModal({ close, finish }: { close: () => void; finish: (m: string) =
             </span>
           </div>
         </div>
+        {exigeLeitor && (
+          <>
+            <div className="info-note" style={{ borderColor: "#8b6ce0" }}>
+              <Icon name="scan" size={16} />
+              <span>
+                <Badge tone="purple">Leitor exigido pela matriz</Badge> A célula Enviar do seu
+                perfil (Perda · Enviar) exige a leitura do brinco eletrônico — a leitura do leitor
+                (HID) deve cobrir os brincos antes da confirmação; use{" "}
+                <strong>Simular leitura</strong> para demonstrar (RN-012).
+              </span>
+            </div>
+            <div className="envio-status" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <Badge tone={lido ? "green" : "yellow"}>{lido ? "Leitura recebida" : "Aguardando o leitor…"}</Badge>
+              <button className="btn secondary" onClick={() => setLido(true)}>
+                <Icon name="scan" size={14} /> Simular leitura
+              </button>
+            </div>
+          </>
+        )}
         <label className="field">
           <span>Justificativa obrigatória</span>
           <textarea
@@ -15169,7 +15822,7 @@ function LossModal({ close, finish }: { close: () => void; finish: (m: string) =
         </button>
         <button
           className="btn danger"
-          disabled={!reason.trim()}
+          disabled={!reason.trim() || (exigeLeitor === true && !lido)}
           onClick={() => finish("Perda registrada com justificativa na trilha de auditoria.")}
         >
           Confirmar registro de perda
@@ -15232,7 +15885,18 @@ function SaleConfirmModal({
   );
 }
 
-function ReverseModal({ close, finish }: { close: () => void; finish: () => void }) {
+function ReverseModal({
+  close,
+  finish,
+  exigeLeitor,
+}: {
+  close: () => void;
+  finish: () => void;
+  exigeLeitor?: boolean;
+}) {
+  // Flag ORIGEM da matriz (CR-033): a devolução declarada num perfil com a célula Enviar
+  // sinalizada só confirma pela leitura do leitor (simulada na demo)
+  const [lido, setLido] = useState(false);
   return (
     <ModalShell
       title="Devolver lançamento"
@@ -15245,6 +15909,25 @@ function ReverseModal({ close, finish }: { close: () => void; finish: () => void
           <strong>#LAN-2025-1841 · Venda</strong>
           <small>12 brincos · João Pedro Fagundes</small>
         </div>
+        {exigeLeitor && (
+          <>
+            <div className="info-note" style={{ borderColor: "#8b6ce0" }}>
+              <Icon name="scan" size={16} />
+              <span>
+                <Badge tone="purple">Leitor exigido pela matriz</Badge> A célula Enviar do seu
+                perfil (Devolução · Enviar) exige a leitura do brinco eletrônico — a leitura deve
+                cobrir os brincos a devolver antes da confirmação; use{" "}
+                <strong>Simular leitura</strong> para demonstrar (RN-012).
+              </span>
+            </div>
+            <div className="envio-status" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <Badge tone={lido ? "green" : "yellow"}>{lido ? "Leitura recebida" : "Aguardando o leitor…"}</Badge>
+              <button className="btn secondary" onClick={() => setLido(true)}>
+                <Icon name="scan" size={14} /> Simular leitura
+              </button>
+            </div>
+          </>
+        )}
         <div className="success-banner">
           <Icon name="check" />
           <div>
@@ -15261,7 +15944,7 @@ function ReverseModal({ close, finish }: { close: () => void; finish: () => void
         <button className="btn secondary" onClick={close}>
           Cancelar
         </button>
-        <button className="btn primary" onClick={finish}>
+        <button className="btn primary" disabled={exigeLeitor === true && !lido} onClick={finish}>
           Confirmar devolução
         </button>
       </div>
