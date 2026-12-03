@@ -4842,11 +4842,6 @@ function EnviarBrincosPage({
         <div className="panel-head">
           <div>
             <h2>Enviar brincos</h2>
-            <p>
-              Lançamentos de saída da sua custódia ({labelPerfil(perfil)}) — os tipos disponíveis
-              derivam da matriz (ORIGEM ≠ Bloqueio, RN-033) e os destinos, da interseção dos
-              escopos. Editou a matriz, esta tela muda na hora (efeito prospectivo — RN-029).
-            </p>
           </div>
           <div className="enviar-head-acoes">
             <button
@@ -4857,7 +4852,6 @@ function EnviarBrincosPage({
             >
               <Icon name="history" size={13} /> Novo envio
             </button>
-            <span className="head-badge">{tiposVisiveis.length} tipos disponíveis</span>
           </div>
         </div>
         {tiposVisiveis.length === 0 ? (
@@ -5181,15 +5175,6 @@ function EnviarBrincosPage({
             )}
           </div>
         )}
-        <div className="audit-note">
-          <Icon name="alert" />
-          <span>
-            Esta tela é o padrão para tipos novos criados na matriz — os fluxos dedicados (Venda,
-            Transferência do produtor) continuam disponíveis e a regra da matriz vale neles
-            também. A fábrica declara o envio dela pela fila de pedidos (ENVIO_FABRICA — fora da
-            matriz, CR-013).
-          </span>
-        </div>
       </section>
 
       {/* Floating navigation — barra fixa Voltar/Continuar/Concluir (espelho do
