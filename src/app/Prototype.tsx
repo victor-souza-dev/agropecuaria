@@ -32,7 +32,7 @@ type Modal = null | {
   id?: number;
 };
 
-// RN-023/RN-030 — Central de Pendências (modelo conceitual): pendência = movimentação
+// RN-023/RN-030 — Central de Pendências (modelo conceitual): pendência = lançamento
 // declarada aguardando decisão; o DECISOR vem da célula da matriz (aprovador SEAPI ou
 // DESTINO); estados: ABERTA/APROVADA/RECUSADA/TÁCITA (aceite tácito)/CANCELADA
 type Pendencia = {
@@ -66,7 +66,7 @@ function pendenciasSeed(): Pendencia[] {
       data: "02/12/2026",
       situacao: "ABERTA",
     },
-    // ABERTA — decisor SEAPI... para movimento da matriz: a perda da loja sob aprovação
+    // ABERTA — decisor SEAPI... para lançamento da matriz: a perda da loja sob aprovação
     {
       id: 2,
       movimento: "Perda",
@@ -77,7 +77,7 @@ function pendenciasSeed(): Pendencia[] {
       data: "27/11/2026",
       situacao: "ABERTA",
     },
-    // ACEITE AUTOMÁTICO — movimentação sem exigência de aprovação pela matriz
+    // ACEITE AUTOMÁTICO — lançamento sem exigência de aprovação pela matriz
     {
       id: 3,
       movimento: "Transferência",
@@ -87,7 +87,7 @@ function pendenciasSeed(): Pendencia[] {
       qtd: 20,
       data: "28/11/2026",
       situacao: "TACITA",
-      motivo: "Movimentação sem exigência de aprovação — aceite automático pelo sistema",
+      motivo: "Lançamento sem exigência de aprovação — aceite automático pelo sistema",
     },
     // RECUSADA — o credenciado recusou a compra da loja (CR-026: credenciado compra)
     {
@@ -134,7 +134,7 @@ function pendenciasSeed(): Pendencia[] {
       data: "26/11/2026",
       situacao: "APROVADA",
     },
-    // CANCELADA — o próprio solicitante cancelou (Animal Identificado aguardando SEAPI — RN-007: movimento exclusivo do estoque SDA)
+    // CANCELADA — o próprio solicitante cancelou (Animal Identificado aguardando SEAPI — RN-007: lançamento exclusivo do estoque SDA)
     {
       id: 8,
       movimento: "Animal Identificado",
@@ -531,7 +531,7 @@ function pedidosSdaSeed(): PedidoSda[] {
       tipoBrinco: "SISBOV",
       situacao: "ENVIADO",
       data: "15/06/2025",
-      mov: "#MOV-2025-1847",
+      mov: "#LAN-2025-1847",
       fila: "pedido",
       aprovador: "SEAPI",
       origem: "ATOR",
@@ -547,7 +547,7 @@ function pedidosSdaSeed(): PedidoSda[] {
       tipoBrinco: "INTERNACIONAL",
       situacao: "CONCLUIDO",
       data: "14/06/2025",
-      mov: "#MOV-2025-1842",
+      mov: "#LAN-2025-1842",
       fila: "pedido",
       aprovador: "SEAPI",
       origem: "ATOR",
@@ -629,7 +629,7 @@ const AUDITORIA_SEED: AuditoriaMatrizRow[] = [
 // Catálogo inicial de perfis de estocador — fonte única para a tela de regras e os filtros do dashboard
 const PERFIS_INICIAIS: PerfilCatalogo[] = [
   { code: "LOJA_AGROPECUARIA", desc: "Varejo do agro: vende brincos ao produtor rural no balcão, com leitura do código no ato da venda", holders: 2 },
-  { code: "CREDENCIADO", desc: "Estocador credenciado pela SEAPI: mantém estoque próprio e movimenta brincos com os demais titulares da cadeia", holders: 2 },
+  { code: "CREDENCIADO", desc: "Estocador credenciado pela SEAPI: mantém estoque próprio e registra lançamentos com os demais titulares da cadeia", holders: 2 },
   { code: "PREFEITURA", desc: "Estoque público municipal: brincos para programas e demandas do município", holders: 1 },
   { code: "COOPERATIVA_LEITE", desc: "Integradora de cooperativa de leite: centraliza brincos para os produtores associados da bacia leiteira", holders: 1 },
   { code: "INSPETORIA", desc: "Unidade da Defesa Agropecuária no município-sede: serviço veterinário oficial com estoque próprio", holders: 0 },
@@ -659,7 +659,7 @@ const nav: Record<Role, { id: Page; label: string; icon: string }[]> = {
   seapi: [
     { id: "estoque", label: "Estoque", icon: "box" },
     { id: "recebimento", label: "Recebimento", icon: "scan" },
-    { id: "historico", label: "Movimentações", icon: "history" },
+    { id: "historico", label: "Lançamentos", icon: "history" },
     { id: "pedidos-sda", label: "Aprovações", icon: "request" },
     { id: "habilitacao", label: "Gestão de estocadores", icon: "users" },
     { id: "numeracao", label: "Gestão de numeração", icon: "hash" },
@@ -670,33 +670,33 @@ const nav: Record<Role, { id: Page; label: string; icon: string }[]> = {
     { id: "estoque", label: "Meu estoque", icon: "box" },
     { id: "recebimento", label: "Recebimento", icon: "scan" },
     { id: "venda", label: "Venda de Brincos", icon: "sale" },
-    { id: "historico", label: "Movimentações", icon: "history" },
+    { id: "historico", label: "Lançamentos", icon: "history" },
     { id: "solicitar", label: "Solicitar brincos", icon: "request" },
   ],
   pf: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
     { id: "recebimento", label: "Recebimento", icon: "scan" },
-    { id: "historico", label: "Movimentações", icon: "history" },
+    { id: "historico", label: "Lançamentos", icon: "history" },
   ],
   prefeitura: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
     { id: "recebimento", label: "Recebimento", icon: "scan" },
-    { id: "historico", label: "Movimentações", icon: "history" },
+    { id: "historico", label: "Lançamentos", icon: "history" },
   ],
   cooperativa: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
     { id: "recebimento", label: "Recebimento", icon: "scan" },
-    { id: "historico", label: "Movimentações", icon: "history" },
+    { id: "historico", label: "Lançamentos", icon: "history" },
   ],
   ida: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
     { id: "recebimento", label: "Recebimento", icon: "scan" },
-    { id: "historico", label: "Movimentações", icon: "history" },
+    { id: "historico", label: "Lançamentos", icon: "history" },
   ],
   posto: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
     { id: "recebimento", label: "Recebimento", icon: "scan" },
-    { id: "historico", label: "Movimentações", icon: "history" },
+    { id: "historico", label: "Lançamentos", icon: "history" },
   ],
   fabrica: [
     { id: "pedidos", label: "Fila de pedidos", icon: "factory" },
@@ -706,7 +706,7 @@ const nav: Record<Role, { id: Page; label: string; icon: string }[]> = {
   produtor: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
     { id: "transferir", label: "Transferir brincos", icon: "transfer" },
-    { id: "historico", label: "Movimentações", icon: "history" },
+    { id: "historico", label: "Lançamentos", icon: "history" },
   ],
 };
 
@@ -746,7 +746,7 @@ const pageMeta: Record<Page, [string, string]> = {
   ],
   venda: ["Venda ao produtor", "Leia cada brinco individualmente para transferir a custódia."],
   historico: [
-    "Histórico de movimentações",
+    "Histórico de lançamentos",
     "Rastreabilidade completa das entradas e saídas de brincos.",
   ],
   habilitacao: [
@@ -755,7 +755,7 @@ const pageMeta: Record<Page, [string, string]> = {
   ],
   "pedidos-sda": [
     "Aprovações da SEAPI",
-    "Pedidos de brincos e movimentações com aprovação aguardando decisão — aprovar executa a movimentação; recusar registra o motivo.",
+    "Pedidos de brincos e lançamentos com aprovação aguardando decisão — aprovar executa o lançamento; recusar registra o motivo.",
   ],
   "pedidos-sda-novo": [
     "Novo pedido de brincos",
@@ -1194,7 +1194,7 @@ const initialMoves = [
     state: "Concluído",
     used: false,
     items: "076210077200366 a 076210077200370",
-    link: "#MOV-2025-1791",
+    link: "#LAN-2025-1791",
   },
   {
     id: 1808,
@@ -1663,7 +1663,7 @@ export default function Prototype() {
   const isAutomacoesAuditoriaPage =
     page === "automacoes" && pathSegments.length === 3 && pathSegments[2] === "auditoria";
   const headingTitle = isMovementItemsPage
-    ? "Itens da movimentação"
+    ? "Itens do lançamento"
     : isTagDetailPage
       ? "Detalhes do brinco"
       : isRequestDetailPage
@@ -1904,7 +1904,7 @@ export default function Prototype() {
                 Início <span>/</span>
                 {isMovementItemsPage ? (
                   <>
-                    <Link to={`/${role}/historico`}>Movimentações</Link>
+                    <Link to={`/${role}/historico`}>Lançamentos</Link>
                     <span>/</span> Itens
                   </>
                 ) : isPedidoSdaDetailPage ? (
@@ -2092,11 +2092,11 @@ export default function Prototype() {
                 state: "Concluído",
                 used: false,
                 items: "076210077200381 a 076210077200392",
-                link: "#MOV-2025-1841",
+                link: "#LAN-2025-1841",
               },
               ...prev,
             ]);
-            finishMovement("Devolução registrada e vinculada ao movimento original.");
+            finishMovement("Devolução registrada e vinculada ao lançamento original.");
           }}
         />
       )}
@@ -2354,7 +2354,7 @@ export function MovementItemsPage() {
           <div>
             <Icon name="alert" size={27} />
           </div>
-          <strong>Movimentação não encontrada</strong>
+          <strong>Lançamento não encontrado</strong>
           <span>O registro informado não existe ou não está disponível para este perfil.</span>
           <Link className="btn secondary" to={`/${context.role}/historico`}>
             Voltar ao histórico
@@ -2402,13 +2402,13 @@ export function MovementItemsPage() {
         <Link className="back-link" to={`/${context.role}/historico`}>
           <span>←</span> Voltar ao histórico
         </Link>
-        <span>Movimentação auditável · somente leitura</span>
+        <span>Lançamento auditável · somente leitura</span>
       </div>
 
       <section className="movement-overview">
         <article className="movement-primary">
-          <span>MOVIMENTAÇÃO</span>
-          <strong>#MOV-2025-{movement.id}</strong>
+          <span>LANÇAMENTO</span>
+          <strong>#LAN-2025-{movement.id}</strong>
           <Badge
             tone={
               movement.type === "Perda"
@@ -2450,7 +2450,7 @@ export function MovementItemsPage() {
         <div className="panel-head">
           <div>
             <h2>Brincos vinculados</h2>
-            <p>Relação individual dos itens que compõem a movimentação.</p>
+            <p>Relação individual dos itens que compõem o lançamento.</p>
           </div>
           <div className="movement-read">
             <Icon name="scan" size={17} />
@@ -2567,7 +2567,7 @@ export function MovementItemsPage() {
   );
 }
 
-// Página dedicada de detalhes da movimentação — padrão dos detalhes (hero + painéis)
+// Página dedicada de detalhes do lançamento — padrão dos detalhes (hero + painéis)
 export function MovementDetailPage() {
   const { movementId } = useParams();
   const context = useOutletContext<PrototypeContext>();
@@ -2581,10 +2581,10 @@ export function MovementDetailPage() {
           <div>
             <Icon name="alert" size={27} />
           </div>
-          <strong>Movimentação não encontrada</strong>
+          <strong>Lançamento não encontrado</strong>
           <span>O registro informado não existe ou não está disponível para este perfil.</span>
           <Link className="btn secondary" to={`/${context.role}/historico`}>
-            Voltar às movimentações
+            Voltar aos lançamentos
           </Link>
         </div>
       </section>
@@ -2597,13 +2597,13 @@ export function MovementDetailPage() {
         <Link
           className="tag-back-link"
           to={`/${role}/historico`}
-          aria-label="Voltar às movimentações"
+          aria-label="Voltar aos lançamentos"
         >
           ←
         </Link>
         <div className="tag-detail-hero-copy">
           <div>
-            <h1>Movimentação #MOV-2025-{movement.id}</h1>
+            <h1>Lançamento #LAN-2025-{movement.id}</h1>
             <Badge
               tone={
                 movement.type === "Perda"
@@ -2624,7 +2624,7 @@ export function MovementDetailPage() {
           </p>
         </div>
         <Link className="btn secondary" to={`/${role}/historico/${movement.id}/auditoria`}>
-          <Icon name="history" size={15} /> Auditoria da movimentação
+          <Icon name="history" size={15} /> Auditoria do lançamento
         </Link>
       </div>
 
@@ -2632,7 +2632,7 @@ export function MovementDetailPage() {
         <section className="panel tag-info-panel custody-panel">
           <div className="panel-head">
             <div>
-              <h2>Dados da movimentação</h2>
+              <h2>Dados do lançamento</h2>
               <p>Informações completas do registro</p>
             </div>
             <div className="stat-icon blue">
@@ -2642,7 +2642,7 @@ export function MovementDetailPage() {
           <div className="tag-detail-list">
             <dl>
               <div>
-                <dt>Tipo de movimento</dt>
+                <dt>Tipo de lançamento</dt>
                 <dd>{movement.type}</dd>
               </div>
               <div>
@@ -2702,7 +2702,7 @@ export function MovementDetailPage() {
                 </dd>
               </div>
               <div>
-                <dt>Movimento vinculado</dt>
+                <dt>Lançamento vinculado</dt>
                 <dd>{movement.link ?? "—"}</dd>
               </div>
             </dl>
@@ -2713,7 +2713,7 @@ export function MovementDetailPage() {
   );
 }
 
-// Página dedicada de auditoria da movimentação — rastro derivado do registro
+// Página dedicada de auditoria do lançamento — rastro derivado do registro
 export function AuditoriaMovimentacaoPage() {
   const { movementId } = useParams();
   const context = useOutletContext<PrototypeContext>();
@@ -2724,7 +2724,7 @@ export function AuditoriaMovimentacaoPage() {
     auditoria.push({
       quando: `${movement.date} ${movement.time}`,
       usuario: "sistema",
-      evento: "Movimentação registrada",
+      evento: "Lançamento registrado",
       detalhe: `${movement.type} · ${movement.qty.toLocaleString("pt-BR")} brincos · leitura de barras realizada`,
     });
     auditoria.push({
@@ -2745,7 +2745,7 @@ export function AuditoriaMovimentacaoPage() {
       auditoria.push({
         quando: "—",
         usuario: "sistema",
-        evento: "Vinculada ao movimento original",
+        evento: "Vinculado ao lançamento original",
         detalhe: `${movement.link} · Venda original`,
       });
     }
@@ -2758,23 +2758,23 @@ export function AuditoriaMovimentacaoPage() {
   return (
     <div className="page-container">
       <section className="header">
-        <h3>Auditoria da movimentação</h3>
+        <h3>Auditoria do lançamento</h3>
         <div className="header-actions">
           <Link className="btn secondary voltar-pill" to={`/${role}/historico/${movementId ?? ""}`}>
-            ← Voltar à movimentação
+            ← Voltar ao lançamento
           </Link>
         </div>
       </section>
       <div className="dash-note">
         <span>
           {movement
-            ? `Rastro do registro #MOV-2025-${movement.id} — derivado do próprio registro e dos vínculos de custódia. O rastro é imutável e acompanha o ciclo de vida da movimentação.`
-            : "Movimentação não localizada — volte ao histórico."}
+            ? `Rastro do registro #LAN-2025-${movement.id} — derivado do próprio registro e dos vínculos de custódia. O rastro é imutável e acompanha o ciclo de vida do lançamento.`
+            : "Lançamento não localizado — volte ao histórico."}
         </span>
       </div>
       <BlocoAuditoria
         registros={auditoria}
-        titulo={movement ? `#MOV-2025-${movement.id}` : "Sem movimentação"}
+        titulo={movement ? `#LAN-2025-${movement.id}` : "Sem lançamento"}
         subtitulo="Do evento mais recente para o mais antigo"
       />
     </div>
@@ -2953,7 +2953,7 @@ export function TagDetailPage() {
               <strong>Recebido pela Agropecuária Pampa Sul</strong>
               <p>Faixa conferida por leitura dos dois códigos da caixa.</p>
               <Link to={`/${context.role}/historico/1847/itens`}>
-                #MOV-2025-1847 · Ver movimentação
+                #LAN-2025-1847 · Ver lançamento
               </Link>
             </div>
             <Badge tone="green">Custódia atual</Badge>
@@ -3899,7 +3899,7 @@ function EstoqueTitularPage({ role, nome }: { role: Role; nome: string }) {
           <div>
             <strong>Titular ainda operando pelo Portal Antigo · somente consulta aqui</strong>
             <span>
-              O estoque dele é o mesmo registro do novo (estado único). As movimentações de
+              O estoque dele é o mesmo registro do novo (estado único). Os lançamentos de
               brincos do titular continuam no portal até a ligação — quando a SEAPI ativa o
               acesso dele aqui.
             </span>
@@ -4554,7 +4554,7 @@ function ReceivingPage({
     addBox(startCode, code);
   }
 
-  // Estado de bloqueio pela matriz (RN-033: movimento ausente do acesso, não desabilitado) —
+  // Estado de bloqueio pela matriz (RN-033: lançamento ausente do acesso, não desabilitado) —
   // a SEAPI reabre editando a célula; o efeito é prospectivo, a tela muda na hora
   if (recebimentoBloqueado) {
     return (
@@ -4573,7 +4573,7 @@ function ReceivingPage({
           <span>
             A célula de Recebimento (Abastecimento · Receber) do perfil{" "}
             <strong>{labelPerfil(perfil)}</strong> está em <Badge tone="red">Bloqueio</Badge> — o
-            movimento fica ausente do acesso (RN-033). A SEAPI pode reabrir editando a matriz em
+            lançamento fica ausente do acesso (RN-033). A SEAPI pode reabrir editando a matriz em
             Perfis e regras de fluxo; o efeito é prospectivo.
           </span>
         </div>
@@ -5614,7 +5614,7 @@ function HistoryPage({
   return (
     <div className="page-container">
       <section className="header">
-        <h3>Movimentações de custódia</h3>
+        <h3>Lançamentos de custódia</h3>
       </section>
       {role !== "seapi" && (
         <div className="dash-tabs" style={{ marginBottom: 14 }}>
@@ -5622,7 +5622,7 @@ function HistoryPage({
             className={`dash-tab ${abaMov === "movimentos" ? "active" : ""}`}
             onClick={() => setAbaMov("movimentos")}
           >
-            Movimentações
+            Lançamentos
           </button>
           <button
             className={`dash-tab ${abaMov === "pendencias" ? "active" : ""}`}
@@ -5636,7 +5636,7 @@ function HistoryPage({
         <section className="panel dash-mt" style={{ borderColor: "#eba539" }}>
           <div className="panel-head">
             <div>
-              <h2>Movimentações pendentes de decisão</h2>
+              <h2>Lançamentos pendentes de decisão</h2>
             </div>
             <Badge tone="yellow">{minhasPendencias.length} pendências</Badge>
           </div>
@@ -5650,7 +5650,7 @@ function HistoryPage({
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Movimento</th>
+                  <th>Lançamento</th>
                   <th>Contraparte</th>
                   <th>Qtd</th>
                   <th>Data</th>
@@ -5691,7 +5691,7 @@ function HistoryPage({
                                   notify(
                                     p.aprovador === "DESTINO"
                                       ? "Aceite registrado — a custódia passou para o seu estoque."
-                                      : "Movimentação aprovada — executada com a custódia movida.",
+                                      : "Lançamento aprovado — executado com a custódia movida.",
                                   );
                                 }}
                               >
@@ -5734,7 +5734,7 @@ function HistoryPage({
                 <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
               </svg>
               <input
-                placeholder="Buscar por origem, destino, movimento ou numeração..."
+                placeholder="Buscar por origem, destino, lançamento ou numeração..."
                 value={buscaMov}
                 onChange={(e) => setBuscaMov(e.target.value)}
               />
@@ -5750,7 +5750,7 @@ function HistoryPage({
             <div
               className="filter-field period-field"
               ref={periodoRef}
-              title="Filtrar movimentações deste período (formato MM/yyyy)"
+              title="Filtrar lançamentos deste período (formato MM/yyyy)"
             >
               <span className="period-label">Período</span>
               <div className="period-input-wrap" ref={deRef}>
@@ -5892,7 +5892,7 @@ function HistoryPage({
               <tr>
                 <td colSpan={7}>
                   <span className="aging-note" style={{ display: "block", padding: "12px 16px" }}>
-                    Nenhuma movimentação para o recorte selecionado — ajuste os filtros ou limpe a busca.
+                    Nenhum lançamento para o recorte selecionado — ajuste os filtros ou limpe a busca.
                   </span>
                 </td>
               </tr>
@@ -5934,7 +5934,7 @@ function HistoryPage({
                         <button
                           className="text-btn"
                           disabled={m.used}
-                          title={m.used ? "Brinco já aplicado — requer estorno da SEAPI" : "Devolver movimento"}
+                          title={m.used ? "Brinco já aplicado — requer estorno da SEAPI" : "Devolver lançamento"}
                           onClick={() => onModal({ type: "devolver", id: m.id })}
                         >
                           Devolver
@@ -5948,7 +5948,7 @@ function HistoryPage({
                           Estornar
                         </button>
                       )}
-                      <Link className="icon-btn" to={`/${role}/historico/${m.id}`} aria-label="Abrir detalhes da movimentação">
+                      <Link className="icon-btn" to={`/${role}/historico/${m.id}`} aria-label="Abrir detalhes do lançamento">
                         <Icon name="eye" size={16} />
                       </Link>
                     </div>
@@ -5959,7 +5959,7 @@ function HistoryPage({
         </table>
       </div>
       <div className="panel-foot">
-        <span>Exibindo {rows.length} de {moves.length} movimentações</span>
+        <span>Exibindo {rows.length} de {moves.length} lançamentos</span>
         <div className="pagination">
           <button disabled>‹</button>
           <button className="current">1</button>
@@ -6287,12 +6287,12 @@ function perfilRulesSeed(): Record<string, Record<string, { origem: RegraFluxo; 
 }
 
 // Semântica da matriz (RN-012): "Não aplicável" SÓ para impossibilidade conceitual — a natureza do
-// movimento não tem destinatário. Todo o resto é política de negócio: configurável pela SEAPI,
+// lançamento não tem destinatário. Todo o resto é política de negócio: configurável pela SEAPI,
 // com o seed restritivo como ponto de partida editável (governança da matriz).
 function celulaNaoAplicavel(perfil: string, movement: string, side: "origem" | "destino"): string | null {
   // PERDA / ANIMAL IDENTIFICADO não têm destinatário — é uma saída na posse do titular; não existe "receber"
   if ((movement === "Perda" || movement === "Animal Identificado") && side === "destino")
-    return "Não tem destinatário — o movimento é uma saída na posse do titular. Não existe \"receber\".";
+    return "Não tem destinatário — o lançamento é uma saída na posse do titular. Não existe \"receber\".";
   return null;
 }
 
@@ -6352,13 +6352,13 @@ function badgeRegraFluxo(regra: RegraFluxo) {
   return <span className="badge-combo">{partes}</span>;
 }
 
-// Definições de negócio dos movimentos — exibidas no tooltip "i" da matriz de regras.
+// Definições de negócio dos lançamentos — exibidas no tooltip "i" da matriz de regras.
 // Mapeamento código (enum TP_MOVIMENTACAO) → rótulo: RECEBIMENTO → "Abastecimento"; ANIMAL_IDENTIFICADO → "Animal Identificado" (renomeado); demais mantêm o nome.
 const movimentoDesc: Record<string, string> = {
   Abastecimento:
     "Brincos novos entrando no estoque: a entrada que dá início à custódia de cada brinco no sistema. Quem recebe confirma com a leitura do código de barras — nenhum brinco entra no sistema por outro caminho.",
   Venda:
-    "Movimento comercial de brincos: quem compra assume a custódia no ato — a leitura do código de barras conclui a venda e o crédito é imediato, sem espera. A venda é definitiva: o comprador pode recusar ali mesmo e, depois, o brinco só volta por devolução.",
+    "Lançamento comercial de brincos: quem compra assume a custódia no ato — a leitura do código de barras conclui a venda e o crédito é imediato, sem espera. A venda é definitiva: o comprador pode recusar ali mesmo e, depois, o brinco só volta por devolução.",
   Transferência:
     "O brinco muda de custódia entre dois estocadores, sem ser por venda: sai do estoque de quem envia e entra no de quem recebe, com leitura do código de barras dos dois lados.",
   Devolução:
@@ -6368,7 +6368,7 @@ const movimentoDesc: Record<string, string> = {
   "Animal Identificado":
     "O próprio titular consome o brinco — uso interno, amostra ou descarte administrativo. Sai do estoque sem destino a ninguém: não tem destinatário, apenas documentação obrigatória.",
   Estorno:
-    "Correção de erro: desfaz uma movimentação já executada (ex.: transferência registrada por engano) e devolve os brincos à custódia anterior. O rastro completo fica na trilha de auditoria.",
+    "Correção de erro: desfaz um lançamento já executado (ex.: transferência registrada por engano) e devolve os brincos à custódia anterior. O rastro completo fica na trilha de auditoria.",
 };
 
 function InfoTip({ texto }: { texto: string }) {
@@ -6399,7 +6399,7 @@ function InfoTip({ texto }: { texto: string }) {
       <button
         type="button"
         className="info-tip-btn"
-        aria-label="Entender este movimento"
+        aria-label="Entender este lançamento"
         onClick={abrir}
       >
         i
@@ -6674,8 +6674,8 @@ export function EstocadorDetalhePage() {
               <Icon name="alert" size={18} />
               <span>
                 A reversão devolve apenas o <strong>acesso ao Portal Antigo</strong> — a ligação não
-                moveu nenhuma custódia, então não há nada a desfazer. As movimentações feitas no
-                novo <strong>permanecem válidas</strong>: o estoque retomado é o estado de hoje,
+                moveu nenhuma custódia, então não há nada a desfazer. Os lançamentos feitos no
+                novo <strong>permanecem válidos</strong>: o estoque retomado é o estado de hoje,
                 não o do dia da ligação.
               </span>
             </div>
@@ -7645,7 +7645,7 @@ function ProfilesPanel({
       },
     }));
     setEditor(null);
-    notify("Restrição atualizada — efeito prospectivo: movimentos já registrados não são revalidados.");
+    notify("Restrição atualizada — efeito prospectivo: lançamentos já registrados não são revalidados.");
   }
   const selectedProfile = profiles.find((p) => p.code === selected)!;
   return (
@@ -7744,7 +7744,7 @@ function ProfilesPanel({
             className="btn primary"
             onClick={() =>
               notify(
-                "Regras do perfil salvas — efeito prospectivo: movimentos já registrados não são revalidados.",
+                "Regras do perfil salvas — efeito prospectivo: lançamentos já registrados não são revalidados.",
               )
             }
           >
@@ -7755,7 +7755,7 @@ function ProfilesPanel({
           <table className="history-table">
             <thead>
               <tr>
-                <th>Movimento</th>
+                <th>Lançamento</th>
                 <th>Receber</th>
                 <th>Enviar</th>
               </tr>
@@ -7941,7 +7941,7 @@ function ProfilesPanel({
                 />
                 <div>
                   <strong>Bloqueado</strong>
-                  <span>Recusa o movimento neste lado, independentemente do alvo.</span>
+                  <span>Recusa o lançamento neste lado, independentemente do alvo.</span>
                 </div>
               </label>
               <label className={`scope-option ${draft.alvosTipo === "ESCOPO" ? "selected" : ""}`}>
@@ -7954,7 +7954,7 @@ function ProfilesPanel({
                 <div>
                   <strong>Escopo — múltiplos atores</strong>
                   <span>
-                    Permite o movimento somente com os atores selecionados abaixo: perfis e
+                    Permite o lançamento somente com os atores selecionados abaixo: perfis e
                     titulares fixos.
                   </span>
                 </div>
@@ -7995,7 +7995,7 @@ function ProfilesPanel({
                 <div>
                   <strong>Exige aprovação antes de executar</strong>
                   <span>
-                    A movimentação entra na fila de aprovações da SEAPI e o brinco fica reservado
+                    O lançamento entra na fila de aprovações da SEAPI e o brinco fica reservado
                     no estoque do remetente até a decisão. Complementar — combina com Livre ou
                     Escopo.
                   </span>
@@ -8010,7 +8010,7 @@ function ProfilesPanel({
                       setDraft((d) => ({ ...d, aprovador: e.target.value as "SEAPI" | "DESTINO" }))
                     }
                   >
-                    <option value="DESTINO">O próprio destinatário da movimentação</option>
+                    <option value="DESTINO">O próprio destinatário do lançamento</option>
                     <option value="SEAPI">A SEAPI (secretaria)</option>
                   </select>
                 </label>
@@ -8042,8 +8042,8 @@ function ProfilesPanel({
             )}
             <p className="modal-copy">
               A aprovação é <strong>complementar</strong> — combina com Livre ou com Escopo; a
-              exceção é o Bloqueado, que recusa sempre. O movimento aprovado executa com efeito
-              prospectivo: movimentos já registrados não são revalidados.
+              exceção é o Bloqueado, que recusa sempre. O lançamento aprovado executa com efeito
+              prospectivo: lançamentos já registrados não são revalidados.
             </p>
           </div>
           <div className="modal-actions">
@@ -8146,13 +8146,13 @@ function AuditoriaRegrasPage({
       <div className="dash-note">
         <span>
           Cada edição de restrição da matriz registra um rastro imutável: quem alterou, quando,
-          qual célula e o que mudou. O efeito é sempre prospectivo — movimentos já registrados
+          qual célula e o que mudou. O efeito é sempre prospectivo — lançamentos já registrados
           não são revalidados. Editar novamente cria um novo registro; nenhum é apagado.
         </span>
       </div>
       <div className="dash-filters">
         <div className="filter-group">
-          <span className="filter-label">Movimento</span>
+          <span className="filter-label">Lançamento</span>
           <div className="chip-set">
             <button
               className={`chip ${movimentoFiltro === "TODOS" ? "active" : ""}`}
@@ -8210,7 +8210,7 @@ function AuditoriaRegrasPage({
         </div>
         {filtrada.length === 0 ? (
           <p className="aging-note" style={{ padding: "0 20px 14px" }}>
-            Nenhuma edição registrada para este recorte — ajuste os filtros de movimento ou perfil.
+            Nenhuma edição registrada para este recorte — ajuste os filtros de lançamento ou perfil.
           </p>
         ) : (
           <table className="history-table">
@@ -9549,7 +9549,7 @@ function HabilitacaoNovoPage({
               <>
                 O titular nasce <strong>habilitado e ligado neste sistema</strong> — não há regime
                 intermediário. As regras de fluxo do perfil selecionado passam a valer a partir do
-                primeiro movimento.
+                primeiro lançamento.
               </>
             )}
           </p>
@@ -9591,7 +9591,7 @@ function HabilitacaoNovoPage({
       {verRegras && (
         <ModalShell
           title="Regras de fluxo do perfil"
-          subtitle={`${labelPerfil(perfil)} — em vigor a partir do primeiro movimento`}
+          subtitle={`${labelPerfil(perfil)} — em vigor a partir do primeiro lançamento`}
           onClose={() => setVerRegras(false)}
         >
           <div className="modal-body">
@@ -9599,7 +9599,7 @@ function HabilitacaoNovoPage({
               <table className="history-table">
                 <thead>
                   <tr>
-                    <th>Movimento</th>
+                    <th>Lançamento</th>
                     <th>Receber</th>
                     <th>Enviar</th>
                   </tr>
@@ -9693,10 +9693,10 @@ const estocadoresDashDemo = {
     { label: "Mais de 90 dias", value: 21000, color: "#d64545" },
   ],
   perdasPerfil: [
-    { label: "Habilitado", value: 170, taxa: "0,9% do movimento" },
-    { label: "Loja Agropecuária", value: 140, taxa: "1,6% do movimento" },
-    { label: "Prefeitura", value: 45, taxa: "1,4% do movimento" },
-    { label: "Cooperativa de Leite", value: 30, taxa: "1,1% do movimento" },
+    { label: "Habilitado", value: 170, taxa: "0,9% do lançamento" },
+    { label: "Loja Agropecuária", value: 140, taxa: "1,6% do lançamento" },
+    { label: "Prefeitura", value: 45, taxa: "1,4% do lançamento" },
+    { label: "Cooperativa de Leite", value: 30, taxa: "1,1% do lançamento" },
   ],
   devolucoesLoja: [
     { label: "Agropecuária Vale Verde", value: 34 },
@@ -10061,7 +10061,7 @@ function EstocadoresDashboard({
             <section className="panel">
               <div className="panel-head">
                 <div>
-                  <h2>Movimento da fila (4 semanas)</h2>
+                  <h2>Atividade da fila (4 semanas)</h2>
                   <p>Decisões concluídas por semana</p>
                 </div>
               </div>
@@ -10091,7 +10091,7 @@ function EstocadoresDashboard({
           <div className="kpi-grid">
             <div className="kpi-card warn">
               <div className="kpi-value">{fmtBR(escSnap(17))}</div>
-              <div className="kpi-label">Estocadores adormecidos — sem movimento há 60+ dias</div>
+              <div className="kpi-label">Estocadores adormecidos — sem lançamento há 60+ dias</div>
             </div>
             <div className="kpi-card bad">
               <div className="kpi-value">{fmtBR(escSnap(3))}</div>
@@ -10120,7 +10120,7 @@ function EstocadoresDashboard({
               <div className="panel-head">
                 <div>
                   <h2>Envelhecimento do estoque</h2>
-                  <p>Brincos por tempo sem movimentação</p>
+                  <p>Brincos por tempo sem lançamento</p>
                 </div>
               </div>
               <SituacaoDonut
@@ -10138,7 +10138,7 @@ function EstocadoresDashboard({
               <div className="panel-head">
                 <div>
                   <h2>Perdas por perfil ({periodoSel.nome})</h2>
-                  <p>Brincos declarados perdidos e taxa sobre o movimento</p>
+                  <p>Brincos declarados perdidos e taxa sobre o lançamento</p>
                 </div>
               </div>
               {barras(
@@ -10312,7 +10312,7 @@ function EstocadoresDashboard({
           )}
           <p className="aging-note">
             O rastro é imutável: editar a regra novamente cria um novo registro — nunca apaga o
-            anterior. Edição tem efeito prospectivo: movimentos já registrados não são revalidados.
+            anterior. Edição tem efeito prospectivo: lançamentos já registrados não são revalidados.
           </p>
         </section>
       )}
@@ -13027,7 +13027,7 @@ function PedidosSdaPage({
     if (situacaoFiltro === "Concluído" && p.situacao !== "CONCLUIDO") return false;
     if (situacaoFiltro === "Recusado" && p.situacao !== "RECUSADO") return false;
     if (filaFiltro === "Pedidos de brincos" && p.fila !== "pedido") return false;
-    if (filaFiltro === "Movimentações" && p.fila !== "movimentacao") return false;
+    if (filaFiltro === "Lançamentos" && p.fila !== "movimentacao") return false;
     if (aprovadorFiltro === "SEAPI" && p.aprovador !== "SEAPI") return false;
     if (aprovadorFiltro === "Destinatário" && p.aprovador !== "DESTINO") return false;
     if (municipioFiltro !== "Todos os municípios" && p.municipio !== municipioFiltro) return false;
@@ -13095,7 +13095,7 @@ function PedidosSdaPage({
     setPedidos((current) =>
       current.map((item) =>
         item.id === atending.id
-          ? { ...item, situacao: "ENVIADO", mov: `#MOV-2025-18${50 + item.id}` }
+          ? { ...item, situacao: "ENVIADO", mov: `#LAN-2025-18${50 + item.id}` }
           : item,
       ),
     );
@@ -13216,7 +13216,7 @@ function PedidosSdaPage({
                 <select className="filter-field" value={filaFiltro} onChange={(e) => setFilaFiltro(e.target.value)}>
                   <option>Todas as filas</option>
                   <option>Pedidos de brincos</option>
-                  <option>Movimentações</option>
+                  <option>Lançamentos</option>
                 </select>
                 <select className="filter-field" value={aprovadorFiltro} onChange={(e) => setAprovadorFiltro(e.target.value)}>
                   <option>Todos os aprovadores</option>
@@ -13294,7 +13294,7 @@ function PedidosSdaPage({
                                 setPedidos((prev) =>
                                   prev.map((x) =>
                                     x.id === p.id
-                                      ? { ...x, situacao: "CONCLUIDO", mov: `#MOV-2025-${1850 + p.id}` }
+                                      ? { ...x, situacao: "CONCLUIDO", mov: `#LAN-2025-${1850 + p.id}` }
                                       : x,
                                   ),
                                 );
@@ -13553,7 +13553,7 @@ function PedidosSdaPage({
         <ModalShell
           title={
             recusing.fila === "movimentacao"
-              ? `Recusar movimentação de ${recusing.ator}`
+              ? `Recusar lançamento de ${recusing.ator}`
               : `Recusar pedido de ${recusing.ator}`
           }
           subtitle="O motivo é obrigatório e fica registrado na trilha de auditoria."
@@ -14170,7 +14170,7 @@ export function AprovacaoDetalhePage() {
           </div>
           <p>
             {pedido.fila === "movimentacao"
-              ? "Movimentação aguardando aprovação"
+              ? "Lançamento aguardando aprovação"
               : "Pedido ao estoque central"}{" "}
             &middot; {pedido.qtd.toLocaleString("pt-BR")} brincos &middot; {pedido.municipio}
           </p>
@@ -14182,7 +14182,7 @@ export function AprovacaoDetalhePage() {
           <div className="panel-head">
             <div>
               <h2>
-                {pedido.fila === "movimentacao" ? "Dados da movimentação" : "Dados do pedido"}
+                {pedido.fila === "movimentacao" ? "Dados do lançamento" : "Dados do pedido"}
               </h2>
               <p>Quem pediu e o que foi composto</p>
             </div>
@@ -14277,10 +14277,10 @@ export function AprovacaoDetalhePage() {
               )}
               {pedido.mov && (
                 <div>
-                  <dt>Movimento de envio vinculado</dt>
+                  <dt>Lançamento de envio vinculado</dt>
                   <dd>
                     Transferência ESTOQUE SDA → {pedido.ator} — consultável no histórico de
-                    movimentações
+                    lançamentos
                   </dd>
                 </div>
               )}
@@ -15112,7 +15112,7 @@ function TransferModal({ close, finish }: { close: () => void; finish: (m: strin
           <Icon name="alert" />
           <p>
             <strong>Confirme o destinatário</strong>Esta ação transfere a custódia da faixa inteira
-            e gera uma movimentação auditável.
+            e gera um lançamento auditável.
           </p>
         </div>
       </div>
@@ -15235,14 +15235,14 @@ function SaleConfirmModal({
 function ReverseModal({ close, finish }: { close: () => void; finish: () => void }) {
   return (
     <ModalShell
-      title="Devolver movimentação"
-      subtitle="Uma nova movimentação será criada e vinculada à original."
+      title="Devolver lançamento"
+      subtitle="Um novo lançamento será criado e vinculado ao original."
       onClose={close}
     >
       <div className="modal-body">
         <div className="movement-summary">
-          <span>MOVIMENTAÇÃO ORIGINAL</span>
-          <strong>#MOV-2025-1841 · Venda</strong>
+          <span>LANÇAMENTO ORIGINAL</span>
+          <strong>#LAN-2025-1841 · Venda</strong>
           <small>12 brincos · João Pedro Fagundes</small>
         </div>
         <div className="success-banner">
@@ -15273,7 +15273,7 @@ function VoidModal({ close, finish }: { close: () => void; finish: () => void })
   const [reason, setReason] = useState("");
   return (
     <ModalShell
-      title="Estornar movimentação"
+      title="Estornar lançamento"
       subtitle="Ação exclusiva da fiscalização SEAPI."
       onClose={close}
     >
