@@ -705,6 +705,7 @@ const nav: Record<Role, { id: Page; label: string; icon: string }[]> = {
     { id: "historico", label: "Lançamentos", icon: "history" },
   ],
   fabrica: [
+    { id: "estoque", label: "Meu estoque", icon: "box" },
     { id: "pedidos", label: "Fila de pedidos", icon: "factory" },
     { id: "numeracao-solicitada", label: "Solicitar faixa de numeração", icon: "hash" },
     { id: "historico", label: "Lançamentos", icon: "history" },
@@ -2353,6 +2354,17 @@ export function ModulePage({ page }: { page: Page }) {
         />
       );
     case "estoque": {
+      // Fábrica não tem estoque sob custódia (ADR-030 — nunca tem posse): /fabrica/estoque
+      // é o estoque do DOMÍNIO dela — brincos prontos e numeração concedida (read-only).
+      if (context.role === "fabrica") {
+        return (
+          <FabricaEstoquePage
+            role={context.role}
+            faixas={context.faixas}
+            producaoFabrica={context.producaoFabrica}
+          />
+        );
+      }
       const sub = window.location.pathname.split("/").pop();
       if (sub === "estocador") {
         const nome = new URLSearchParams(window.location.search).get("nome") ?? "";
@@ -2557,6 +2569,7 @@ export function ModulePage({ page }: { page: Page }) {
           setNumSolicitacoes={context.setNumSolicitacoes}
           producaoFabrica={context.producaoFabrica}
           setProducaoFabrica={context.setProducaoFabrica}
+          pedidosFabrica={context.pedidosFabrica}
         />
       );
     case "solicitar":
@@ -9441,7 +9454,8 @@ function NumeracaoFabricaPage({
     // estado elevado setFaixas — a faixa vira "Distribuída" com destino à fábrica (saída do
     // estoque central — disponivelFaixa cai pela custódia); (2) entrada na custódia da
     // fábrica (faixaPieces, titular = fábrica); (3) entrada no estoque de numeração
-    // concedida da fábrica (producaoFabrica — persistido, consumido por produção/envio).
+    // concedida da fábrica (producaoFabrica — persistido; consumido APENAS pela produção,
+    // que converte concedida em prontos — o envio consome prontos: ADR-030/CR-018).
     if (modoFaixa === "existente") {
       setFaixas((prev) =>
         prev.map((x) =>
@@ -14497,12 +14511,31 @@ function PedidosSdaPage({
   );
 }
 
+// Criação de solicitação de numeração à SEAPI — MESMO caminho/estado compartilhado pela
+// página "Solicitar faixa de numeração" (Nova solicitação) e pelo atalho inline da
+// insuficiência no modal de envio da fábrica (CR-018): nasce AGUARDANDO — a concessão é
+// ato da SEAPI; id derivado do máximo atual + vínculo informado pelo chamador.
+function novaNumSolicitacao(
+  current: NumSolicitacao[],
+  dados: { qty: number; tipo: "INTERNACIONAL" | "SISBOV"; vinculada: string },
+): NumSolicitacao {
+  return {
+    id: Math.max(0, ...current.map((s) => s.id)) + 1,
+    qty: dados.qty,
+    tipo: dados.tipo,
+    status: "AGUARDANDO",
+    data: "19/06/2025",
+    vinculada: dados.vinculada,
+  };
+}
+
 function NumeracoesSolicitadasPage({
   notify,
   numSolicitacoes,
   setNumSolicitacoes,
   producaoFabrica,
   setProducaoFabrica,
+  pedidosFabrica,
 }: {
   notify: (m: string) => void;
   numSolicitacoes: NumSolicitacao[];
@@ -14511,6 +14544,7 @@ function NumeracoesSolicitadasPage({
   setProducaoFabrica: React.Dispatch<
     React.SetStateAction<{ pronto: number; numeracaoConcedida: number }>
   >;
+  pedidosFabrica: PedidoFabrica[];
 }) {
   function cancelarSolicitacao(id: number) {
     const solicitacao = numSolicitacoes.find((s) => s.id === id);
@@ -14523,7 +14557,25 @@ function NumeracoesSolicitadasPage({
   const [novaAberta, setNovaAberta] = useState(false);
   const [novaTipo, setNovaTipo] = useState<"INTERNACIONAL" | "SISBOV">("INTERNACIONAL");
   const [novaQtd, setNovaQtd] = useState("");
-  const [novaVinculada, setNovaVinculada] = useState("");
+  // Vínculo da solicitação = pedido da fila da fábrica escolhido por busca (mesmo padrão do
+  // seletor de ator do formulário de pedidos); sem seleção, a solicitação nasce como
+  // produção para estoque próprio — regra opcional mantida
+  const [buscaPedido, setBuscaPedido] = useState("");
+  const [pedidoSel, setPedidoSel] = useState<PedidoFabrica | null>(null);
+  // Rótulo canônico do pedido — o mesmo formato que a fila e a SEAPI já exibem
+  const rotuloPedido = (p: PedidoFabrica) => `Pedido #${p.id} — ${p.store}`;
+  // Só pedido em aberto recebe a numeração solicitada (ENVIADO/CONCLUIDO já saíram da
+  // produção; RECUSADO não segue) — pedido fechado não é candidato a vínculo
+  const pedidosAbertos = pedidosFabrica.filter(
+    (p) => p.situacao === "PENDENTE" || p.situacao === "EM_PRODUCAO",
+  );
+  const resultadosPedido = buscaPedido.trim()
+    ? pedidosAbertos.filter((p) =>
+        `#${p.id} ${p.store} ${p.city} ${p.qty} ${p.tipo} ${p.origem}`
+          .toLowerCase()
+          .includes(buscaPedido.trim().toLowerCase()),
+      )
+    : [];
   function criarSolicitacao() {
     const qtd = Number(novaQtd);
     if (!Number.isFinite(qtd) || qtd <= 0) {
@@ -14531,14 +14583,11 @@ function NumeracoesSolicitadasPage({
       return;
     }
     setNumSolicitacoes((current) => [
-      {
-        id: Math.max(0, ...current.map((s) => s.id)) + 1,
+      novaNumSolicitacao(current, {
         qty: qtd,
         tipo: novaTipo,
-        status: "AGUARDANDO",
-        data: "19/06/2025",
-        vinculada: novaVinculada.trim() || "Produção para estoque próprio",
-      },
+        vinculada: pedidoSel ? rotuloPedido(pedidoSel) : "Produção para estoque próprio",
+      }),
       ...current,
     ]);
     notify(
@@ -14556,6 +14605,8 @@ function NumeracoesSolicitadasPage({
             onClick={() => {
               setNovaTipo("INTERNACIONAL");
               setNovaQtd("");
+              setPedidoSel(null);
+              setBuscaPedido("");
               setNovaAberta(true);
             }}
           >
@@ -14697,15 +14748,84 @@ function NumeracoesSolicitadasPage({
               </div>
             </label>
             <label className="scan-input">
-              <span>VINCULADA A (OPCIONAL)</span>
-              <div>
+              <span>VINCULADA A (OPCIONAL) — BUSCAR PEDIDO DA FÁBRICA</span>
+              <div className="autocomplete-box">
                 <input
-                  placeholder="Pedido da loja, produção para estoque próprio..."
-                  value={novaVinculada}
-                  onChange={(e) => setNovaVinculada(e.target.value)}
+                  placeholder={
+                    pedidosAbertos.length === 0
+                      ? "Sem pedidos em aberto na fila..."
+                      : "Digite nº, solicitante, cidade, quantidade ou tipo..."
+                  }
+                  value={pedidoSel ? rotuloPedido(pedidoSel) : buscaPedido}
+                  onChange={(e) => {
+                    setBuscaPedido(e.target.value);
+                    setPedidoSel(null);
+                  }}
                 />
+                {buscaPedido.trim() && !pedidoSel && (
+                  <div className="autocomplete-menu">
+                    {resultadosPedido.length === 0 ? (
+                      <div className="autocomplete-empty">
+                        Nenhum pedido encontrado para a busca "{buscaPedido}".
+                      </div>
+                    ) : (
+                      resultadosPedido.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className="atendente-item"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setPedidoSel(p);
+                            setBuscaPedido("");
+                          }}
+                        >
+                          <span className="initials">{p.origem === "SEAPI" ? "SE" : "LJ"}</span>
+                          <span className="atendente-info">
+                            <strong>{rotuloPedido(p)}</strong>
+                            <small>
+                              {p.city} ·{" "}
+                              {p.tipo === "SISBOV"
+                                ? "Nacional · SISBOV (105)"
+                                : "Internacional (076)"}{" "}
+                              · {p.qty.toLocaleString("pt-BR")} brincos ·{" "}
+                              {situacaoFabricaLabel[p.situacao]}
+                            </small>
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
               </div>
+              {pedidosAbertos.length === 0 && (
+                <small className="aging-note" style={{ display: "block", marginTop: 6 }}>
+                  Nenhum pedido em aberto na fila — a solicitação segue sem vínculo (produção
+                  para estoque próprio).
+                </small>
+              )}
             </label>
+            {pedidoSel && (
+              <div className="allocation-note">
+                <Icon name="box" size={16} />
+                <div>
+                  <span>PEDIDO SELECIONADO</span>
+                  <strong>{rotuloPedido(pedidoSel)}</strong>
+                  <small>
+                    {pedidoSel.city} · {pedidoSel.qty.toLocaleString("pt-BR")} brincos ·{" "}
+                    {situacaoFabricaLabel[pedidoSel.situacao]}
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="text-btn"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setPedidoSel(null)}
+                >
+                  Sem vínculo — produção para estoque próprio
+                </button>
+              </div>
+            )}
             <p className="modal-copy">
               Use para repor o estoque interno ou atender um pedido maior. A faixa concedida
               chega como numeração disponível para produção — os brincos fabricados com ela
@@ -15208,6 +15328,182 @@ function situacaoFabricaBadge(s: PedidoFabrica["situacao"]) {
   return <Badge tone="red">Recusado</Badge>;
 }
 
+// Tela "Meu estoque" da fábrica (ADR-030 — estoque do DOMÍNIO da fábrica, distinto do
+// estoque de brincos individuais dos estocadores — StockPage intocada): (1) brincos
+// prontos — contadores de produção (producaoFabrica, escalares, só leitura); (2) numeração
+// concedida — faixas do estado único com concessão à fábrica (situacao "Distribuída" +
+// destino = titular da fábrica — mesmo recorte escrito pela concessão na
+// NumeracaoFabricaPage) e o saldo disponível para produzir (producaoFabrica.numeracaoConcedida,
+// consumido APENAS pela produção). Read-only: concessão é ato da SEAPI — nada é editado aqui.
+function FabricaEstoquePage({
+  role,
+  faixas,
+  producaoFabrica,
+}: {
+  role: Role;
+  faixas: typeof numberingRanges;
+  producaoFabrica: { pronto: number; produzidoSemNum: number; numeracaoConcedida: number };
+}) {
+  const fabrica = titularPorRole.fabrica;
+  // Faixas concedidas à fábrica — recorte canônico da concessão (destino = titular da
+  // fábrica). Ordenadas pela data de criação desc (mesma chave da listagem da Gestão de
+  // Numeração — chaveDataCadastro normaliza dd/MM/aaaa e ISO).
+  const faixasDaFabrica = faixas
+    .filter((r) => r.situacao === "Distribuída" && r.destino === fabrica)
+    .sort((a, b) => {
+      const ka = chaveDataCadastro(a.dataCadastro);
+      const kb = chaveDataCadastro(b.dataCadastro);
+      if (ka !== kb) return kb < ka ? -1 : kb > ka ? 1 : 0;
+      return 0;
+    });
+  return (
+    <div className="page-container">
+      <section className="header">
+        <h3>Meu estoque</h3>
+        <div className="header-actions">
+          <Link className="text-btn muted-action chart-btn" to={`/${role}/numeracao-solicitada`}>
+            <Icon name="hash" size={16} />
+            Solicitar faixa de numeração
+          </Link>
+        </div>
+      </section>
+      <div className="dash-note">
+        <span>
+          Estoque do domínio da fábrica: <strong>brincos prontos</strong> para envio e{" "}
+          <strong>numeração concedida</strong> para produzir — distinto do estoque de brincos
+          individuais dos estocadores (a fábrica nunca tem posse: a custódia abre direto no
+          destinatário).
+        </span>
+      </div>
+      <section className="panel">
+        <div className="panel-head">
+          <div>
+            <h2>Brincos prontos</h2>
+            <p>
+              Produção concluída — produzir converte numeração concedida em prontos, e o envio
+              consome prontos (ADR-030/CR-018)
+            </p>
+          </div>
+          <Badge tone={producaoFabrica.pronto > 0 ? "green" : "yellow"}>
+            {producaoFabrica.pronto > 0
+              ? `${producaoFabrica.pronto.toLocaleString("pt-BR")} disponíveis para envio`
+              : "sem brincos prontos"}
+          </Badge>
+        </div>
+        <div className="stats-grid numbering-stats">
+          <article className="stat">
+            <div className="stat-icon green">
+              <Icon name="box" />
+            </div>
+            <div>
+              <span>Prontos para envio</span>
+              <strong>{producaoFabrica.pronto.toLocaleString("pt-BR")}</strong>
+              <small>brincos produzidos e numerados</small>
+            </div>
+          </article>
+          <article className="stat">
+            <div className="stat-icon yellow">
+              <Icon name="history" />
+            </div>
+            <div>
+              <span>Produzido sem numeração</span>
+              <strong>{producaoFabrica.produzidoSemNum.toLocaleString("pt-BR")}</strong>
+              <small>brincos (irregular — exige regularização)</small>
+            </div>
+          </article>
+        </div>
+        <div className="panel-foot">
+          <span>
+            Contadores globais de produção — este protótipo não detalha os prontos por tipo de
+            brinco (Internacional × Nacional · SISBOV).
+          </span>
+        </div>
+      </section>
+      <section className="panel">
+        <div className="panel-head">
+          <div>
+            <h2>Numeração concedida</h2>
+            <p>
+              Faixas destinadas à fábrica pela SEAPI — produção sempre requer numeração prévia
+            </p>
+          </div>
+          <Badge tone={producaoFabrica.numeracaoConcedida > 0 ? "blue" : "yellow"}>
+            Saldo para produzir:{" "}
+            {producaoFabrica.numeracaoConcedida.toLocaleString("pt-BR")} brincos
+          </Badge>
+        </div>
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Faixa concedida</th>
+                <th>Brincos</th>
+                <th>Tipo</th>
+                <th>Origem</th>
+                <th>Situação</th>
+                <th>Concessão</th>
+              </tr>
+            </thead>
+            <tbody>
+              {faixasDaFabrica.length === 0 ? (
+                <tr>
+                  <td colSpan={6}>
+                    <span className="aging-note" style={{ display: "block", padding: "12px 16px" }}>
+                      Nenhuma numeração concedida ainda — solicite pela fila de pedidos: quando um
+                      pedido exigir produção, peça a faixa na página{" "}
+                      <Link to={`/${role}/numeracao-solicitada`} className="text-btn">
+                        Solicitar faixa de numeração
+                      </Link>{" "}
+                      — a concessão é ato da SEAPI.
+                    </span>
+                  </td>
+                </tr>
+              ) : (
+                faixasDaFabrica.map((r) => (
+                  <tr key={r.start}>
+                    <td className="range-cell">
+                      <strong>
+                        <TagNumeroBrinco tipo={r.tipo} valor={r.start} />
+                      </strong>
+                      <span>
+                        até <TagNumeroBrinco tipo={r.tipo} valor={r.end} />
+                      </span>
+                    </td>
+                    <td>
+                      <strong>{r.qty.toLocaleString("pt-BR")}</strong>
+                    </td>
+                    <td>
+                      <Badge tone={r.tipo === "SISBOV" ? "purple" : "blue"}>
+                        {labelTipoBrinco(r.tipo)}
+                      </Badge>
+                    </td>
+                    <td>
+                      <Badge tone={r.origem === "PNIB" ? "purple" : "neutral"}>{r.origem}</Badge>
+                    </td>
+                    <td>
+                      <Badge tone="green">{r.situacao}</Badge>
+                    </td>
+                    <td>{r.dataCadastro}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="panel-foot">
+          <span>
+            O saldo disponível para produzir ({producaoFabrica.numeracaoConcedida.toLocaleString(
+              "pt-BR",
+            )}{" "}
+            brincos) é o contador de produção — cada produção consome numeração concedida e
+            converte em prontos; a lista acima é o histórico das faixas concedidas.
+          </span>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 function FactoryPage({
   notify,
   role,
@@ -15231,44 +15527,83 @@ function FactoryPage({
 }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [qtdEnvio, setQtdEnvio] = useState("");
-  const [envioErro, setEnvioErro] = useState("");
   const [recusando, setRecusando] = useState<PedidoFabrica | null>(null);
   const [motivoRecusaFabrica, setMotivoRecusaFabrica] = useState("");
   const [producaoAberta, setProducaoAberta] = useState(false);
   const [qtdProducao, setQtdProducao] = useState("");
+  // Estados do fluxo "Solicitar faixa à SEAPI" inline na insuficiência (CR-018)
+  const [faixaAberta, setFaixaAberta] = useState(false);
+  const [faixaTipo, setFaixaTipo] = useState("INTERNACIONAL");
+  const [faixaQtd, setFaixaQtd] = useState("");
+  const [envioErro, setEnvioErro] = useState("");
+  // Atalho da insuficiência (CR-018): solicitação de faixa à SEAPI INLINE no próprio modal
+  // de envio (sem modal sobre modal) — MESMO caminho/estado do fluxo existente ("Nova
+  // solicitação de numeração", numSolicitacoes, helper novaNumSolicitacao). Tipo/quantidade
+  // derivados do pedido em edição (pré-preenchidos), com override do operador; o modal de
+  // envio nunca fecha nem perde o contexto (quantidade digitada, pedido selecionado).
+  const [faixaTipoAjuste, setFaixaTipoAjuste] = useState<"INTERNACIONAL" | "SISBOV" | null>(null);
+  const [faixaQtdAjuste, setFaixaQtdAjuste] = useState("");
+  const [faixaSolicitada, setFaixaSolicitada] = useState<NumSolicitacao | null>(null);
   const orders = pedidosFabrica;
   const setOrders = setPedidosFabrica;
   const selectedOrder = orders.find((order) => order.id === selected) ?? null;
-  // Guarda de envio (RN-003/ERR-055): quantidade ≤ estoque interno + numeração concedida
-  const capacidadeEnvio = producaoFabrica.pronto + producaoFabrica.numeracaoConcedida;
+  // Guarda de envio (ADR-030/RN-003 — ERR-055): a declaração de envio valida e consome
+  // EXCLUSIVAMENTE os brincos prontos para envio. A numeração concedida NÃO é fonte do
+  // envio — só a produção a consome (produzir converte concedida → prontos).
+  const prontosParaEnvio = producaoFabrica.pronto;
+  // Origem = TIPO DE ATOR do solicitante (catálogo único — dominio.ts TIPOS_ATOR): pedido
+  // registrado pela SEAPI → o solicitante é a SEAPI; pedido da loja → o titular (store) é
+  // o solicitante e o rótulo vem do perfilLabel do tipo cujo ator canônico é o store.
+  // Solicitante fora do catálogo (caso raro) → nome cru (fallback honesto, badge neutro).
+  function origemTipoAtor(o: PedidoFabrica): { label: string; doCatalogo: boolean } {
+    if (o.origem === "SEAPI") {
+      const seapi = TIPOS_ATOR.find((t) => t.id === "seapi");
+      return { label: seapi?.perfilLabel ?? "SEAPI", doCatalogo: true };
+    }
+    const tipo = TIPOS_ATOR.find((t) => t.ator === o.store);
+    return tipo
+      ? { label: tipo.perfilLabel, doCatalogo: true }
+      : { label: o.store, doCatalogo: false };
+  }
+  // Déficit do pedido em edição (insuficiência de prontos — CR-018): o que falta para a
+  // quantidade declarada caber no estoque; 0 quando a quantidade é inválida ou cabe.
+  const qtdEnvioNum = Number(qtdEnvio);
+  const deficitEnvio =
+    selectedOrder && Number.isFinite(qtdEnvioNum) && qtdEnvioNum > 0
+      ? Math.max(0, qtdEnvioNum - prontosParaEnvio)
+      : 0;
+  // Erro de envio DERIVADO do estado atual (ERR-055 — revalidação reativa, não snapshot):
+  // a mensagem é recalculada a cada render com o número vigente de prontos — registrar
+  // produção credita prontos e o erro some sozinho (e o botão de envio reabilita), sem
+  // string congelada em estado.
+  const erroEnvio = !selectedOrder
+    ? ""
+    : !Number.isFinite(qtdEnvioNum) || qtdEnvioNum <= 0
+      ? "Informe a quantidade enviada (maior que zero)."
+      : qtdEnvioNum > prontosParaEnvio
+        ? `A quantidade excede os brincos prontos para envio (${prontosParaEnvio.toLocaleString("pt-BR")} disponíveis) — registre produção com a numeração concedida antes de enviar (ERR-055).`
+        : "";
+  // Tipo/quantidade efetivos da solicitação inline: pré-preenchidos do pedido em edição e
+  // do déficit atual (reativos), com override explícito do operador quando preenchidos.
+  const faixaTipoEfetiva: "INTERNACIONAL" | "SISBOV" =
+    faixaTipoAjuste ?? (selectedOrder?.tipo === "SISBOV" ? "SISBOV" : "INTERNACIONAL");
+  const faixaQtdEfetiva = faixaQtdAjuste !== "" ? Number(faixaQtdAjuste) : deficitEnvio;
+  const origemSelecionada = selectedOrder ? origemTipoAtor(selectedOrder) : null;
   const pendentes = orders.filter((o) => o.situacao === "PENDENTE").length;
   const producao = orders.filter((o) => o.situacao === "EM_PRODUCAO").length;
   const enviados = orders.filter((o) => o.situacao === "ENVIADO" || o.situacao === "CONCLUIDO").length;
   function abrirDeclararEnvio(order: PedidoFabrica) {
     setSelected(order.id);
     setQtdEnvio(String(order.qty));
-    setEnvioErro("");
+    setFaixaTipoAjuste(null);
+    setFaixaQtdAjuste("");
+    setFaixaSolicitada(null);
   }
   function declararEnvio() {
-    if (!selectedOrder) return;
-    const qtd = Number(qtdEnvio);
-    if (!Number.isFinite(qtd) || qtd <= 0) {
-      setEnvioErro("Informe a quantidade enviada (maior que zero).");
-      return;
-    }
-    if (qtd > capacidadeEnvio) {
-      setEnvioErro(
-        `A quantidade excede o disponível (${capacidadeEnvio.toLocaleString("pt-BR")} brincos entre estoque interno e numeração concedida) — solicite numeração à SEAPI.`,
-      );
-      return;
-    }
-    const doEstoque = Math.min(qtd, producaoFabrica.pronto);
-    const daConcedida = qtd - doEstoque;
-    setProducaoFabrica((p) => ({
-      ...p,
-      pronto: p.pronto - doEstoque,
-      numeracaoConcedida: p.numeracaoConcedida - daConcedida,
-    }));
+    if (!selectedOrder || erroEnvio) return;
+    const qtd = qtdEnvioNum;
+    // Fonte única do envio: o estoque de prontos (ADR-030) — nunca a numeração concedida
+    setProducaoFabrica((p) => ({ ...p, pronto: p.pronto - qtd }));
     setOrders((current) =>
       current.map((o) => (o.id === selectedOrder.id ? { ...o, situacao: "ENVIADO" } : o)),
     );
@@ -15279,7 +15614,6 @@ function FactoryPage({
     );
     setSelected(null);
     setQtdEnvio("");
-    setEnvioErro("");
   }
   function iniciarProducao(order: PedidoFabrica) {
     setOrders((current) =>
@@ -15302,8 +15636,8 @@ function FactoryPage({
     setRecusando(null);
     setMotivoRecusaFabrica("");
   }
-  // Ação de numeração da SEAPI fica na página "Solicitar faixa de numeração" — o modal de envio
-  // bloqueia com mensagem orientando a solicitar numeração (RN-003/ERR-055).
+  // Registrar produção (modal próprio) consome a concedida e credita prontos — é a saída
+  // para o bloqueio de envio (RN-003/ERR-055, erro derivado no render).
   function registrarProducao() {
     const qtd = Number(qtdProducao);
     if (!Number.isFinite(qtd) || qtd <= 0 || qtd > producaoFabrica.numeracaoConcedida) return;
@@ -15315,6 +15649,41 @@ function FactoryPage({
     notify(`Produção registrada — ${qtd.toLocaleString("pt-BR")} brincos prontos para envio.`);
     setProducaoAberta(false);
     setQtdProducao("");
+  }
+  // Caminho 1 da insuficiência (CR-018/RN-003/ADR-030): a numeração concedida cobre o déficit
+  // → a produção acontece na hora, do tamanho EXATO do déficit (concedida → prontos — mesma
+  // conversão da tela de produção). O modal mantém o pedido em edição: com o estoque
+  // recomposto, o operador declara o envio na sequência.
+  function produzirDeficit() {
+    if (!selectedOrder) return;
+    const deficit = Math.max(0, Number(qtdEnvio) - prontosParaEnvio);
+    if (!(deficit > 0) || deficit > producaoFabrica.numeracaoConcedida) return;
+    setProducaoFabrica((p) => ({
+      ...p,
+      pronto: p.pronto + deficit,
+      numeracaoConcedida: p.numeracaoConcedida - deficit,
+    }));
+    notify(
+      `Produção registrada — ${deficit.toLocaleString("pt-BR")} brincos da numeração concedida viraram prontos; conclua o envio do pedido de ${selectedOrder.store}.`,
+    );
+  }
+  // Caminho 2 da insuficiência (CR-018): a concedida NÃO cobre o déficit → solicitação de
+  // faixa à SEAPI INLINE no próprio modal de envio (sem modal sobre modal), pelo MESMO
+  // caminho/estado do fluxo existente (numSolicitacoes, status AGUARDANDO — a concessão é
+  // ato da SEAPI; helper novaNumSolicitacao compartilhado com a página Solicitar faixa de
+  // numeração). O pedido permanece no modal até o estoque permitir o envio.
+  function solicitarFaixaParaDeficit() {
+    if (!selectedOrder || !(faixaQtdEfetiva > 0)) return;
+    const nova = novaNumSolicitacao(numSolicitacoes, {
+      qty: faixaQtdEfetiva,
+      tipo: faixaTipoEfetiva,
+      vinculada: `Pedido #${selectedOrder.id} — ${selectedOrder.store}`,
+    });
+    setNumSolicitacoes((current) => [nova, ...current]);
+    setFaixaSolicitada(nova);
+    notify(
+      `Solicitação #${nova.id} enviada à SEAPI — faixa para produzir ${nova.qty.toLocaleString("pt-BR")} brincos (${labelTipoBrinco(nova.tipo)}); acompanhe na página Solicitar faixa de numeração.`,
+    );
   }
   return (
     <div className="factory-page">
@@ -15409,7 +15778,9 @@ function FactoryPage({
               </tr>
             </thead>
             <tbody>
-              {orders.map((o) => (
+              {orders.map((o) => {
+                const origemPedido = origemTipoAtor(o);
+                return (
                 <tr key={o.id}>
                   <td className="route-cell">
                     <strong>{o.store}</strong>
@@ -15419,8 +15790,16 @@ function FactoryPage({
                     )}
                   </td>
                   <td>
-                    <Badge tone={o.origem === "SEAPI" ? "purple" : "blue"}>
-                      {o.origem === "SEAPI" ? "SEAPI" : "Loja"}
+                    <Badge
+                      tone={
+                        origemPedido.doCatalogo
+                          ? o.origem === "SEAPI"
+                            ? "purple"
+                            : "blue"
+                          : "neutral"
+                      }
+                    >
+                      {origemPedido.label}
                     </Badge>
                   </td>
                   <td>{labelTipoBrinco(o.tipo)}</td>
@@ -15459,7 +15838,8 @@ function FactoryPage({
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -15480,16 +15860,18 @@ function FactoryPage({
           subtitle="Envio por quantidade — sem formulário de caixas: os intervalos são registrados automaticamente no estado único."
           onClose={() => {
             setSelected(null);
-            setEnvioErro("");
+            setFaixaTipoAjuste(null);
+            setFaixaQtdAjuste("");
+            setFaixaSolicitada(null);
           }}
         >
           <div className="modal-body atend-modal">
             <div className="allocation-note">
               <Icon name="box" />
               <div>
-                <span>ESTOQUE INTERNO + NUMERAÇÃO CONCEDIDA</span>
+                <span>PRONTOS PARA ENVIO</span>
                 <strong>
-                  {capacidadeEnvio.toLocaleString("pt-BR")} brincos disponíveis para envio
+                  {prontosParaEnvio.toLocaleString("pt-BR")} brincos disponíveis para envio
                 </strong>
               </div>
             </div>
@@ -15501,6 +15883,11 @@ function FactoryPage({
                   {selectedOrder.qty.toLocaleString("pt-BR")} brincos ·{" "}
                   {labelTipoBrinco(selectedOrder.tipo)}
                 </strong>
+                {origemSelecionada && (
+                  <span>
+                    Solicitante: {origemSelecionada.label} · {selectedOrder.store}
+                  </span>
+                )}
               </div>
             </div>
             <label className="scan-input">
@@ -15510,26 +15897,107 @@ function FactoryPage({
                   type="number"
                   min={1}
                   value={qtdEnvio}
-                  onChange={(e) => {
-                    setQtdEnvio(e.target.value);
-                    setEnvioErro("");
-                  }}
+                  onChange={(e) => setQtdEnvio(e.target.value)}
                 />
               </div>
             </label>
-            {envioErro && (
+            {erroEnvio && (
               <p className="form-error">
-                <Icon name="alert" size={15} /> {envioErro}
+                <Icon name="alert" size={15} /> {erroEnvio}
               </p>
             )}
-            {Number(qtdEnvio) > capacidadeEnvio && (
+            {deficitEnvio > 0 && (
               <div className="atend-warn">
                 <Icon name="alert" size={14} />
-                <span>
-                  Quantidade acima do disponível —{" "}
-                  <strong>solicite numeração à SEAPI</strong>: uma faixa para o excedente será
-                  concedida para produção.
-                </span>
+                <div style={{ display: "grid", gap: 4 }}>
+                  <span>
+                    Prontos para envio: <strong>{prontosParaEnvio.toLocaleString("pt-BR")}</strong>{" "}
+                    · faltam <strong>{deficitEnvio.toLocaleString("pt-BR")}</strong> para este
+                    pedido.
+                  </span>
+                  {producaoFabrica.numeracaoConcedida >= deficitEnvio ? (
+                    <span>
+                      A numeração concedida cobre o déficit (
+                      {producaoFabrica.numeracaoConcedida.toLocaleString("pt-BR")} disponíveis) —{" "}
+                      <button className="text-btn" onClick={produzirDeficit}>
+                        Registrar produção
+                      </button>{" "}
+                      converte a concedida em prontos agora; na sequência, declare o envio.
+                    </span>
+                  ) : (
+                    <>
+                      <span>
+                        A numeração concedida (
+                        {producaoFabrica.numeracaoConcedida.toLocaleString("pt-BR")}) não cobre o
+                        déficit — solicite a faixa aqui mesmo (a concessão é ato da SEAPI).
+                      </span>
+                      <div
+                        style={{
+                          display: "grid",
+                          gap: 10,
+                          padding: "10px 12px",
+                          background: "#fff",
+                          border: "1px solid #e5e7eb",
+                          borderRadius: 8,
+                        }}
+                      >
+                        {faixaSolicitada ? (
+                          <span>
+                            <strong>
+                              Solicitação #{faixaSolicitada.id} enviada à SEAPI — AGUARDANDO
+                            </strong>{" "}
+                            · faixa para produzir{" "}
+                            {faixaSolicitada.qty.toLocaleString("pt-BR")} brincos (
+                            {labelTipoBrinco(faixaSolicitada.tipo)}). Com a concessão, registre a
+                            produção e conclua o envio — o pedido segue em edição neste modal.
+                          </span>
+                        ) : (
+                          <>
+                            <label className="scan-input">
+                              <span>TIPO DO BRINCO</span>
+                              <div className="chip-set">
+                                <button
+                                  type="button"
+                                  className={`chip ${faixaTipoEfetiva === "INTERNACIONAL" ? "active" : ""}`}
+                                  onClick={() => setFaixaTipoAjuste("INTERNACIONAL")}
+                                >
+                                  Internacional (076)
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`chip ${faixaTipoEfetiva === "SISBOV" ? "active" : ""}`}
+                                  onClick={() => setFaixaTipoAjuste("SISBOV")}
+                                >
+                                  Nacional · SISBOV (105)
+                                </button>
+                              </div>
+                            </label>
+                            <label className="scan-input">
+                              <span>QUANTIDADE DA FAIXA — DÉFICIT DO PEDIDO (AJUSTÁVEL)</span>
+                              <div>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  value={String(faixaQtdEfetiva)}
+                                  onChange={(e) => setFaixaQtdAjuste(e.target.value)}
+                                />
+                              </div>
+                            </label>
+                            <div>
+                              <button
+                                className="btn small primary"
+                                disabled={!(faixaQtdEfetiva > 0)}
+                                onClick={solicitarFaixaParaDeficit}
+                              >
+                                Solicitar à SEAPI
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
             )}
             <p className="modal-copy">
@@ -15544,6 +16012,7 @@ function FactoryPage({
               onClick={() => {
                 setSelected(null);
                 setEnvioErro("");
+                setFaixaAberta(false);
               }}
             >
               Cancelar
@@ -15591,6 +16060,66 @@ function FactoryPage({
               onClick={confirmarRecusaFabrica}
             >
               Confirmar recusa
+            </button>
+          </div>
+        </ModalShell>
+      )}
+      {faixaAberta && selectedOrder && (
+        <ModalShell
+          title="Solicitar faixa à SEAPI"
+          subtitle="Mesmo fluxo da página Solicitar faixa de numeração — a solicitação nasce AGUARDANDO na fila da SEAPI; a concessão é ato da SEAPI."
+          onClose={() => setFaixaAberta(false)}
+        >
+          <div className="modal-body atend-modal">
+            <div className="allocation-note">
+              <Icon name="request" />
+              <div>
+                <span>DÉFICIT DO PEDIDO EM EDIÇÃO</span>
+                <strong>
+                  Pedido #{selectedOrder.id} · faltam{" "}
+                  {Math.max(0, Number(qtdEnvio) - prontosParaEnvio).toLocaleString("pt-BR")}{" "}
+                  brincos prontos
+                </strong>
+              </div>
+            </div>
+            <label className="scan-input">
+              <span>TIPO DO BRINCO</span>
+              <div>
+                <select
+                  value={faixaTipo}
+                  onChange={(e) => setFaixaTipo(e.target.value as "INTERNACIONAL" | "SISBOV")}
+                >
+                  <option value="INTERNACIONAL">Internacional (076)</option>
+                  <option value="SISBOV">Nacional · SISBOV (105)</option>
+                </select>
+              </div>
+            </label>
+            <label className="scan-input">
+              <span>QUANTIDADE DA FAIXA</span>
+              <div>
+                <input
+                  type="number"
+                  min={1}
+                  value={faixaQtd}
+                  onChange={(e) => setFaixaQtd(e.target.value)}
+                />
+              </div>
+            </label>
+            <p className="modal-copy">
+              A quantidade vem pré-preenchida com o déficit do pedido e pode ser ajustada. Com a
+              faixa concedida pela SEAPI, registre a produção e conclua o envio deste pedido.
+            </p>
+          </div>
+          <div className="modal-actions">
+            <button className="btn secondary" onClick={() => setFaixaAberta(false)}>
+              Cancelar
+            </button>
+            <button
+              className="btn primary"
+              disabled={!(Number(faixaQtd) > 0)}
+              onClick={solicitarFaixaParaDeficit}
+            >
+              Enviar solicitação
             </button>
           </div>
         </ModalShell>
