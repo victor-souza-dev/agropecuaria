@@ -1633,10 +1633,17 @@ export default function Prototype() {
     /^\d+$/.test(pathSegments[2] ?? "");
   const routePage = isPedidoSdaFormPage ? "pedidos-sda-novo" : pathSegments[1];
   const role: Role = roles.some((item) => item.id === routeRole) ? (routeRole as Role) : "loja";
-  // A matriz vem antes da derivação do menu — o item "Enviar brincos" é derivado dela (RN-033)
   const [regras, setRegras] = useState(perfilRulesSeed);
   const navDoPapel = nav[role];
-  const allowedPages = navDoPapel.map((item) => item.id);
+  // "enviar" não está no menu (acesso via botão "Novo lançamento" na tela de Lançamentos —
+  // refinamento 03/12), mas segue sendo página válida do papel: entra em allowedPages pela
+  // mesma derivação da matriz (RN-033) — ORIGEM ≠ BLOQUEIO; fábrica fora (ENVIO_FABRICA, CR-013).
+  const podeEnviarNestePapel =
+    role !== "fabrica" &&
+    movimentosEnvioDoPerfil(perfilPorRole[role], regras).length > 0;
+  const allowedPages = podeEnviarNestePapel
+    ? [...navDoPapel.map((item) => item.id), "enviar" as Page]
+    : navDoPapel.map((item) => item.id);
   const page: Page = allowedPages.includes(routePage as Page)
     ? (routePage as Page)
     : isPedidoSdaFormPage
