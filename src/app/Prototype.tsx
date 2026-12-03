@@ -807,17 +807,6 @@ function movimentosEnvioDoPerfil(perfil: string, regras: Record<string, PerfilRe
     .filter((m) => (regras[perfil]?.[m]?.origem?.tipo ?? "LIVRE") !== "BLOQUEIO");
 }
 
-// Menu efetivo do papel (RN-033 — derivação pela matriz): o item "Enviar brincos" (tela
-// modular de declaração de envio) entra SOMENTE se o perfil tiver algum lançamento com
-// ORIGEM ≠ BLOQUEIO. A fábrica não recebe a tela — ENVIO_FABRICA é fora da matriz
-// (RN-012/CR-013) e o "Meus envios" dela fica como está.
-function navComDerivados(role: Role, regras: Record<string, PerfilRegras>): { id: Page; label: string; icon: string }[] {
-  const base = nav[role];
-  if (role === "fabrica") return base;
-  if (movimentosEnvioDoPerfil(perfilPorRole[role], regras).length === 0) return base;
-  return [...base, { id: "enviar", label: "Enviar brincos", icon: "transfer" }];
-}
-
 // Flag ORIGEM do perfil (CR-033): a célula Enviar do lançamento exige leitura do brinco —
 // a declaração do envio opera em modo leitor (entrada manual bloqueada). BLOQUEIO prevalece
 // (a tela nem abre para o lançamento — ausente do acesso, RN-033).
@@ -1646,7 +1635,7 @@ export default function Prototype() {
   const role: Role = roles.some((item) => item.id === routeRole) ? (routeRole as Role) : "loja";
   // A matriz vem antes da derivação do menu — o item "Enviar brincos" é derivado dela (RN-033)
   const [regras, setRegras] = useState(perfilRulesSeed);
-  const navDoPapel = navComDerivados(role, regras);
+  const navDoPapel = nav[role];
   const allowedPages = navDoPapel.map((item) => item.id);
   const page: Page = allowedPages.includes(routePage as Page)
     ? (routePage as Page)
@@ -1829,7 +1818,7 @@ export default function Prototype() {
   }
 
   function changeRole(next: Role) {
-    const allowed = navComDerivados(next, regras).map((item) => item.id);
+    const allowed = nav[next].map((item) => item.id);
     const destination = allowed.includes(page) ? page : allowed[0];
     showLoading();
     navigate(`/${next}/${destination}`);
@@ -2230,6 +2219,7 @@ export function ModulePage({ page }: { page: Page }) {
           pendencias={context.pendencias}
           setPendencias={context.setPendencias}
           notify={context.notify}
+          regras={context.regras}
         />
       );
     case "habilitacao": {
@@ -6358,6 +6348,7 @@ function HistoryPage({
   pendencias,
   setPendencias,
   notify,
+  regras,
 }: {
   role: Role;
   moves: typeof initialMoves;
@@ -6365,6 +6356,7 @@ function HistoryPage({
   pendencias: Pendencia[];
   setPendencias: React.Dispatch<React.SetStateAction<Pendencia[]>>;
   notify: (m: string) => void;
+  regras: Record<string, PerfilRegras>;
 }) {
   const [buscaMov, setBuscaMov] = useState("");
   const [tipoMov, setTipoMov] = useState("Todos os tipos");
@@ -6462,10 +6454,19 @@ function HistoryPage({
     if (q && !`${m.from} ${m.to} ${m.type} ${m.items ?? ""}`.toLowerCase().includes(q)) return false;
     return true;
   });
+  const podeEnviar =
+    role !== "fabrica" && movimentosEnvioDoPerfil(perfilPorRole[role], regras).length > 0;
   return (
     <div className="page-container">
       <section className="header">
         <h3>Lançamentos de custódia</h3>
+        {podeEnviar && (
+          <div className="header-actions">
+            <Link to={`/${role}/enviar`} className="btn primary">
+              <Icon name="plus" /> Novo lançamento
+            </Link>
+          </div>
+        )}
       </section>
       {role !== "seapi" && (
         <div className="dash-tabs" style={{ marginBottom: 14 }}>
