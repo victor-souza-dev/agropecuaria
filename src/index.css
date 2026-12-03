@@ -7278,3 +7278,356 @@ button.filter-select .chev {
     grid-template-columns: 1fr;
   }
 }
+
+/* ===== Enviar brincos — fluxo em steps (decisão do operador: layout mais clean).
+   Tradução do "novo lançamento" do Ajuste de Saldo (MFE Angular) para a linguagem
+   visual do protótipo — mat-stepper linear → stepper visual; tipo-card → grid de
+   cards; floating-navigation → barra fixa Voltar/Continuar/Concluir. Sem Angular
+   Material: só os tokens do protótipo (--blue-*, --line, --muted...). ===== */
+
+.enviar-head-acoes {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.enviar-fluxo {
+  padding: 18px 18px 96px;
+}
+
+/* Stepper visual — círculos numerados + rótulos + linha conectora; estados:
+   concluído (✓, clicável para voltar — editable), atual (destacado) e futuro (neutro). */
+.enviar-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 2px 0 24px;
+  flex-wrap: wrap;
+}
+.enviar-step {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  background: none;
+  padding: 4px 6px;
+  border-radius: 8px;
+  font-family: inherit;
+}
+.enviar-step:disabled {
+  cursor: default;
+}
+.enviar-step .step-dot {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1.5px solid #d3ddd4;
+  background: #f4f7f4;
+  color: #8a958c;
+  transition: all 0.25s ease;
+}
+.enviar-step .step-rotulo {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #8a958c;
+  white-space: nowrap;
+  transition: color 0.25s ease;
+}
+.enviar-step.atual .step-dot {
+  border-color: #338d3d;
+  background: #338d3d;
+  color: #fff;
+  box-shadow: 0 0 0 4px #338d3d1c;
+}
+.enviar-step.atual .step-rotulo {
+  color: #2e7f37;
+}
+.enviar-step.feito {
+  cursor: pointer;
+}
+.enviar-step.feito .step-dot {
+  border-color: #9ccf9f;
+  background: #e8f5e9;
+  color: #2e7f37;
+}
+.enviar-step.feito .step-rotulo {
+  color: #4e7a55;
+}
+.enviar-step.feito:hover .step-rotulo {
+  text-decoration: underline;
+}
+.stepper-conector {
+  width: 52px;
+  height: 1.5px;
+  background: #dfe7e0;
+  flex: none;
+  transition: background 0.25s ease;
+}
+.stepper-conector.feito {
+  background: #338d3d;
+}
+
+/* Passo — cabeçalho centralizado (padrão do step-header do MFE) */
+.passo-conteudo {
+  max-width: 1000px;
+  margin: 0 auto;
+}
+.passo-cabecalho {
+  text-align: center;
+  margin-bottom: 22px;
+}
+.passo-cabecalho h4 {
+  margin: 0 0 6px;
+  color: #344139;
+  font-size: 17px;
+  font-weight: 600;
+}
+.passo-cabecalho p {
+  margin: 0;
+  color: #7d887f;
+  font-size: 11px;
+}
+.passo-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 680px;
+  margin: 0 auto;
+}
+.passo-form .scan-input {
+  margin-top: 0;
+}
+.passo-dica {
+  text-align: center;
+  color: #89948c;
+  font-size: 9.5px;
+}
+
+/* Passo 1 — grid de tipo-cards (padrão do tipo-lancamento do Ajuste de Saldo:
+   borda 2px, radius 12px, hover com elevação translateY(-4px) + borda primária;
+   card com ícone + nome no header, descrição, badges e indicador de seleção ✓) */
+.tipos-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.tipo-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  background: #fff;
+  border: 2px solid #e5eae5;
+  border-radius: 12px;
+  padding: 16px;
+  cursor: pointer;
+  transition:
+    transform 0.25s ease,
+    box-shadow 0.25s ease,
+    border-color 0.25s ease,
+    background 0.25s ease;
+  box-shadow: 0 1px 3px #2f49340d;
+  font-family: inherit;
+  color: inherit;
+  text-decoration: none;
+}
+.tipo-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 8px 25px #2f493424;
+  border-color: #338d3d;
+}
+.tipo-card.selecionado {
+  border-color: #338d3d;
+  background: #f4faf5;
+  transform: translateY(-2px);
+  box-shadow: 0 8px 25px #338d3d3d;
+}
+.tipo-card.selecionado .tipo-icon {
+  background: #e3f2e6;
+  color: #2e7f37;
+  transform: scale(1.08);
+}
+.tipo-card.selecionado .tipo-nome {
+  color: #2e7f37;
+}
+.tipo-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.tipo-icon {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 8px;
+  background: #f1f5f1;
+  color: #6d7a70;
+  display: grid;
+  place-items: center;
+  transition: all 0.25s ease;
+}
+.tipo-nome {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #35423a;
+}
+.tipo-descricao {
+  margin: 0;
+  color: #7d887f;
+  font-size: 10.5px;
+  line-height: 1.55;
+  flex-grow: 1;
+}
+.tipo-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tipo-badges .badge {
+  min-height: 17px;
+  padding: 2px 9px;
+  font-size: 9px;
+}
+.tipo-selecao-indicador {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #338d3d;
+  color: #fff;
+  display: grid;
+  place-items: center;
+  animation: tipo-check 0.25s ease-out;
+}
+@keyframes tipo-check {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.tipo-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #2e7f37;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+/* Selection-summary do passo 1 (card "Tipo selecionado:" com ícone/nome/descrição) */
+.selecao-resumo {
+  display: flex;
+  justify-content: center;
+}
+.selecao-resumo-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  background: #f4faf5;
+  border: 1px solid #cfe7d2;
+  border-radius: 10px;
+  max-width: 680px;
+}
+.selecao-resumo-card .tipo-icon {
+  background: #e3f2e6;
+  color: #2e7f37;
+}
+.selecao-resumo-conteudo h6 {
+  margin: 0 0 2px;
+  font-size: 8.5px;
+  font-weight: 700;
+  color: #7d887f;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.selecao-resumo-conteudo strong {
+  display: block;
+  font-size: 12.5px;
+  color: #35423a;
+  margin-bottom: 2px;
+}
+.selecao-resumo-conteudo p {
+  margin: 0;
+  font-size: 10.5px;
+  color: #7d887f;
+}
+
+/* Resumo do lançamento no passo 3 (antes de Concluir) */
+.envio-resumo {
+  border: 1px solid #dfe7e0;
+  border-radius: 10px;
+  background: #fbfcfb;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.envio-resumo-linha {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11px;
+}
+.envio-resumo-linha span {
+  color: #7d887f;
+}
+.envio-resumo-linha strong {
+  color: #35423a;
+  text-align: right;
+}
+
+/* Floating navigation — barra fixa Voltar / Continuar / Concluir (espelho do
+   floating-navigation do Ajuste de Saldo), com desabilitados corretos por passo */
+.enviar-flutuante {
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  z-index: 40;
+  padding: 8px 12px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(8px);
+  border: 1px solid #e1e7e2;
+  border-radius: 48px;
+  box-shadow: 0 8px 32px #23452a1f;
+}
+.enviar-flutuante .btn {
+  min-height: 40px;
+}
+.enviar-voltar {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid #d4ddd5;
+  background: #fff;
+  color: #4e5c52;
+  border-radius: 50%;
+}
+.enviar-voltar .icon {
+  transform: rotate(180deg);
+}
+.enviar-voltar:hover {
+  background: #f8faf8;
+  border-color: #b9c9bb;
+}
