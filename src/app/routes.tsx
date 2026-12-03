@@ -157,8 +157,8 @@ export const router = createBrowserRouter([
         element: <RequestDetailPage />,
       },
       {
-        path: "transferir",
-        element: <ModulePage page="transferir" />,
+        path: "enviar",
+        element: <ModulePage page="enviar" />,
       },
       {
         path: "*",

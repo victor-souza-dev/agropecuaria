@@ -324,11 +324,11 @@ main {
   color: #b6bec8;
 }
 .page-heading h1 {
-  font-size: 23px;
+  /* Título da casca (whitelist exibeTituloCasca): colapsa com o mb do breadcrumb (6px) → 30px,
+     o mesmo intervalo breadcrumb → título das páginas com header próprio (modelo /loja/estoque).
+     Fonte/tamanho/peso/cor vêm da regra global de título de página (padrão .header h3 do estoque). */
+  margin-top: 30px;
   line-height: 1.1;
-  color: #152a42;
-  font-weight: 700;
-  letter-spacing: -0.35px;
 }
 .page-heading p {
   font-size: 11px;
@@ -2063,7 +2063,7 @@ kbd {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  margin-top: -7px !important;
+  margin-top: 0;
   color: #7a8796;
   font-size: 10px;
 }
@@ -2950,10 +2950,6 @@ nav > small {
 .breadcrumb {
   font-size: 11px;
 }
-.page-heading h1 {
-  font-size: 27px;
-  letter-spacing: -0.45px;
-}
 .page-heading p {
   font-size: 13px;
   margin-top: 7px;
@@ -3663,22 +3659,19 @@ main {
   background: #f8faf8;
 }
 .page-heading {
-  margin-bottom: 21px;
+  /* Ritmo vertical padrão (modelo /loja/estoque): breadcrumb → 30px → título → 24px → conteúdo.
+     mb 24 + breadcrumb mb 6 = 30px nas páginas sem título da casca; nas com título, o mesmo 24px
+     separa o h1 do conteúdo (iguais ao mb do .header). */
+  margin-bottom: 24px;
   align-items: center;
 }
 .breadcrumb {
-  margin-bottom: 9px;
+  margin-bottom: 6px;
   color: #8a948c;
   font-size: 9px;
 }
 .breadcrumb a {
   color: #5e7162;
-}
-.page-heading h1 {
-  color: #32843a;
-  font-size: 23px;
-  font-weight: 600;
-  letter-spacing: -0.25px;
 }
 .page-heading p {
   color: #748077;
@@ -4447,7 +4440,11 @@ td {
   padding-inline: 15px;
   font-size: 10.5px;
 }
-.page-container { padding: 24px; max-width: 1400px; margin: 0 auto; }
+/* Ritmo da casca (modelo /loja/estoque): SEM espaço extra acima do primeiro filho — o intervalo
+   breadcrumb → título (30px) já vem do page-heading; o intervalo título → conteúdo (24px) vem do
+   .header (header próprio) ou do margin-bottom do page-heading (título da casca). O padding
+   horizontal 24px é mantido; o vertical zerado para bater com o estoque (que não usa container). */
+.page-container { padding: 0 24px; max-width: 1400px; margin: 0 auto; }
 .header {
   display: flex;
   flex-direction: row;
@@ -4456,10 +4453,23 @@ td {
   margin-bottom: 24px;
 }
 .header h3 {
-  color: #4BA044;
-  font-weight: 700;
-  font-size: 1.2rem;
   margin: 0;
+}
+/* FONTE do nível TÍTULO DE PÁGINA — unificada no padrão do header do estoque (modelo):
+   Inter global (herdada do :root), 1.2rem, 700, verde #4BA044, sem letter-spacing.
+   Cobre o header próprio (.header h3), o título da casca (.page-heading h1) e os heros
+   de detalhe (Brinco, Faixa, Lançamento, Ficha do estocador, Adesão, Habilitar,
+   Aprovação, Solicitação #PED). NÃO achata a hierarquia: cabeças de painel
+   (.panel-head, .summary-head etc.) e modais mantêm seus tamanhos menores.
+   Nenhuma regra abaixo deve redeclarar fonte/tamanho/peso/cor para esses seletores. */
+.page-heading h1,
+.header h3,
+.tag-detail-hero-copy h1,
+.request-detail-summary h2 {
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: #4BA044;
+  letter-spacing: normal;
 }
 .header-actions {
   display: flex;
@@ -4978,6 +4988,27 @@ td {
 .filter-row--full {
   grid-template-columns: 1fr;
 }
+/* Numeração (SEAPI): 3 filtros por linha; proveniência e período dividem a linha seguinte 50/50 */
+.filter-row--numeracao {
+  grid-template-columns: repeat(6, 1fr);
+}
+.filter-row--numeracao > *:nth-child(-n + 3) {
+  grid-column: span 2;
+}
+.filter-row--numeracao > *:nth-child(n + 4) {
+  grid-column: span 3;
+}
+@media (max-width: 900px) {
+  .filter-row--numeracao {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .filter-row--numeracao > * {
+    grid-column: span 1;
+  }
+  .filter-row--numeracao > .period-field {
+    grid-column: span 2;
+  }
+}
 .period-field {
   grid-column: span 2;
   gap: 8px;
@@ -5084,6 +5115,50 @@ td {
   border-color: #4BA044;
   color: #fff;
   font-weight: 600;
+}
+/* Dropdown "Novo lançamento" (header de Lançamentos) — Envio × Recebimento (refinamento 03/12) */
+.novo-lancamento-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.novo-lancamento-wrap .btn {
+  gap: 8px;
+}
+.nlc-caret {
+  display: inline-flex;
+  transform: rotate(90deg);
+  margin-left: 2px;
+}
+.novo-lancamento-menu {
+  position: fixed;
+  z-index: 70;
+  background: #fff;
+  border: 1px solid #d1d5db;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  padding: 6px;
+  width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.novo-lancamento-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1f2937;
+  text-decoration: none;
+}
+.novo-lancamento-item:hover {
+  background: #f0fdf4;
+  color: #2e7d32;
+}
+.novo-lancamento-item svg {
+  color: #4BA044;
 }
 .scope-options {
   display: flex;
@@ -5839,12 +5914,6 @@ td {
   align-items: center;
   gap: 12px;
 }
-.tag-detail-hero-copy h1 {
-  color: #2f8739;
-  font-size: 25px;
-  font-weight: 650;
-  letter-spacing: -0.35px;
-}
 .tag-detail-hero-copy .badge {
   min-height: 26px;
   padding-inline: 11px;
@@ -6114,8 +6183,6 @@ td {
 }
 .request-detail-summary h2 {
   margin: 4px 0;
-  color: #314238;
-  font-size: 20px;
 }
 .request-detail-summary p {
   color: #7e8a81;
@@ -7294,14 +7361,10 @@ button.filter-select .chev {
    cards; floating-navigation → barra fixa Voltar/Continuar/Concluir. Sem Angular
    Material: só os tokens do protótipo (--blue-*, --line, --muted...). ===== */
 
-.enviar-head-acoes {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
 .enviar-fluxo {
-  padding: 18px 18px 96px;
+  /* Respiro do conteúdo no painel — padrão do step-content do Ajuste de Saldo (24px);
+     96px embaixo reserva a barra flutuante Voltar/Continuar/Concluir */
+  padding: 24px 24px 96px;
 }
 
 /* Stepper visual — círculos numerados + rótulos + linha conectora; estados:
@@ -7384,6 +7447,8 @@ button.filter-select .chev {
 /* Passo — cabeçalho centralizado (padrão do step-header do MFE) */
 .passo-conteudo {
   width: 100%;
+  max-width: 1000px;
+  margin: 0 auto;
 }
 .passo-cabecalho {
   text-align: center;
@@ -7418,12 +7483,14 @@ button.filter-select .chev {
 
 /* Passo 1 — grid de tipo-cards (padrão do tipo-lancamento do Ajuste de Saldo:
    borda 2px, radius 12px, hover com elevação translateY(-4px) + borda primária;
-   card com ícone + nome no header, descrição, badges e indicador de seleção ✓) */
+   card com ícone + nome no header, descrição, badges e indicador de seleção ✓;
+   grid auto-fit minmax(280px, 1fr) com gap 20px — cards quebram de linha
+   gracefully em larguras menores) */
 .tipos-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 14px;
-  margin-bottom: 16px;
+  gap: 20px;
+  margin-bottom: 24px;
 }
 .tipo-card {
   position: relative;
@@ -7435,6 +7502,8 @@ button.filter-select .chev {
   background: #fff;
   border: 2px solid #e5eae5;
   border-radius: 12px;
+  /* Base em 16px: a classe é compartilhada com a tela de Lançamentos (cards de
+     aging) — o respiro desta tela entra escopado em .enviar-fluxo logo abaixo */
   padding: 16px;
   cursor: pointer;
   transition:
@@ -7446,6 +7515,11 @@ button.filter-select .chev {
   font-family: inherit;
   color: inherit;
   text-decoration: none;
+}
+/* Respiro interno do card desta tela — 24px do tipo-lancamento do Ajuste de
+   Saldo; escopado porque .tipo-card também é usada fora da tela Enviar */
+.enviar-fluxo .tipo-card {
+  padding: 24px;
 }
 .tipo-card:hover {
   transform: translateY(-4px);
@@ -7638,4 +7712,130 @@ button.filter-select .chev {
 .enviar-voltar:hover {
   background: #f8faf8;
   border-color: #b9c9bb;
+}
+
+/* Responsividade do fluxo — espelho dos breakpoints do tipo-lancamento do
+   Ajuste de Saldo: coluna única + padding reduzido em larguras menores */
+@media (max-width: 768px) {
+  .enviar-fluxo {
+    padding: 16px 16px 96px;
+  }
+  .tipos-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .enviar-fluxo .tipo-card {
+    padding: 20px;
+  }
+}
+@media (max-width: 480px) {
+  .tipos-grid {
+    gap: 12px;
+  }
+  .enviar-fluxo .tipo-card {
+    padding: 16px;
+  }
+}
+
+/* ================================================================
+   Recebimento — abas (fluxo de leitura × pedidos pendentes) e
+   progresso por pedido durante a conferência: faixa % com amarelo
+   em andamento / verde no 100%, chip do pedido nas caixas lidas
+   ================================================================ */
+/* Respiro vertical da tela: wrapper flex empilha tabs e painéis com o
+   mesmo gap do dashboard (14px) — sem margem avulsa para não dobrar */
+.receb-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.receb-tabs {
+  margin-bottom: 0;
+}
+.receb-progress-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 14px 20px 14px;
+}
+.receb-progress {
+  border: 1px solid #e7ebef;
+  border-left: 3px solid #eba539;
+  border-radius: 10px;
+  background: #fbfdfb;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.receb-progress.done {
+  border-color: #bfe0c4;
+  border-left-color: #338d3d;
+  background: #f3faf4;
+}
+.receb-progress-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.receb-progress-id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.receb-progress-id strong {
+  font-size: 13.5px;
+  color: #314138;
+}
+.receb-chip {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #e3f2fd;
+  color: #1565c0;
+  font-size: 11px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+.receb-progress-nums {
+  font-size: 12.5px;
+  color: #6b7280;
+  white-space: nowrap;
+}
+.receb-progress-nums strong {
+  color: #314138;
+  font-weight: 700;
+}
+.receb-track {
+  height: 9px;
+  border-radius: 6px;
+  background: #eef1ee;
+  overflow: hidden;
+}
+.receb-track > span {
+  display: block;
+  height: 100%;
+  border-radius: 6px;
+  background: #eba539;
+  transition: width 0.25s ease;
+}
+.receb-progress.done .receb-track > span {
+  background: #338d3d;
+}
+.receb-progress-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  color: #84909e;
+}
+.receb-pct {
+  font-weight: 700;
+  color: #e65100;
+}
+.receb-progress.done .receb-pct {
+  color: #338d3d;
 }

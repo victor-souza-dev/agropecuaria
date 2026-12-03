@@ -1,17 +1,28 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, Outlet, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router";
+// Fonte única dos tipos de ator e do contexto derivado das regras de perfis (catálogo
+// TIPOS_ATOR + consultas da matriz). Os nomes importados são os MESMOS que viviam aqui —
+// os call sites existentes não mudam; nada de lista paralela.
+import {
+  TIPOS_ATOR,
+  atorPorRole,
+  consultaVendaDaLoja,
+  labelPerfil,
+  leitorExigidoNaOrigem,
+  perfilMovimentos,
+  perfilPorRole,
+  podeEnviarPapel,
+  temRecebimentoPapel,
+  tiposDeAtorPara,
+  type PerfilCatalogo,
+  type PerfilRegras,
+  type RegraFluxo,
+  type Role,
+} from "./dominio";
+import { SEED_VERSION, carregarMundo, clonarProfundo, limparMundo, salvarMundo } from "./persistencia";
+import { useContextoPapel } from "./useContextoPapel";
 
-type Role =
-  | "seapi"
-  | "loja"
-  | "pf"
-  | "prefeitura"
-  | "cooperativa"
-  | "ida"
-  | "posto"
-  | "fabrica"
-  | "produtor";
 type Page =
   | "estoque"
   | "recebimento"
@@ -26,10 +37,9 @@ type Page =
   | "numeracao"
   | "automacoes"
   | "pedidos"
-  | "solicitar"
-  | "transferir";
+  | "solicitar";
 type Modal = null | {
-  type: "transferir" | "perda" | "venda" | "devolver" | "estornar";
+  type: "transferir" | "perda" | "venda" | "devolver" | "estornar" | "reset-demo";
   id?: number;
 };
 
@@ -606,9 +616,7 @@ function pedidosSdaSeed(): PedidoSda[] {
   ];
 }
 
-type PerfilCatalogo = { code: string; desc: string; holders: number; label?: string };
-
-type PerfilRegras = Record<string, { origem: RegraFluxo; destino: RegraFluxo }>;
+// PerfilCatalogo / PerfilRegras / RegraFluxo vivem em dominio.ts (fonte única — importados)
 
 type AuditoriaMatrizRow = {
   data: string;
@@ -640,26 +648,13 @@ const PERFIS_INICIAIS: PerfilCatalogo[] = [
   { code: "PRODUTOR", desc: "Fim da linha da custódia: recebe os brincos para aplicar nos animais da produção rural", holders: 1 },
 ];
 
-const roles: { id: Role; label: string; detail: string }[] = [
-  { id: "seapi", label: "SEAPI", detail: "Fiscal estadual" },
-  {
-    id: "loja",
-    label: "Atendente de agropecuária",
-    detail: "Marina Duarte · Pampa Sul Ltda.",
-  },
-  { id: "pf", label: "Habilitado (credenciado)", detail: "Antônio C. Silveira" },
-  { id: "prefeitura", label: "Estocador municipal", detail: "Prefeitura de Bagé" },
-  { id: "cooperativa", label: "Integradora de leite", detail: "Cooperativa Vale do Verde" },
-  { id: "ida", label: "Inspetoria (IDA)", detail: "Fiscal estadual · Inspetoria de Bagé" },
-  { id: "posto", label: "Escritório (EDA)", detail: "Atendente · EDA Hulha Negra" },
-  { id: "fabrica", label: "Fábrica de brincos", detail: "Identifica Brasil S.A." },
-  { id: "produtor", label: "Produtor rural", detail: "João Pedro Fagundes" },
-];
+// Catálogo único de tipos de ator — TIPOS_ATOR em dominio.ts é a fonte (id/perfil/rótulos/
+// ator titular/recebe). Alias compatível: todos os call sites de `roles` continuam iguais.
+const roles: { id: Role; label: string; detail: string }[] = TIPOS_ATOR;
 
 const nav: Record<Role, { id: Page; label: string; icon: string }[]> = {
   seapi: [
     { id: "estoque", label: "Estoque", icon: "box" },
-    { id: "recebimento", label: "Recebimento", icon: "scan" },
     { id: "historico", label: "Lançamentos", icon: "history" },
     { id: "pedidos-sda", label: "Aprovações", icon: "request" },
     { id: "habilitacao", label: "Gestão de estocadores", icon: "users" },
@@ -669,75 +664,48 @@ const nav: Record<Role, { id: Page; label: string; icon: string }[]> = {
   ],
   loja: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
-    { id: "recebimento", label: "Recebimento", icon: "scan" },
     { id: "venda", label: "Venda de Brincos", icon: "sale" },
     { id: "historico", label: "Lançamentos", icon: "history" },
     { id: "solicitar", label: "Solicitar brincos", icon: "request" },
   ],
   pf: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
-    { id: "recebimento", label: "Recebimento", icon: "scan" },
     { id: "historico", label: "Lançamentos", icon: "history" },
   ],
   prefeitura: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
-    { id: "recebimento", label: "Recebimento", icon: "scan" },
     { id: "historico", label: "Lançamentos", icon: "history" },
   ],
   cooperativa: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
-    { id: "recebimento", label: "Recebimento", icon: "scan" },
     { id: "historico", label: "Lançamentos", icon: "history" },
   ],
   ida: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
-    { id: "recebimento", label: "Recebimento", icon: "scan" },
     { id: "historico", label: "Lançamentos", icon: "history" },
   ],
   posto: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
-    { id: "recebimento", label: "Recebimento", icon: "scan" },
     { id: "historico", label: "Lançamentos", icon: "history" },
   ],
   fabrica: [
     { id: "pedidos", label: "Fila de pedidos", icon: "factory" },
     { id: "numeracao-solicitada", label: "Solicitar faixa de numeração", icon: "hash" },
-    { id: "historico", label: "Meus envios", icon: "history" },
+    { id: "historico", label: "Lançamentos", icon: "history" },
   ],
   produtor: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
-    { id: "transferir", label: "Transferir brincos", icon: "transfer" },
     { id: "historico", label: "Lançamentos", icon: "history" },
   ],
 };
 
-// Ator titular de cada role — usado pela Central de Pendências (quem logado decide/recebe)
-const atorPorRole: Record<Role, string> = {
-  seapi: "SEAPI",
-  loja: "Agropecuária Pampa Sul Ltda.",
-  pf: "Antônio Carlos Silveira",
-  prefeitura: "Prefeitura Municipal de Bagé",
-  cooperativa: "Cooperativa Agropecuária Vale do Verde",
-  ida: "Inspetoria de Defesa Agropecuária — Região Sul",
-  posto: "Escritório de Defesa Agropecuária — Caxias do Sul",
-  fabrica: "Fábrica de Brincos Oficiais RS Ltda.",
-  produtor: "João Pedro Fagundes",
-};
+// Papéis que tinham "Recebimento" no menu antes do refinamento 03/12 — derivados do
+// catálogo único (TIPOS_ATOR.recebe) em dominio.ts (importado — PAPEIS_COM_RECEBIMENTO).
 
-// Papel logado → código do perfil na matriz RN-012 — chave da modularização por papel
-// (RN-033): telas derivadas leem a célula do perfil do logado (ex.: tela de Recebimento
-// lê a célula Recebimento · Receber do perfil para BLOQUEIO × modo leitor × fluxo manual).
-const perfilPorRole: Record<Role, string> = {
-  seapi: "SEAPI",
-  loja: "LOJA_AGROPECUARIA",
-  pf: "CREDENCIADO",
-  prefeitura: "PREFEITURA",
-  cooperativa: "COOPERATIVA_LEITE",
-  ida: "INSPETORIA",
-  posto: "POSTO",
-  fabrica: "FABRICA",
-  produtor: "PRODUTOR",
-};
+// Ator titular de cada role — derivado do catálogo único em dominio.ts (atorPorRole).
+
+// Papel logado → código do perfil na matriz RN-012 — derivado do catálogo único em
+// dominio.ts (perfilPorRole); telas derivadas leem a célula do perfil do logado (RN-033).
 
 const pageMeta: Record<Page, [string, string]> = {
   estoque: ["Estoque", "Consulte os brincos sob custódia e suas situações."],
@@ -777,10 +745,6 @@ const pageMeta: Record<Page, [string, string]> = {
   ],
   pedidos: ["Fila de pedidos da fábrica", "Pedidos aguardando produção e declaração de envio."],
   solicitar: ["Solicitar brincos", "Solicite novos brincos a uma fábrica habilitada."],
-  transferir: [
-    "Transferir brincos",
-    "Envie brincos da sua custódia para outro produtor rural — a transferência fica registrada na cadeia.",
-  ],
   enviar: [
     "Enviar brincos",
     "Declare os lançamentos de saída da sua custódia — os tipos disponíveis derivam da matriz de perfis do seu papel (RN-033).",
@@ -792,28 +756,11 @@ function pageTitle(role: Role, page: Page): string {
   return pageMeta[page][0];
 }
 
-function pageSubtitle(role: Role, page: Page): string {
-  if (role === "seapi" && page === "estoque")
-    return "Visão administrativa: estoques de todos os titulares. Selecione um titular para abrir a posição detalhada dele.";
-  return pageMeta[page][1];
-}
+// pageSubtitle removida — o padrão Vacinação não repete subtítulo institucional na casca
+// (um título por página, no header da tela; subtítulos saíram de todas as páginas).
 
-// Lançamentos com ORIGEM ≠ BLOQUEIO na matriz do perfil — os tipos que o papel pode ENVIAR
-// (RN-033: derivação pelo papel; sem restrição registrada = LIVRE). Abastecimento (origem é a
-// fábrica) e Estorno (exclusivo da SEAPI na matriz) nunca aparecem para estocadores.
-function movimentosEnvioDoPerfil(perfil: string, regras: Record<string, PerfilRegras>): string[] {
-  return perfilMovimentos
-    .filter((m) => m !== "Abastecimento" && m !== "Estorno")
-    .filter((m) => (regras[perfil]?.[m]?.origem?.tipo ?? "LIVRE") !== "BLOQUEIO");
-}
-
-// Flag ORIGEM do perfil (CR-033): a célula Enviar do lançamento exige leitura do brinco —
-// a declaração do envio opera em modo leitor (entrada manual bloqueada). BLOQUEIO prevalece
-// (a tela nem abre para o lançamento — ausente do acesso, RN-033).
-function leitorExigidoNaOrigem(perfil: string, movimento: string, regras: Record<string, PerfilRegras>): boolean {
-  const regra = regras[perfil]?.[movimento]?.origem;
-  return !!regra && regra.tipo !== "BLOQUEIO" && !!regra.exigeLeitor;
-}
+// movimentosEnvioDoPerfil / leitorExigidoNaOrigem vivem em dominio.ts (fonte única,
+// importados) — consultas derivadas da matriz vigente, call sites preservados.
 
 const stockBase = [
   {
@@ -900,8 +847,8 @@ const faixaPieces: Record<string, { titular: string; s1: string; s2: string; qty
   "10543005700501": [
     { titular: "Depósito central SEAPI", s1: "10543005700501", s2: "10543005701100", qty: 600, note: "abastecida 03/06" },
     { titular: "Depósito central SEAPI", s1: "10543005701101", s2: "10543005701300", qty: 200, note: "abastecida 05/06" },
-    { titular: "Prefeitura Municipal de Bagé", s1: "10543005701301", s2: "10543005701700", qty: 400, note: "distribuída 12/05 — herdada" },
-    { titular: "Antônio C. Silveira", s1: "10543005701701", s2: "10543005701800", qty: 100, note: "herdada" },
+    { titular: "Prefeitura Municipal de Bagé", s1: "10543005701301", s2: "10543005701700", qty: 400, note: "distribuída 12/05 — antiga" },
+    { titular: "Antônio C. Silveira", s1: "10543005701701", s2: "10543005701800", qty: 100, note: "antiga" },
     { titular: "Depósito central SEAPI", s1: "10543005701801", s2: "10543005702200", qty: 400, note: "abastecida 09/06" },
   ],
   "076210077200001": [
@@ -922,16 +869,28 @@ const faixaPieces: Record<string, { titular: string; s1: string; s2: string; qty
   ],
 };
 
+// Restaura os pedaços persistidos NO objeto-módulo (mutação in place — as telas leem
+// faixaPieces por referência durante o render; chamada na hidratação, seguida de re-render)
+function restaurarFaixaPieces(
+  pedacos: Record<string, { titular: string; s1: string; s2: string; qty: number; note: string }[]>,
+) {
+  for (const chave of Object.keys(faixaPieces)) delete faixaPieces[chave];
+  for (const [chave, pedacosChave] of Object.entries(pedacos)) faixaPieces[chave] = pedacosChave;
+}
+
 const numberingRanges = [
   // Semântica oficial (ADR-037 emendado, PEND-003): INTERNACIONAL 076+2100772+seq 5 = 15 dígitos ·
   // SISBOV 105+4300570+seq 4 = 14 dígitos. Situações válidas: Disponível × Distribuída (§A.4);
   // destino de faixa é FÁBRICA (CR-021) — os brincos produzidos é que seguem aos titulares;
   // régua = partição (sem sobreposição de intervalos).
-  { start: "10543005700001", end: "10543005700500", qty: 500, tipo: "SISBOV", origem: "Interna", situacao: "Distribuída", destino: "Brinco Sul Indústria", dataCadastro: "18/01/2024", fonteInterna: true, criadoPor: "Régua do programa (herdada)", modoGeracao: "Herdada" },
+  { start: "10543005700001", end: "10543005700500", qty: 500, tipo: "SISBOV", origem: "Interna", situacao: "Distribuída", destino: "Brinco Sul Indústria", dataCadastro: "18/01/2024", fonteInterna: true, criadoPor: "Régua do programa (antiga)", modoGeracao: "Antigo" },
   { start: "076210077200001", end: "076210077210000", qty: 10000, tipo: "INTERNACIONAL", origem: "Interna", situacao: "Distribuída", destino: "Identifica Brasil S.A.", dataCadastro: "02/03/2025", fonteInterna: true, criadoPor: "Geração automática — reposição de estoque", modoGeracao: "Automática" },
+  { start: "076210077210001", end: "076210077212000", qty: 2000, tipo: "INTERNACIONAL", origem: "PNIB", situacao: "Distribuída", destino: "Brinco Sul Indústria", dataCadastro: "15/02/2025", fonteInterna: false, criadoPor: "Autorização PNIB nº 038/2025 — SEAPI", modoGeracao: "Manual" },
   { start: "076210077220001", end: "076210077226000", qty: 6000, tipo: "INTERNACIONAL", origem: "Interna", situacao: "Distribuída", destino: "Identifica Brasil S.A.", dataCadastro: "05/05/2025", fonteInterna: true, criadoPor: "Ana R. Farias — SEAPI", modoGeracao: "Manual" },
   { start: "10543005700501", end: "10543005702200", qty: 1700, tipo: "SISBOV", origem: "Interna", situacao: "Distribuída", destino: "Identifica Brasil S.A.", dataCadastro: "01/06/2025", fonteInterna: true, criadoPor: "Geração automática — reposição de estoque", modoGeracao: "Automática" },
   { start: "076210077226001", end: "076210077230000", qty: 4000, tipo: "INTERNACIONAL", origem: "Interna", situacao: "Disponível", destino: null, dataCadastro: "12/06/2025", fonteInterna: true, criadoPor: "Carlos M. Duarte — SEAPI", modoGeracao: "Manual" },
+  { start: "076210077230001", end: "076210077234000", qty: 4000, tipo: "INTERNACIONAL", origem: "PNIB", situacao: "Disponível", destino: null, dataCadastro: "20/06/2025", fonteInterna: false, criadoPor: "Autorização PNIB nº 121/2025 — SEAPI", modoGeracao: "Manual" },
+  { start: "076210077234001", end: "076210077236000", qty: 2000, tipo: "INTERNACIONAL", origem: "PNIB", situacao: "Distribuída", destino: "Identifica Brasil S.A.", dataCadastro: "28/04/2025", fonteInterna: false, criadoPor: "Autorização PNIB nº 074/2025 — SEAPI", modoGeracao: "Manual" },
   { start: "10543005702201", end: "10543005706200", qty: 4000, tipo: "SISBOV", origem: "Interna", situacao: "Disponível", destino: null, dataCadastro: "12/06/2025", fonteInterna: true, criadoPor: "Carlos M. Duarte — SEAPI", modoGeracao: "Manual" },
 ];
 
@@ -1481,18 +1440,19 @@ function tipoDaNumeracao(valor: string): string {
 }
 
 // Formato de exibição POR TIPO de numeração (regra do operador: SISBOV tem DV;
-// Internacional NÃO tem). Agrupamentos distintos por tipo — decomposição canônica
-// prefixo · estabelecimento · sequência:
-// · SISBOV (105): cru 14 = 3 + 7 + seq 4 + DV destacado → 105.4300570.0001-6
-// · INTERNACIONAL (076): 15 = 3 + 7 + seq 5, SEM segmento de DV → 076.2100772.00453
+// Internacional NÃO tem). Agrupamento próprio por tipo:
+// · SISBOV (105): UM ÚNICO PONTO após o prefixo — o restante cru (11 dígitos:
+//   estabelecimento + sequência) + DV após traço → 105.43005700001-6 (decisão 03/12)
+// · INTERNACIONAL (076): UM ÚNICO PONTO após o prefixo — o restante cru, sem
+//   demais agrupamentos e sem DV → 076.210077200241 (decisão do operador)
 function formatarNumeroBrinco(tipo: string | undefined, valor: string): string {
   const d = valor.replace(/\D/g, "");
   const t = tipo || tipoDaNumeracao(valor);
   if (t === "SISBOV" && d.startsWith("105") && d.length === 14) {
-    return `${d.slice(0, 3)}.${d.slice(3, 10)}.${d.slice(10)}-${dvSisbov(d)}`;
+    return `${d.slice(0, 3)}.${d.slice(3)}-${dvSisbov(d)}`;
   }
   if (t === "INTERNACIONAL" && d.startsWith("076") && d.length === 15) {
-    return `${d.slice(0, 3)}.${d.slice(3, 10)}.${d.slice(10)}`;
+    return `${d.slice(0, 3)}.${d.slice(3)}`;
   }
   return formatTag(valor);
 }
@@ -1509,7 +1469,7 @@ function TagNumeroBrinco({ tipo, valor }: { tipo?: string; valor: string }) {
         className="num-brinco num-brinco--sisbov"
         title="Nacional · SISBOV — cru de 14 dígitos + dígito verificador (destacado)"
       >
-        {d.slice(0, 3)}.{d.slice(3, 10)}.{d.slice(10)}
+        {d.slice(0, 3)}.{d.slice(3)}
         <span className="num-brinco-dv">-{dvSisbov(d)}</span>
       </span>
     );
@@ -1520,11 +1480,20 @@ function TagNumeroBrinco({ tipo, valor }: { tipo?: string; valor: string }) {
         className="num-brinco num-brinco--internacional"
         title="Internacional — 15 dígitos, sem dígito verificador"
       >
-        {d.slice(0, 3)}.{d.slice(3, 10)}.{d.slice(10)}
+        {d.slice(0, 3)}.{d.slice(3)}
       </span>
     );
   }
   return <span className="num-brinco">{formatTag(valor)}</span>;
+}
+
+// Exibição dos códigos da tela de Recebimento — regra do operador: os DOIS padrões
+// saem pelo formatador canônico por tipo (Internacional 076 → 076.210077200241,
+// decisão 02/12; SISBOV 105 → 105.43005700001-6, decisão 03/12). Padrão fora do
+// par conhecido segue o fallback de formatarNumeroBrinco. Validação segue sobre
+// o valor cru; isso é display.
+function formatarCodigoRecebimento(valor: string): string {
+  return formatarNumeroBrinco(tipoDaNumeracao(valor), valor);
 }
 
 function Badge({ children, tone = "neutral" }: { children: React.ReactNode; tone?: string }) {
@@ -1638,12 +1607,16 @@ export default function Prototype() {
   // "enviar" não está no menu (acesso via botão "Novo lançamento" na tela de Lançamentos —
   // refinamento 03/12), mas segue sendo página válida do papel: entra em allowedPages pela
   // mesma derivação da matriz (RN-033) — ORIGEM ≠ BLOQUEIO; fábrica fora (ENVIO_FABRICA, CR-013).
-  const podeEnviarNestePapel =
-    role !== "fabrica" &&
-    movimentosEnvioDoPerfil(perfilPorRole[role], regras).length > 0;
-  const allowedPages = podeEnviarNestePapel
-    ? [...navDoPapel.map((item) => item.id), "enviar" as Page]
-    : navDoPapel.map((item) => item.id);
+  const podeEnviarNestePapel = podeEnviarPapel(role, regras);
+  // "recebimento" também saiu do menu (refinamento 03/12 — dropdown no "Novo lançamento"),
+  // mas segue página válida dos papéis que o tinham: mantém-se em allowedPages para a
+  // guarda não expulsar /recebimento para o fallback (allowedPages[0] — estoque).
+  const recebeNestePapel = temRecebimentoPapel(role);
+  const allowedPages = [
+    ...navDoPapel.map((item) => item.id),
+    ...(podeEnviarNestePapel ? (["enviar"] as Page[]) : []),
+    ...(recebeNestePapel ? (["recebimento"] as Page[]) : []),
+  ];
   const page: Page = allowedPages.includes(routePage as Page)
     ? (routePage as Page)
     : isPedidoSdaFormPage
@@ -1694,24 +1667,22 @@ export default function Prototype() {
     pathSegments[3] === "auditoria";
   const isAutomacoesAuditoriaPage =
     page === "automacoes" && pathSegments.length === 3 && pathSegments[2] === "auditoria";
-  const headingTitle = isMovementItemsPage
-    ? "Itens do lançamento"
-    : isTagDetailPage
-      ? "Detalhes do brinco"
-      : isRequestDetailPage
-        ? "Detalhes da solicitação"
-        : isRangeDetailPage
-          ? "Detalhes da faixa de numeração"
-          : pageTitle(role, page);
-  const headingDescription = isMovementItemsPage
-    ? "Consulte individualmente os brincos vinculados e sua situação na cadeia de custódia."
-    : isTagDetailPage
-      ? "Acompanhe a identificação, a custódia atual e todo o histórico do item."
-      : isRequestDetailPage
-        ? "Acompanhe a situação, o atendimento da fábrica e os eventos do pedido."
-        : isRangeDetailPage
-          ? "Consulte os dados completos da faixa, distribuições associadas e rastreabilidade da numeração."
-          : pageSubtitle(role, page);
+  // Padrão Vacinação: UM título por página, no header da própria tela (título ⟷ actions,
+  // extremidades opostas). A casca renderiza título APENAS onde a página não tem o dela —
+  // detalhes sem header próprio (Itens do lançamento) e fluxos sem título próprio
+  // (recebimento, venda, solicitar, fila de pedidos, novo pedido SDA). Páginas de listagem
+  // e detalhes COM header próprio (estoque, historico, habilitacao, pedidos-sda, numeracao,
+  // numeracao-fabrica, automacoes, numeracao-solicitada, enviar, pedir/fila,
+  // auditorias, detalhes com h1/h2 hero) não repetem o título na casca. Subtítulo
+  // institucional saiu de todas as páginas.
+  const exibeTituloCasca =
+    isMovementItemsPage ||
+    isPedidoSdaFormPage ||
+    (page === "solicitar" && !isRequestDetailPage) ||
+    page === "recebimento" ||
+    page === "venda" ||
+    page === "pedidos";
+  const headingTitle = isMovementItemsPage ? "Itens do lançamento" : pageTitle(role, page);
   const [modal, setModal] = useState<Modal>(null);
   const [toast, setToast] = useState("");
   const [producerAdded, setProducerAdded] = useState<string[]>([]);
@@ -1770,6 +1741,161 @@ export default function Prototype() {
   const [expanded, setExpanded] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const currentRole = roles.find((r) => r.id === role)!;
+
+  // ── Persistência da demo (persistencia.ts — IndexedDB puro) ─────────────────
+  // Fatias de ESTADO DE MUNDO observadas para o save com debounce; estado de UI (abas,
+  // modais, toasts, steps, loading, busca/filtros) nunca persiste. Render inicial usa os
+  // seeds; a hidratação é async e aplica o mundo salvo em seguida.
+  const hidratadoRef = useRef(false);
+  const [, setHidratadoTick] = useState(0);
+  const composerRef = useRef<() => Record<string, unknown>>(() => ({}));
+
+  function composeEstadoMundo(): Record<string, unknown> {
+    return {
+      regras,
+      moves,
+      pendencias,
+      producerAdded,
+      perfis,
+      auditoriaMatriz,
+      auditoriaAutomacoes,
+      auditoriaEstocadores,
+      requests,
+      pedidosSda,
+      numSolicitacoes,
+      guardaVolume,
+      anomaliasVolume,
+      producaoFabrica,
+      estocadores,
+      atendentes,
+      trilhaTransicao,
+      pedidosFabrica,
+      faixaPieces: clonarProfundo(faixaPieces),
+      faixaConcedidaSeq,
+    };
+  }
+  composerRef.current = composeEstadoMundo;
+
+  function aplicarEstadoMundo(estado: Record<string, unknown>) {
+    if (estado.faixaConcedidaSeq != null) faixaConcedidaSeq = estado.faixaConcedidaSeq as number;
+    if (estado.faixaPieces && typeof estado.faixaPieces === "object") {
+      restaurarFaixaPieces(clonarProfundo(estado.faixaPieces) as typeof faixaPieces);
+    }
+    if (estado.regras) setRegras(estado.regras as Record<string, PerfilRegras>);
+    if (estado.moves) setMoves(estado.moves as typeof initialMoves);
+    if (estado.pendencias) setPendencias(estado.pendencias as Pendencia[]);
+    if (estado.producerAdded) setProducerAdded(estado.producerAdded as string[]);
+    if (estado.perfis) setPerfis(estado.perfis as PerfilCatalogo[]);
+    if (estado.auditoriaMatriz)
+      setAuditoriaMatriz(estado.auditoriaMatriz as AuditoriaMatrizRow[]);
+    if (estado.auditoriaAutomacoes)
+      setAuditoriaAutomacoes(
+        estado.auditoriaAutomacoes as Record<number, RegistroAuditoria[]>,
+      );
+    if (estado.auditoriaEstocadores)
+      setAuditoriaEstocadores(estado.auditoriaEstocadores as Record<string, RegistroAuditoria[]>);
+    if (estado.requests) setRequests(estado.requests as RequestRecord[]);
+    if (estado.pedidosSda) setPedidosSda(estado.pedidosSda as PedidoSda[]);
+    if (estado.numSolicitacoes)
+      setNumSolicitacoes(estado.numSolicitacoes as NumSolicitacao[]);
+    if (estado.guardaVolume)
+      setGuardaVolume(
+        estado.guardaVolume as { modo: "BLOQUEAR" | "AVISAR"; multiplicador: number },
+      );
+    if (estado.anomaliasVolume)
+      setAnomaliasVolume(
+        estado.anomaliasVolume as {
+          quando: string;
+          ator: string;
+          qty: number;
+          media: number;
+          vezes: number;
+          modo: "BLOQUEAR" | "AVISAR";
+        }[],
+      );
+    if (estado.producaoFabrica)
+      setProducaoFabrica(
+        estado.producaoFabrica as {
+          pronto: number;
+          produzidoSemNum: number;
+          numeracaoConcedida: number;
+        },
+      );
+    if (estado.estocadores) setEstocadores(estado.estocadores as Estocador[]);
+    if (estado.atendentes) setAtendentes(estado.atendentes as Record<string, Atendente[]>);
+    if (estado.trilhaTransicao)
+      setTrilhaTransicao(estado.trilhaTransicao as EventoTransicao[]);
+    if (estado.pedidosFabrica)
+      setPedidosFabrica(estado.pedidosFabrica as PedidoFabrica[]);
+  }
+
+  // Hydration no mount: carrega o registro do IndexedDB; seedVersion diferente da vigente
+  // → descarta e re-semeia (proteção contra seeds velhos quando editamos a demo).
+  useEffect(() => {
+    let ativo = true;
+    (async () => {
+      const registro = await carregarMundo();
+      if (!ativo) return;
+      if (registro) {
+        if (registro.seedVersion === SEED_VERSION && registro.estado) {
+          aplicarEstadoMundo(registro.estado);
+        } else {
+          void limparMundo();
+        }
+      }
+      hidratadoRef.current = true;
+      setHidratadoTick((tick) => tick + 1); // re-render: telas releem faixaPieces restaurada
+    })();
+    return () => {
+      ativo = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Save com debounce (~500ms) observando as fatias de estado de mundo. O intervalo cobre
+  // mutações fora do estado React (faixaPieces mutada in place na distribuição de faixas)
+  // e o pagehide é a rede de segurança no fechamento da aba.
+  useEffect(() => {
+    if (!hidratadoRef.current) return;
+    const timer = window.setTimeout(() => {
+      void salvarMundo(composerRef.current());
+    }, 500);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    regras,
+    moves,
+    pendencias,
+    producerAdded,
+    perfis,
+    auditoriaMatriz,
+    auditoriaAutomacoes,
+    auditoriaEstocadores,
+    requests,
+    pedidosSda,
+    numSolicitacoes,
+    guardaVolume,
+    anomaliasVolume,
+    producaoFabrica,
+    estocadores,
+    atendentes,
+    trilhaTransicao,
+    pedidosFabrica,
+  ]);
+  useEffect(() => {
+    const intervalo = window.setInterval(() => {
+      if (hidratadoRef.current) void salvarMundo(composerRef.current());
+    }, 10000);
+    const aoDescarregar = () => {
+      if (hidratadoRef.current) void salvarMundo(composerRef.current());
+    };
+    window.addEventListener("pagehide", aoDescarregar);
+    return () => {
+      window.clearInterval(intervalo);
+      window.removeEventListener("pagehide", aoDescarregar);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const canonicalPath = `/${role}/${page}`;
@@ -1861,6 +1987,12 @@ export default function Prototype() {
           <div className="environment">
             <span></span> Ambiente de demonstração
           </div>
+          <button
+            className="btn secondary small"
+            onClick={() => setModal({ type: "reset-demo" })}
+          >
+            Reiniciar demonstração
+          </button>
           <label className="role-picker">
             <span>Visualizando como</span>
             <select value={role} onChange={(e) => changeRole(e.target.value as Role)}>
@@ -1957,8 +2089,7 @@ export default function Prototype() {
                   pageTitle(role, page)
                 )}
               </div>
-              <h1>{headingTitle}</h1>
-              <p>{headingDescription}</p>
+              {exibeTituloCasca && <h1>{headingTitle}</h1>}
             </div>
           </div>
         )}
@@ -2144,6 +2275,34 @@ export default function Prototype() {
           }
         />
       )}
+      {modal?.type === "reset-demo" && (
+        <ModalShell
+          title="Reiniciar demonstração"
+          subtitle="O mundo da demo volta ao estado inicial das seeds."
+          onClose={() => setModal(null)}
+        >
+          <div className="modal-body">
+            <p>
+              Tudo o que foi criado ou alterado nesta demonstração — lançamentos, pedidos,
+              estoques, pendências e as regras da matriz — será descartado e o ambiente
+              recarregará com os dados originais.
+            </p>
+            <div className="modal-actions">
+              <button className="btn secondary" onClick={() => setModal(null)}>
+                Cancelar
+              </button>
+              <button
+                className="btn danger"
+                onClick={() => {
+                  void limparMundo().then(() => window.location.reload());
+                }}
+              >
+                Reiniciar agora
+              </button>
+            </div>
+          </div>
+        </ModalShell>
+      )}
       {toast && <Toast message={toast} onClose={() => setToast("")} />}
     </div>
   );
@@ -2158,14 +2317,6 @@ export function ModulePage({ page }: { page: Page }) {
     page === "habilitacao" && habilitacaoSegs.length === 4 && habilitacaoSegs[2] === "estocador";
 
   switch (page) {
-    case "transferir":
-      return (
-        <ProdutorTransferirPage
-          notify={context.notify}
-          role={context.role}
-          regras={context.regras}
-        />
-      );
     case "enviar":
       return (
         <EnviarBrincosPage
@@ -3318,7 +3469,7 @@ export function RangeDetailPage() {
                 </h4>
                 <p>
                   Gerada por {range.criadoPor}
-                  {range.modoGeracao !== "Herdada" && ` (${range.modoGeracao.toLowerCase()})`} ·{" "}
+                  {range.modoGeracao !== "Antigo" && ` (${range.modoGeracao.toLowerCase()})`} ·{" "}
                   {range.qty.toLocaleString("pt-BR")} brincos &middot;{" "}
                   {labelTipoBrinco(range.tipo)}
                 </p>
@@ -3457,7 +3608,7 @@ function StockPage({
   const brincosDoTitular = blocosDoTitular.flatMap((b) =>
     Array.from({ length: b.qty }, (_, i) => ({
       number: String(Number(b.start) + i).padStart(15, "0"),
-      faixa: `${formatTag(b.start)} a ${formatTag(b.end)}`,
+      faixa: `${formatarCodigoRecebimento(b.start)} a ${formatarCodigoRecebimento(b.end)}`,
       fabricante: b.fabricante,
       status: b.status,
       entrada: b.source,
@@ -3743,7 +3894,7 @@ function StockPage({
                   <div>
                     <span className="eyebrow">FAIXA {String(i + 1).padStart(2, "0")}</span>
                     <strong>
-                      {formatTag(s.start)} <em>a</em> {formatTag(s.end)}
+                      {formatarCodigoRecebimento(s.start)} <em>a</em> {formatarCodigoRecebimento(s.end)}
                     </strong>
                     <small>{s.source}</small>
                     <small className="range-fabricante">
@@ -3789,8 +3940,8 @@ function StockPage({
                   <div>
                     <span className="eyebrow">CRÉDITO IMEDIATO · AGORA</span>
                     <strong>
-                      {formatTag(producerAdded[0])} <em>a</em>{" "}
-                      {formatTag(producerAdded[producerAdded.length - 1])}
+                      {formatarCodigoRecebimento(producerAdded[0])} <em>a</em>{" "}
+                      {formatarCodigoRecebimento(producerAdded[producerAdded.length - 1])}
                     </strong>
                     <small>Venda pela Agropecuária Pampa Sul</small>
                   </div>
@@ -3820,7 +3971,7 @@ function StockPage({
                 {brincosFiltrados.map((b) => (
                   <tr key={b.number}>
                     <td className="tag-number">
-                      <Link to={`/${role}/estoque/brinco/${b.number}`}>{formatTag(b.number)}</Link>
+                      <Link to={`/${role}/estoque/brinco/${b.number}`}>{formatarCodigoRecebimento(b.number)}</Link>
                     </td>
                     <td>
                       <Link to={`/${role}/estoque/brinco/${b.number}`}>{b.faixa}</Link>
@@ -3834,7 +3985,7 @@ function StockPage({
                       <Link
                         className="icon-btn detail-link"
                         to={`/${role}/estoque/brinco/${b.number}`}
-                        aria-label={`Ver detalhes do brinco ${formatTag(b.number)}`}
+                        aria-label={`Ver detalhes do brinco ${formatarCodigoRecebimento(b.number)}`}
                         title="Ver detalhes do brinco"
                       >
                         <Icon name="eye" size={17} />
@@ -3909,7 +4060,7 @@ function EstoqueTitularPage({ role, nome }: { role: Role; nome: string }) {
   const brincosDoTitular = blocosDoTitular.flatMap((b) =>
     Array.from({ length: b.qty }, (_, i) => ({
       number: String(Number(b.start) + i).padStart(15, "0"),
-      faixa: `${formatTag(b.start)} a ${formatTag(b.end)}`,
+      faixa: `${formatarCodigoRecebimento(b.start)} a ${formatarCodigoRecebimento(b.end)}`,
       fabricante: b.fabricante,
       status: b.status,
       entrada: b.source,
@@ -4036,7 +4187,7 @@ function EstoqueTitularPage({ role, nome }: { role: Role; nome: string }) {
                   <div>
                     <span className="eyebrow">FAIXA {String(i + 1).padStart(2, "0")}</span>
                     <strong>
-                      {formatTag(s.start)} <em>a</em> {formatTag(s.end)}
+                      {formatarCodigoRecebimento(s.start)} <em>a</em> {formatarCodigoRecebimento(s.end)}
                     </strong>
                     <small>{s.source}</small>
                     <small className="range-fabricante">
@@ -4068,7 +4219,7 @@ function EstoqueTitularPage({ role, nome }: { role: Role; nome: string }) {
               <tbody>
                 {brincosFiltrados.slice(0, 50).map((b) => (
                   <tr key={b.number}>
-                    <td className="tag-number">{formatTag(b.number)}</td>
+                    <td className="tag-number">{formatarCodigoRecebimento(b.number)}</td>
                     <td>{b.faixa}</td>
                     <td>{b.fabricante}</td>
                     <td>
@@ -4132,7 +4283,7 @@ function ProdutorFaixaDetailPage({ s1, s2 }: { s1: string; s2: string }) {
         <div className="tag-detail-hero-copy">
           <div>
             <h1>
-              Faixa {formatTag(piece.s1)} a {formatTag(piece.s2)}
+              Faixa {formatarCodigoRecebimento(piece.s1)} a {formatarCodigoRecebimento(piece.s2)}
             </h1>
             <Badge tone={usado ? "red" : "green"}>{status}</Badge>
           </div>
@@ -4159,7 +4310,7 @@ function ProdutorFaixaDetailPage({ s1, s2 }: { s1: string; s2: string }) {
               <div>
                 <dt>Intervalo</dt>
                 <dd>
-                  {formatTag(piece.s1)} a {formatTag(piece.s2)}
+                  {formatarCodigoRecebimento(piece.s1)} a {formatarCodigoRecebimento(piece.s2)}
                 </dd>
               </div>
               <div>
@@ -4254,7 +4405,7 @@ function ProdutorFaixaDetailPage({ s1, s2 }: { s1: string; s2: string }) {
             <tbody>
               {brincos.map((b) => (
                 <tr key={b.number}>
-                  <td className="tag-number">{formatTag(b.number)}</td>
+                  <td className="tag-number">{formatarCodigoRecebimento(b.number)}</td>
                   <td>{padrao}</td>
                   <td>
                     <Badge tone={b.status === "Usado" ? "red" : "green"}>{b.status}</Badge>
@@ -4269,290 +4420,12 @@ function ProdutorFaixaDetailPage({ s1, s2 }: { s1: string; s2: string }) {
   );
 }
 
-// Transferência produtor → produtor (RN-030) — o produtor declara o envio de faixas da
-// própria custódia para outro produtor rural; a SEAPI pode exigir o aceite do destino pela
-// camada de aprovação (RN-023) quando necessário
-const PRODUTORES_DEMO = [
-  { nome: "Ricardo Alves Moraes", doc: "111.222.333-44", cidade: "Aceguá/RS" },
-  { nome: "Cláudia Regina Prass", doc: "555.666.777-88", cidade: "Hulha Negra/RS" },
-];
-
-function ProdutorTransferirPage({
-  notify,
-  role,
-  regras,
-}: {
-  notify: (m: string) => void;
-  role: Role;
-  regras: Record<string, PerfilRegras>;
-}) {
-  const navigate = useNavigate();
-  // Flag ORIGEM da matriz (CR-033): a regra do perfil não pode ser contornada pela tela
-  // dedicada — com o flag, a entrada da faixa é só por leitura (HID): a leitura seleciona a
-  // faixa na custódia; a seleção por clique fica desabilitada. Sem flag: fluxo manual de sempre.
-  const regraOrigem = regras[perfilPorRole[role]]?.["Transferência"]?.origem;
-  const leitorExigido = !!regraOrigem && regraOrigem.tipo !== "BLOQUEIO" && !!regraOrigem.exigeLeitor;
-  const [leituraInicio, setLeituraInicio] = useState("");
-  const [leituraFim, setLeituraFim] = useState("");
-  const [erroLeitura, setErroLeitura] = useState("");
-  const [selecionadas, setSelecionadas] = useState<string[]>([]);
-  const [buscaDestino, setBuscaDestino] = useState("");
-  const [destino, setDestino] = useState<(typeof PRODUTORES_DEMO)[number] | null>(null);
-  const faixas = Object.values(faixaPieces)
-    .flat()
-    .filter((p) => p.titular === "João Pedro Fagundes")
-    .map((p) => ({
-      s1: p.s1,
-      s2: p.s2,
-      qty: p.qty,
-      origem: p.note,
-      transferivel: !p.note.includes("aplicados"),
-    }));
-  const qtySelecionada = faixas
-    .filter((f) => selecionadas.includes(f.s1))
-    .reduce((n, f) => n + f.qty, 0);
-  const resultadosDestino = buscaDestino.trim()
-    ? PRODUTORES_DEMO.filter((p) =>
-        `${p.nome} ${p.doc}`.toLowerCase().includes(buscaDestino.trim().toLowerCase()),
-      )
-    : [];
-
-  function toggle(s1: string, transferivel: boolean) {
-    if (!transferivel) return;
-    setSelecionadas((cur) => (cur.includes(s1) ? cur.filter((x) => x !== s1) : [...cur, s1]));
-  }
-  // Modo leitor (CR-033): a leitura do intervalo seleciona a faixa correspondente na custódia
-  function concluirLeitura(inicioV: string, fimV: string) {
-    const s = Number(inicioV);
-    const e = Number(fimV);
-    if (!s || !e || e <= s) {
-      setErroLeitura("Leia o código inicial e o final completos — 15 dígitos (076) ou 14 (105).");
-      return;
-    }
-    const alvo = faixas.find((f) => s >= Number(f.s1) && e <= Number(f.s2));
-    if (!alvo) {
-      setErroLeitura("Faixa não encontrada na sua custódia — a leitura não corresponde a nenhuma faixa sua.");
-      return;
-    }
-    if (!alvo.transferivel) {
-      setErroLeitura("A faixa lida tem brincos já aplicados a animais — não é transferível.");
-      return;
-    }
-    setSelecionadas([alvo.s1]);
-    setErroLeitura("");
-  }
-  function simularInicioLeitura() {
-    const code = "076210077200371";
-    setLeituraInicio(code);
-  }
-  function simularFimLeitura() {
-    const code = "076210077200375";
-    setLeituraFim(code);
-    concluirLeitura(leituraInicio || "076210077200371", code);
-  }
-  function confirmar() {
-    if (selecionadas.length === 0 || !destino) return;
-    notify(
-      `${qtySelecionada} brincos transferidos para ${destino.nome} — transferência registrada na cadeia de custódia.`,
-    );
-    navigate("/produtor/estoque");
-  }
-
-  return (
-    <>
-      <section className="header">
-        <h3>Transferir brincos para outro produtor</h3>
-        <div className="header-actions">
-          <button className="btn secondary voltar-pill" onClick={() => navigate("/produtor/estoque")}>
-            ← Voltar ao estoque
-          </button>
-        </div>
-      </section>
-      <section className="panel">
-        <div className="panel-head">
-          <div>
-            <h2>1 · Escolha as faixas da sua custódia</h2>
-            <p>
-              {leitorExigido
-                ? "A matriz do seu perfil exige o leitor no envio (Transferência · Enviar): a leitura do intervalo seleciona a faixa — a seleção por clique está desabilitada (RN-012)."
-                : "Faixas com brincos já aplicados a animais não podem ser transferidas."}
-            </p>
-          </div>
-          <Badge tone="blue">{qtySelecionada} brincos selecionados</Badge>
-        </div>
-        {leitorExigido && (
-          <>
-            <div className="info-note" style={{ marginTop: 4, borderColor: "#8b6ce0" }}>
-              <Icon name="scan" size={16} />
-              <span>
-                <Badge tone="purple">Leitor exigido pela matriz</Badge> A célula Enviar do seu
-                perfil ({labelPerfil(perfilPorRole[role])} · Transferência · Enviar) exige a
-                leitura do brinco eletrônico — use <strong>Simular leitura</strong> para
-                demonstrar; a regra da matriz vale também na tela dedicada (RN-012).
-              </span>
-            </div>
-            <div className="dual-barcode-reader" style={{ marginTop: 10 }}>
-              <label className="scan-input">
-                <span>1 · CÓDIGO INICIAL DA FAIXA</span>
-                <div>
-                  <Icon name="scan" />
-                  <input
-                    autoFocus
-                    inputMode="numeric"
-                    maxLength={15}
-                    readOnly
-                    value={leituraInicio}
-                    onChange={(e) => setLeituraInicio(e.target.value.replace(/\D/g, ""))}
-                    placeholder="Código inicial (105 ou 076)"
-                  />
-                  <button onClick={simularInicioLeitura}>Simular leitura</button>
-                </div>
-              </label>
-              <div className="barcode-connector">→</div>
-              <label className="scan-input">
-                <span>2 · CÓDIGO FINAL DA FAIXA</span>
-                <div>
-                  <Icon name="scan" />
-                  <input
-                    inputMode="numeric"
-                    maxLength={15}
-                    readOnly
-                    value={leituraFim}
-                    onChange={(e) => setLeituraFim(e.target.value.replace(/\D/g, ""))}
-                    placeholder="Código final (105 ou 076)"
-                  />
-                  <button onClick={simularFimLeitura}>Simular leitura</button>
-                </div>
-              </label>
-            </div>
-            <div className="envio-status" style={{ display: "flex", alignItems: "center", gap: 10, margin: "10px 0 0" }}>
-              <Badge tone={leituraInicio || leituraFim ? "green" : "yellow"}>
-                {leituraInicio || leituraFim ? "Leitura recebida" : "Aguardando o leitor…"}
-              </Badge>
-              <small style={{ color: "#84909e" }}>
-                Entrada manual desabilitada pela matriz — a leitura seleciona a faixa da sua custódia.
-              </small>
-            </div>
-            {erroLeitura && (
-              <p className="dual-reader-error">
-                <Icon name="alert" size={14} />
-                {erroLeitura}
-              </p>
-            )}
-          </>
-        )}
-        <div className="envios-lista">
-          {faixas.map((f) => (
-            <div key={f.s1} className="envio-card">
-              <div className="envio-head">
-                <label className="check-linha">
-                  <input
-                    type="checkbox"
-                    checked={selecionadas.includes(f.s1)}
-                    disabled={!f.transferivel || leitorExigido}
-                    onChange={() => toggle(f.s1, f.transferivel)}
-                  />
-                  <strong>
-                    {formatTag(f.s1)} <em>a</em> {formatTag(f.s2)}
-                  </strong>
-                </label>
-                <Badge tone={f.transferivel ? "green" : "red"}>
-                  {f.transferivel ? "Disponível" : "Aplicados"}
-                </Badge>
-              </div>
-              <span className="envio-qty">
-                {f.qty} brincos · {f.origem}
-              </span>
-            </div>
-          ))}
-        </div>
-      </section>
-      <section className="panel">
-        <div className="panel-head">
-          <div>
-            <h2>2 · Produtor de destino</h2>
-            <p>Busque o produtor rural que vai receber os brincos.</p>
-          </div>
-        </div>
-        <div className="modal-body">
-          <label className="scan-input compact">
-            <span>BUSCAR PRODUTOR — NOME OU CPF</span>
-            <div>
-              <Icon name="search" />
-              <input
-                placeholder="Digite para buscar o produtor de destino..."
-                value={buscaDestino}
-                onChange={(e) => setBuscaDestino(e.target.value)}
-              />
-            </div>
-          </label>
-          {buscaDestino.trim() && (
-            <div className="busca-resultados">
-              {resultadosDestino.length === 0 && (
-                <span className="busca-vazia">
-                  Nenhum produtor encontrado para "{buscaDestino}".
-                </span>
-              )}
-              {resultadosDestino.map((p) => (
-                <button key={p.doc} className="resultado-item" onClick={() => setDestino(p)}>
-                  <strong>{p.nome}</strong>
-                  <span>
-                    {p.doc} · {p.cidade} · Produtor rural
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-          {destino && (
-            <div className="titular-ficha">
-              <div className="company-icon">PR</div>
-              <div>
-                <strong>{destino.nome}</strong>
-                <span>
-                  {destino.doc} · {destino.cidade} · produtor rural de destino
-                </span>
-              </div>
-              <button
-                className="text-btn"
-                onClick={() => {
-                  setDestino(null);
-                  setBuscaDestino("");
-                }}
-              >
-                trocar destino
-              </button>
-            </div>
-          )}
-          <p className="modal-copy">
-            A transferência registra a passagem de custódia entre produtores na cadeia. Se a SEAPI
-            habilitar o <strong>aceite do destino</strong> para este fluxo (camada de aprovação),
-            a transferência fica pendente da confirmação do produtor que recebe.
-          </p>
-        </div>
-      </section>
-      <div className="confirm-bar">
-        <span>
-          <Icon name="alert" /> {qtySelecionada} brincos selecionados
-          {destino ? ` para ${destino.nome}` : " — escolha o produtor de destino"}.
-        </span>
-        <button
-          className="btn primary"
-          disabled={qtySelecionada === 0 || !destino}
-          onClick={confirmar}
-        >
-          <Icon name="transfer" size={15} /> Transferir
-        </button>
-      </div>
-    </>
-  );
-}
-
 // ================================================================
 // Tela — Enviar brincos (modular por papel — RN-033/CR-033)
 // Espelho modular do Recebimento: lista os lançamentos com ORIGEM ≠ BLOQUEIO na matriz do
 // perfil logado; o destino de cada declaração é a interseção ESCOPO origem × DESTINO do
-// candidato (RN-033). Tipos com fluxo dedicado (Venda — CR-026; Transferência do produtor —
-// RN-030) viram deep link para as telas existentes; os demais são declarados INLINE aqui
+// candidato (RN-033). O tipo com fluxo dedicado (Venda — CR-026) vira deep link para a tela
+// existente; os demais são declarados INLINE aqui
 // (padrão para tipos novos), com modo leitor quando a célula ORIGEM exige (CR-033 — mesmo
 // padrão visual do Recebimento). A fábrica não recebe a tela (ENVIO_FABRICA fora da matriz).
 // ================================================================
@@ -4575,30 +4448,15 @@ function mesmoTitular(a: string, b: string): boolean {
   return ta[0] === tb[0] && ta[ta.length - 1] === tb[tb.length - 1];
 }
 
-// Candidatos de destino da declaração = interseção dos dois lados (RN-033): alvos do ESCOPO
-// da origem × DESTINO de cada candidato (não BLOQUEIO; ESCOPO com o remetente nos alvos).
-// Nada hardcoded: o seed muda, a lista muda (padrão da tela de venda — PERFIS §2).
-function candidatosDestino(perfil: string, movimento: string, regras: Record<string, PerfilRegras>): string[] {
-  const origem = regras[perfil]?.[movimento]?.origem;
-  if (!origem || origem.tipo === "BLOQUEIO") return [];
-  return Object.keys(regras)
-    .filter((c) => c !== perfil && c !== "FABRICA")
-    .filter((c) => origem.tipo !== "ESCOPO" || (origem.alvos ?? []).includes(c))
-    .filter((c) => {
-      const destino = regras[c]?.[movimento]?.destino;
-      if (!destino || destino.tipo === "LIVRE") return true;
-      if (destino.tipo === "BLOQUEIO") return false;
-      return (destino.alvos ?? []).includes(perfil);
-    })
-    .map(labelPerfil);
-}
+// candidatosDestino vive em dominio.ts (fonte única, importado) — interseção dos dois lados
+// da matriz (RN-033), call sites preservados.
 
 // Fluxo em steps da tela Enviar brincos (decisão do operador: layout mais clean) —
 // tradução do "novo lançamento" do Ajuste de Saldo (MFE Angular) para a linguagem
 // visual do protótipo: mat-stepper linear → stepper visual; tipo-card → grid de cards
 // do passo 1; floating-navigation → barra fixa Voltar/Continuar/Concluir. Passos
 // condicionais como no visibleSteps do MFE: o rótulo/conteúdo do passo 2 muda conforme
-// o tipo escolhido; tipos com fluxo dedicado (Venda, Transferência do produtor) NAVEGAM
+// o tipo escolhido; o tipo com fluxo dedicado (Venda) NAVEGA
 // no clique (deep link) sem avançar passo. A declaração antiga inline (cards com form
 // por tipo) foi absorvida pelos passos 2 e 3 — entrada da faixa por leitura (HID):
 // com o flag ORIGEM da célula, os campos ficam readOnly (modo leitor — CR-033); sem o
@@ -4614,13 +4472,15 @@ const enviarIcone: Record<string, string> = {
   "Animal Identificado": "eye",
 };
 
-// Descrição curta do card — a definição completa segue no InfoTip (movimentoDesc)
+// Descrição curta do card — a definição completa (movimentoDesc) segue no
+// selection-summary "Tipo selecionado:" abaixo do grid (cards sem InfoTip desde 03/12).
+// Sem "Animal Identificado": o tipo não é mais declarado nesta tela (o filtro de
+// tiposVisiveis o exclui sempre — identificação é ato de rastreabilidade do monolito).
 const enviarDescricaoCurta: Record<string, string> = {
-  Venda: "Venda ao produtor — o comprador assume a custódia no ato, com leitura individual (RN-009).",
+  Venda: "Venda ao produtor — o comprador assume a custódia no ato, com leitura individual.",
   "Transferência": "Muda a custódia entre dois estocadores, sem venda — leitura dos dois lados.",
-  "Devolução": "O brinco volta ao estoque de origem enquanto não foi aplicado a um animal (RN-005).",
-  Perda: "Brinco perdido, extraviado ou inutilizado — sai de circulação com justificativa (RN-011).",
-  "Animal Identificado": "Uso interno, amostra ou descarte administrativo — saída com documentação (RN-007).",
+  "Devolução": "O brinco volta ao estoque de origem enquanto não foi aplicado a um animal.",
+  Perda: "Brinco perdido, extraviado ou inutilizado — sai de circulação com justificativa.",
 };
 
 // Passo 2 condicional por tipo (espírito do visibleSteps do stepper do MFE): o rótulo
@@ -4628,26 +4488,21 @@ const enviarDescricaoCurta: Record<string, string> = {
 function rotuloPasso2(movimento: string): string {
   if (movimento === "Transferência") return "Destino";
   if (movimento === "Devolução") return "Lançamento a devolver";
-  if (movimento === "Perda") return "Justificativa";
-  return "Documentação";
+  return "Justificativa";
 }
 
 const passo2Cabecalho: Record<string, [string, string]> = {
   "Transferência": [
     "Escolha o destinatário do envio",
-    "Os candidatos são a interseção entre o seu escopo de envio e o destino de cada perfil na matriz (RN-033).",
+    "Os candidatos são a interseção entre o seu escopo de envio e o destino de cada perfil na matriz.",
   ],
   "Devolução": [
     "Escolha o lançamento a devolver",
-    "Só é devolvível o que entrou para a sua custódia com brincos ainda não aplicados (RN-005).",
+    "Só é devolvível o que entrou para a sua custódia com brincos ainda não aplicados.",
   ],
   "Perda": [
     "Descreva a justificativa da perda",
-    'Sem destinatário — o destino é "—": a perda fecha a custódia na posse de quem declarou (RN-011).',
-  ],
-  "Animal Identificado": [
-    "Descreva a documentação do uso",
-    "Uso interno, amostra ou descarte administrativo — saída sem destinatário, com documentação obrigatória (RN-007).",
+    'Sem destinatário — o destino é "—": a perda fecha a custódia na posse de quem declarou.',
   ],
 };
 
@@ -4662,24 +4517,28 @@ function EnviarBrincosPage({
   moves: typeof initialMoves;
   notify: (m: string) => void;
 }) {
-  const perfil = perfilPorRole[role];
-  const ator = atorPorRole[role];
-  // Tipos com fluxo dedicado (decisão do operador — convivência): deep link quando o PAPEL tem
-  // a tela dedicada; sem a tela dedicada no papel, a declaração inline genérica cobre.
+  // Contexto do papel centralizado no hook (fonte: dominio.ts) — perfil, ator titular,
+  // movimentos de envio, leitor e candidatos derivam da matriz vigente (RN-033)
+  const papel = useContextoPapel(role, regras);
+  const perfil = papel.perfil;
+  const ator = papel.ator;
+  // Tipo com fluxo dedicado (decisão do operador): só a Venda tem tela dedicada (CR-026) —
+  // deep link quando o PAPEL tem a tela; a Transferência (RN-030) é declarada INLINE nos
+  // passos para TODOS os papéis desde 03/12 (tela dedicada do produtor descontinuada).
   const rotaDedicada = (m: string): string | null => {
     if (m === "Venda" && role === "loja") return `/${role}/venda`;
-    if (m === "Transferência" && role === "produtor") return `/${role}/transferir`;
     return null;
   };
   const notaDedicada = (m: string): string => {
     if (m === "Venda")
-      return "Compradores elegíveis pela matriz (CR-026) · leitura individual obrigatória (RN-009) — o fluxo dedicado mantém o comprador tipado e o aceite próprio.";
-    return "Produtor → produtor (RN-030) · aceite do destino quando configurado pela matriz (RN-023) — o flag de leitor da ORIGEM vale lá também (a matriz não pode ser contornada pela tela dedicada).";
+      return "Compradores elegíveis pela matriz · leitura individual obrigatória — o fluxo dedicado mantém o comprador tipado e o aceite próprio.";
+    return "";
   };
-  // Animal Identificado: registro exclusivo da Secretaria no protótipo (RN-007 — decisão do operador)
-  const tiposVisiveis = movimentosEnvioDoPerfil(perfil, regras).filter(
-    (m) => m !== "Animal Identificado" || role === "seapi",
-  );
+  // Animal Identificado NÃO é declarado nesta tela (decisão do operador): a identificação do
+  // animal é ato de rastreabilidade — registro de animal no monolito (RN-013/CR-012) — e tem
+  // página própria; o movimento continua na matriz (RN-007/RN-012 regulam a custódia), só não
+  // é declarado aqui.
+  const tiposVisiveis = papel.movimentosEnvio.filter((m) => m !== "Animal Identificado");
 
   // Estado do fluxo em steps — 1 Tipo de lançamento → 2 Destino/condição → 3 Leitura & confirmação
   const [passo, setPasso] = useState(1);
@@ -4691,7 +4550,7 @@ function EnviarBrincosPage({
   const [fim, setFim] = useState("");
   const [erro, setErro] = useState("");
 
-  const leitorExigido = !!tipo && leitorExigidoNaOrigem(perfil, tipo, regras);
+  const leitorExigido = !!tipo && papel.exigeLeitor(tipo, "origem");
 
   // Devolução: escolher o lançamento RECEBIDO a devolver — só o que entrou para a custódia
   // do logado com brincos ainda não aplicados (RN-005); o modelo do modal existente (§11).
@@ -4707,7 +4566,7 @@ function EnviarBrincosPage({
       : [];
   const lancamentoEscolhido = recebidos.find((m) => m.id === lancamentoId) ?? null;
 
-  const candidatos = tipo === "Transferência" ? candidatosDestino(perfil, tipo, regras) : [];
+  const candidatos = tipo === "Transferência" ? papel.candidatosDestino(tipo) : [];
   const faixaQtd =
     inicio && fim && Number(fim) > Number(inicio) ? Number(fim) - Number(inicio) + 1 : 0;
   const leituraRecebida = !!inicio && !!fim;
@@ -4822,10 +4681,8 @@ function EnviarBrincosPage({
       notify(`${qtd} brincos transferidos para ${destino} — lançamento registrado na cadeia de custódia.`);
     } else if (tipo === "Devolução") {
       notify(`Devolução registrada — ${qtd} brincos retornam ao estoque de origem, vinculados ao lançamento #${lancamentoEscolhido?.id}.`);
-    } else if (tipo === "Perda") {
-      notify(`Perda registrada com justificativa na trilha de auditoria — ${qtd} brincos saem de circulação (RN-011).`);
     } else {
-      notify(`Animal Identificado registrado — ${qtd} brincos saem com documentação na trilha.`);
+      notify(`Perda registrada com justificativa na trilha de auditoria — ${qtd} brincos saem de circulação.`);
     }
     resetarFluxo();
   }
@@ -4839,28 +4696,26 @@ function EnviarBrincosPage({
         ? lancamentoEscolhido
           ? `#${lancamentoEscolhido.id} · ${lancamentoEscolhido.type} de ${lancamentoEscolhido.from}`
           : "—"
-        : tipo === "Perda"
-          ? "— (fecha a custódia na posse de quem declarou — RN-011)"
-          : "— (saída sem destinatário — RN-007)";
+        : "— (fecha a custódia na posse de quem declarou)";
 
   return (
     <div className="page-container">
-      <section className="panel">
-        <div className="panel-head">
-          <div>
-            <h2>Enviar brincos</h2>
-          </div>
-          <div className="enviar-head-acoes">
-            <button
-              className="btn secondary"
-              onClick={resetarFluxo}
-              disabled={!fluxoEmProgresso}
-              title="Recomeçar o fluxo do início"
-            >
-              <Icon name="history" size={13} /> Novo envio
-            </button>
-          </div>
+      {/* Header padrão das demais telas (breadcrumb da casca + h3 ⟷ actions) — o painel
+          começa direto no stepper; o título saiu do panel-head interno (padronização) */}
+      <section className="header">
+        <h3>Enviar brincos</h3>
+        <div className="header-actions">
+          <button
+            className="btn secondary"
+            onClick={resetarFluxo}
+            disabled={!fluxoEmProgresso}
+            title="Recomeçar o fluxo do início"
+          >
+            <Icon name="history" size={13} /> Novo envio
+          </button>
         </div>
+      </section>
+      <section className="panel">
         {tiposVisiveis.length === 0 ? (
           <div className="empty">
             <div>
@@ -4868,7 +4723,7 @@ function EnviarBrincosPage({
             </div>
             <strong>Nenhum lançamento disponível para envio neste perfil</strong>
             <span>
-              A matriz de regras de fluxo (RN-012) não autoriza envios para {labelPerfil(perfil)} —
+              A matriz de regras de fluxo não autoriza envios para {labelPerfil(perfil)} —
               a SEAPI pode abrir editando a matriz em Perfis e regras de fluxo; o efeito é
               prospectivo.
             </span>
@@ -4922,14 +4777,13 @@ function EnviarBrincosPage({
                             <Icon name={enviarIcone[m] ?? "box"} size={18} />
                           </span>
                           <h5 className="tipo-nome">{m}</h5>
-                          <InfoTip texto={movimentoDesc[m] ?? ""} />
                         </div>
                         <p className="tipo-descricao">
                           {rota ? notaDedicada(m) : (enviarDescricaoCurta[m] ?? "")}
                         </p>
                         <div className="tipo-badges">
-                          {leitorExigidoNaOrigem(perfil, m, regras) && (
-                            <span title="A célula Enviar do seu perfil exige leitura — a declaração opera em modo leitor (RN-012/CR-033)">
+                          {papel.exigeLeitor(m, "origem") && (
+                            <span title="A célula Enviar do seu perfil exige leitura — a declaração opera em modo leitor">
                               <Badge tone="purple">Exige leitor no envio</Badge>
                             </span>
                           )}
@@ -4967,7 +4821,9 @@ function EnviarBrincosPage({
                       <div className="selecao-resumo-conteudo">
                         <h6>Tipo selecionado:</h6>
                         <strong>{tipo}</strong>
-                        <p>{enviarDescricaoCurta[tipo] ?? ""}</p>
+                        {/* Definição completa do tipo (movimentoDesc) — a explicação que
+                            era do tooltip "i" do card, agora mora aqui (cards sem InfoTip) */}
+                        <p>{movimentoDesc[tipo] ?? enviarDescricaoCurta[tipo] ?? ""}</p>
                       </div>
                     </div>
                   </div>
@@ -4986,7 +4842,7 @@ function EnviarBrincosPage({
                   {tipo === "Transferência" && (
                     <>
                       <label className="scan-input compact">
-                        <span>DESTINATÁRIO — INTERSEÇÃO DOS ESCOPOS (RN-033)</span>
+                        <span>DESTINATÁRIO — INTERSEÇÃO DOS ESCOPOS</span>
                         <select value={destino} onChange={(e) => setDestino(e.target.value)}>
                           <option value="">Selecione o titular de destino...</option>
                           {candidatos.map((c) => (
@@ -4999,7 +4855,7 @@ function EnviarBrincosPage({
                       {candidatos.length === 0 && (
                         <p className="modal-copy">
                           Nenhum destinatário elegível — a interseção entre o seu escopo de envio e
-                          o destino dos candidatos está vazia na matriz (RN-033).
+                          o destino dos candidatos está vazia na matriz.
                         </p>
                       )}
                     </>
@@ -5007,7 +4863,7 @@ function EnviarBrincosPage({
                   {tipo === "Devolução" && (
                     <>
                       <label className="scan-input compact">
-                        <span>LANÇAMENTO RECEBIDO A DEVOLVER — SOMENTE BRINCOS NÃO APLICADOS (RN-005)</span>
+                        <span>LANÇAMENTO RECEBIDO A DEVOLVER — SOMENTE BRINCOS NÃO APLICADOS</span>
                         <select
                           value={lancamentoId ?? ""}
                           onChange={(e) => {
@@ -5028,27 +4884,19 @@ function EnviarBrincosPage({
                       {recebidos.length === 0 && (
                         <p className="modal-copy">
                           Nenhum lançamento recebido elegível para devolução — só é devolvível o que
-                          entrou para a sua custódia com brincos ainda não aplicados (RN-005).
+                          entrou para a sua custódia com brincos ainda não aplicados.
                         </p>
                       )}
                     </>
                   )}
-                  {(tipo === "Perda" || tipo === "Animal Identificado") && (
+                  {tipo === "Perda" && (
                     <label className="scan-input compact">
-                      <span>
-                        {tipo === "Perda"
-                          ? "JUSTIFICATIVA OBRIGATÓRIA (RN-011)"
-                          : "DOCUMENTAÇÃO OBRIGATÓRIA (RN-007)"}
-                      </span>
+                      <span>JUSTIFICATIVA OBRIGATÓRIA</span>
                       <textarea
                         value={motivo}
                         onChange={(e) => setMotivo(e.target.value)}
                         maxLength={300}
-                        placeholder={
-                          tipo === "Perda"
-                            ? "Descreva as circunstâncias da perda..."
-                            : "Descreva o uso interno, a amostra ou o descarte administrativo..."
-                        }
+                        placeholder="Descreva as circunstâncias da perda..."
                       />
                     </label>
                   )}
@@ -5064,8 +4912,8 @@ function EnviarBrincosPage({
                   <h4>Leia a faixa a enviar</h4>
                   <p>
                     {leitorExigido
-                      ? "Somente o leitor: a célula Enviar do seu perfil exige leitura (CR-033) — a entrada manual está bloqueada."
-                      : "Leitor HID ou digitação manual — o sistema valida o formato, não o hardware (RN-002)."}
+                      ? "Somente o leitor: a célula Enviar do seu perfil exige leitura — a entrada manual está bloqueada."
+                      : "Leitor HID ou digitação manual — o sistema valida o formato, não o hardware."}
                   </p>
                 </div>
                 <div className="passo-form">
@@ -5077,7 +4925,7 @@ function EnviarBrincosPage({
                         seu perfil ({labelPerfil(perfil)} · {tipo} · Enviar) exige a leitura do
                         brinco eletrônico — os campos abaixo aceitam somente o leitor; use{" "}
                         <strong>Simular leitura</strong> para demonstrar. A entrada manual está
-                        bloqueada (RN-012).
+                        bloqueada.
                       </span>
                     </div>
                   )}
@@ -5152,7 +5000,7 @@ function EnviarBrincosPage({
                       <span>{rotuloPasso2(tipo)}</span>
                       <strong>{resumoDestino}</strong>
                     </div>
-                    {(tipo === "Perda" || tipo === "Animal Identificado") && (
+                    {tipo === "Perda" && (
                       <div className="envio-resumo-linha">
                         <span>Texto declarado</span>
                         <strong>
@@ -5231,10 +5079,12 @@ function ReceivingPage({
   // (Abastecimento · lado Receber/DESTINO) do PERFIL do logado — BLOQUEIO → recebimento
   // indisponível (ausente do acesso); flag exigeLeitor → modo leitor (entrada manual bloqueada);
   // sem exigência → fluxo manual de sempre. Efeito prospectivo: editou a matriz, a tela muda.
-  const perfil = perfilPorRole[role];
-  const regraRecebimento = regras[perfil]?.["Abastecimento"]?.destino ?? { tipo: "LIVRE" };
-  const recebimentoBloqueado = regraRecebimento.tipo === "BLOQUEIO";
-  const leitorExigido = !recebimentoBloqueado && !!regraRecebimento.exigeLeitor;
+  // Contexto do papel via hook (dominio.ts) — a leitura do lado DESTINO vem de exigeLeitor.
+  const papel = useContextoPapel(role, regras);
+  const perfil = papel.perfil;
+  const recebimentoBloqueado =
+    (papel.regrasDoPerfil?.["Abastecimento"]?.destino?.tipo ?? "LIVRE") === "BLOQUEIO";
+  const leitorExigido = !recebimentoBloqueado && papel.exigeLeitor("Abastecimento", "destino");
   const [startCode, setStartCode] = useState("");
   const [endCode, setEndCode] = useState("");
   const [boxes, setBoxes] = useState<
@@ -5245,15 +5095,32 @@ function ReceivingPage({
   const refEnd = useRef<HTMLInputElement | null>(null);
   const totalQuantity = boxes.reduce((total, box) => total + box.quantity, 0);
 
+  // Abas da tela: fluxo de leitura (Recebimento) × lista de pedidos pendentes — a lista que
+  // vivia nos cards da direita vira seção de largura plena na segunda aba.
+  const [aba, setAba] = useState<"recebimento" | "pendentes">("recebimento");
+
   // Envios em trânsito para este titular — pedidos (fábrica/SEAPI) e transferências aguardando
   // a confirmação por leitura (RN-014: ENVIADO → CONCLUIDO). Pode haver VÁRIOS simultâneos.
   const [envios, setEnvios] = useState<
-    { id: number; tipo: "pedido" | "transferencia"; origem: string; quantidade: number; inicio: string; fim: string; dataEnvio: string }[]
+    { id: number; tipo: "abastecimento" | "transferencia"; origem: string; quantidade: number; inicio: string; fim: string; dataEnvio: string }[]
   >([
-    { id: 1, tipo: "pedido", origem: "Identifica Brasil S.A.", quantidade: 240, inicio: "076210077200001", fim: "076210077200240", dataEnvio: "16/06/2025" },
-    { id: 2, tipo: "pedido", origem: "Brinco Sul Indústria", quantidade: 150, inicio: "10512345678901", fim: "10512345679050", dataEnvio: "17/06/2025" },
+    { id: 1, tipo: "abastecimento", origem: "Identifica Brasil S.A.", quantidade: 240, inicio: "076210077200001", fim: "076210077200240", dataEnvio: "16/06/2025" },
+    { id: 2, tipo: "abastecimento", origem: "Brinco Sul Indústria", quantidade: 150, inicio: "10512345678901", fim: "10512345679050", dataEnvio: "17/06/2025" },
     { id: 3, tipo: "transferencia", origem: "Prefeitura Municipal de Bagé", quantidade: 120, inicio: "076210077200241", fim: "076210077200360", dataEnvio: "18/06/2025" },
   ]);
+
+  // Progresso por pedido — agregação do estado da página (sem campo novo no domínio):
+  // brincos já lidos e vinculados a cada envio ÷ total esperado do envio. O vínculo acontece
+  // na leitura, antes de Confirmar — o progresso acompanha a conferência em tempo real.
+  const progressoEnvios = envios.map((env) => {
+    const recebidos = boxes
+      .filter((b) => b.envioId === env.id)
+      .reduce((n, b) => n + b.quantity, 0);
+    const pct =
+      env.quantidade > 0 ? Math.min(100, Math.round((recebidos / env.quantidade) * 100)) : 0;
+    return { env, recebidos, pct, faltam: Math.max(0, env.quantidade - recebidos) };
+  });
+  const pedidosEmConferencia = progressoEnvios.filter((p) => p.recebidos > 0);
 
   // Conferência: contra o envio SELECIONADO — ou o envio localizado automaticamente pela faixa lida.
   function divergenciasDaCaixa(box: {
@@ -5326,7 +5193,7 @@ function ReceivingPage({
     const conflito = boxes.find((b) => s <= Number(b.end) && Number(b.start) <= e);
     if (conflito) {
       erros.push(
-        `Sobreposição com a caixa já lida (${formatTag(conflito.start)} → ${formatTag(conflito.end)}) — o mesmo brinco não pode entrar duas vezes na conferência.`,
+        `Sobreposição com a caixa já lida (${formatarCodigoRecebimento(conflito.start)} → ${formatarCodigoRecebimento(conflito.end)}) — o mesmo brinco não pode entrar duas vezes na conferência.`,
       );
     }
     return erros;
@@ -5334,13 +5201,23 @@ function ReceivingPage({
 
   // Modelo HID: o leitor de código de barras age como teclado — digita os 15 dígitos e confirma
   // com Enter. O foco avança sozinho (início → final → nova caixa) e a conferência flui sem
-  // tocar no mouse.
+  // tocar no mouse. Falhou a validação: os campos são limpos e a leitura pode ser refeita
+  // imediatamente (retry) — a mensagem de erro segue visível até a próxima tentativa.
   function addBox(startValue = startCode, endValue = endCode) {
     const start = normalizeCode(startValue);
     const end = normalizeCode(endValue);
     const erros = validarFaixa(start, end);
     if (erros.length > 0) {
       setError(erros[0]);
+      // Retry de entrada: a leitura rejeitada NÃO fica presa nos campos — limpamos os dois e o
+      // foco volta ao código inicial. Modo leitor: os campos são readOnly, então sem a limpeza
+      // não haveria caminho de retry ("Simular leitura" substitui o valor antigo sem precisar
+      // apagar); modo manual: campos vazios e editáveis
+      // de novo, sem disabled/readOnly residual do estado de erro. A validação em si não muda
+      // (RN-002/004/021).
+      setStartCode("");
+      setEndCode("");
+      refStart.current?.focus();
       return false;
     }
     // vínculo automático: o envio cujo intervalo contém a faixa lida identifica o pedido de origem
@@ -5415,8 +5292,23 @@ function ReceivingPage({
   }
 
   return (
-    <div className="two-col">
-      <div>
+    <div className="receb-wrap">
+      <div className="dash-tabs receb-tabs">
+        <button
+          className={`dash-tab ${aba === "recebimento" ? "active" : ""}`}
+          onClick={() => setAba("recebimento")}
+        >
+          Recebimento
+        </button>
+        <button
+          className={`dash-tab ${aba === "pendentes" ? "active" : ""}`}
+          onClick={() => setAba("pendentes")}
+        >
+          Pedidos pendentes{envios.length > 0 ? ` (${envios.length})` : ""}
+        </button>
+      </div>
+      {aba === "recebimento" ? (
+        <>
         <section className="panel scanner-panel">
           <div className="scanner-title">
             <div className="scanner-icon">
@@ -5425,32 +5317,15 @@ function ReceivingPage({
             <div>
               <h2>Leia os dois códigos da caixa</h2>
               <p>
-                {leitorExigido
-                  ? "A matriz de perfis exige o leitor para este recebimento: o brinco eletrônico é lido pelo leitor de código de barras (HID) — a digitação manual está desabilitada."
-                  : "O leitor de código de barras opera como teclado (HID): digita os 15 dígitos e confirma com Enter — o foco avança sozinho e a conferência fica pronta para a próxima caixa."}
+                O leitor de código de barras opera como teclado (HID): digita os 15 dígitos e
+                confirma com Enter — o foco avança sozinho e a conferência fica pronta para a
+                próxima caixa.
               </p>
             </div>
           </div>
-          {leitorExigido && (
-            <div className="info-note" style={{ marginTop: 12, borderColor: "#8b6ce0" }}>
-              <Icon name="scan" size={16} />
-              <span>
-                <Badge tone="purple">Leitor exigido pela matriz</Badge> A célula de Recebimento do
-                seu perfil ({labelPerfil(perfil)} · Abastecimento · Receber) exige a leitura do
-                brinco eletrônico — os campos abaixo aceitam somente o leitor; use{" "}
-                <strong>Simular leitura</strong> para demonstrar. A entrada manual está bloqueada
-                (RN-012).
-              </span>
-            </div>
-          )}
-          {leitorExigido && (
-            <div className="envio-status" style={{ display: "flex", alignItems: "center", gap: 10, margin: "10px 0 0" }}>
-              <Badge tone={startCode || endCode ? "green" : "yellow"}>
-                {startCode || endCode ? "Leitura recebida" : "Aguardando o leitor…"}
-              </Badge>
-              <small style={{ color: "#84909e" }}>
-                Entrada manual desabilitada pela matriz — o foco permanece nos campos do leitor.
-              </small>
+          {leitorExigido && (startCode || endCode) && (
+            <div className="envio-status" style={{ margin: "10px 0 0" }}>
+              <Badge tone="green">Leitura recebida</Badge>
             </div>
           )}
           <div className="box-rule-note">
@@ -5552,6 +5427,37 @@ function ReceivingPage({
               </p>
             </div>
           </div>
+          {pedidosEmConferencia.length > 0 && (
+            <div className="receb-progress-list">
+              {pedidosEmConferencia.map(({ env, recebidos, pct, faltam }) => (
+                <div key={env.id} className={`receb-progress ${pct >= 100 ? "done" : ""}`}>
+                  <div className="receb-progress-head">
+                    <span className="receb-progress-id">
+                      <Badge tone={env.tipo === "abastecimento" ? "yellow" : "blue"}>
+                        {env.tipo === "abastecimento" ? "Abastecimento" : "Transferência"}
+                      </Badge>
+                      <span className="receb-chip">#{env.id}</span>
+                      <strong>{env.origem}</strong>
+                    </span>
+                    <span className="receb-progress-nums">
+                      <strong>{recebidos}</strong>/{env.quantidade} brincos
+                    </span>
+                  </div>
+                  <div className="receb-track">
+                    <span style={{ width: `${pct}%` }} />
+                  </div>
+                  <div className="receb-progress-foot">
+                    <span className="receb-pct">{pct}%</span>
+                    <span>
+                      {pct >= 100
+                        ? "Pedido completo — pronto para confirmar o recebimento"
+                        : `Faltam ${faltam} brincos para 100% deste pedido`}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
           {boxes.length === 0 ? (
             <div className="empty">
               <div>
@@ -5581,8 +5487,8 @@ function ReceivingPage({
                         <strong>Caixa {String(index + 1).padStart(2, "0")}</strong>
                         <small className="two-code-label">2 códigos · 1 faixa</small>
                       </td>
-                      <td className="tag-number">{formatTag(box.start)}</td>
-                      <td className="tag-number">{formatTag(box.end)}</td>
+                      <td className="tag-number">{formatarCodigoRecebimento(box.start)}</td>
+                      <td className="tag-number">{formatarCodigoRecebimento(box.end)}</td>
                       <td>
                         <strong>{box.quantity}</strong>
                       </td>
@@ -5591,9 +5497,10 @@ function ReceivingPage({
                           const env = envios.find((e) => e.id === box.envioId);
                           return env ? (
                             <span>
+                              <span className="receb-chip">#{env.id}</span>{" "}
                               <strong>{env.origem}</strong>
                               <small style={{ display: "block", color: "#84909e" }}>
-                                {env.tipo === "pedido" ? "Pedido" : "Transferência"}
+                                {env.tipo === "abastecimento" ? "Abastecimento" : "Transferência"}
                               </small>
                             </span>
                           ) : (
@@ -5663,53 +5570,87 @@ function ReceivingPage({
             </button>
           </div>
         </section>
-      </div>
-      <aside className="context-card">
-        <div className="context-head">
-          <span>Pedidos pendentes de chegada</span>
-          <Badge tone="yellow">{envios.length}</Badge>
-        </div>
-        {envios.length === 0 ? (
-          <p className="info-note">
-            <Icon name="check" /> Nenhum pedido pendente — tudo o que estava a caminho já foi
-            recebido.
-          </p>
-        ) : (
-          <div className="envios-lista">
-            {envios.map((env) => {
-              const emConferencia = boxes.filter((b) => b.envioId === env.id).length;
-              return (
-                <div key={env.id} className="envio-card">
-                  <div className="envio-head">
-                    <Badge tone={env.tipo === "pedido" ? "yellow" : "blue"}>
-                      {env.tipo === "pedido" ? "Pedido" : "Transferência"}
-                    </Badge>
-                    <span>enviado em {env.dataEnvio}</span>
-                  </div>
-                  <strong>{env.origem}</strong>
-                  <span className="envio-qty">{env.quantidade} brincos</span>
-                  <div className="expected-range">
-                    <span>FAIXA ESPERADA</span>
-                    <strong>{formatTag(env.inicio)}</strong>
-                    <i>até</i>
-                    <strong>{formatTag(env.fim)}</strong>
-                  </div>
-                  {emConferencia > 0 && (
-                    <span className="envio-status">
-                      Em conferência — {emConferencia}{" "}
-                      {emConferencia === 1 ? "caixa lida" : "caixas lidas"}
-                    </span>
-                  )}
-                </div>
-              );
-            })}
+        </>
+      ) : (
+        <section className="panel receb-pendentes">
+          <div className="panel-head">
+            <div>
+              <h2>Pedidos pendentes de chegada</h2>
+              <p>
+                Envios a caminho da sua custódia — a leitura das caixas identifica o pedido de
+                origem automaticamente pela numeração, antes mesmo da confirmação.
+              </p>
+            </div>
+            <Badge tone="yellow">{envios.length}</Badge>
           </div>
-        )}
-        <p className="info-note">
-          <Icon name="alert" /> Ao ler as faixas, o pedido de origem é identificado automaticamente
-          pela numeração — a caixa entra na conferência já vinculada ao envio.
-        </p>
-      </aside>
+          {envios.length === 0 ? (
+            <div className="empty">
+              <div>
+                <Icon name="check" size={27} />
+              </div>
+              <strong>Nenhum pedido pendente</strong>
+              <span>Tudo o que estava a caminho já foi recebido e creditado no estoque.</span>
+            </div>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Envio</th>
+                    <th>Origem (solicitante)</th>
+                    <th>Enviado em</th>
+                    <th>Quantidade</th>
+                    <th>Faixa esperada</th>
+                    <th>Situação</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {envios.map((env) => {
+                    const p = progressoEnvios.find((x) => x.env.id === env.id);
+                    const emConferencia = p?.recebidos ?? 0;
+                    return (
+                      <tr key={env.id}>
+                        <td>
+                          <span className="receb-chip">#{env.id}</span>{" "}
+                          <Badge tone={env.tipo === "abastecimento" ? "yellow" : "blue"}>
+                            {env.tipo === "abastecimento" ? "Abastecimento" : "Transferência"}
+                          </Badge>
+                        </td>
+                        <td>
+                          <strong>{env.origem}</strong>
+                        </td>
+                        <td>{env.dataEnvio}</td>
+                        <td>
+                          <strong>{env.quantidade}</strong> brincos
+                        </td>
+                        <td className="tag-number">
+                          {formatarCodigoRecebimento(env.inicio)}
+                          <small style={{ color: "#84909e" }}> até </small>
+                          {formatarCodigoRecebimento(env.fim)}
+                        </td>
+                        <td>
+                          {emConferencia > 0 ? (
+                            <Badge tone={p && p.pct >= 100 ? "green" : "blue"}>
+                              Em conferência — {emConferencia}/{env.quantidade} brincos (
+                              {p?.pct ?? 0}%)
+                            </Badge>
+                          ) : (
+                            <Badge tone="yellow">Aguardando chegada</Badge>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="info-note" style={{ margin: "14px 20px 16px" }}>
+            <Icon name="alert" /> A faixa esperada de cada pedido serve de conferência: caixas fora
+            do intervalo aparecem como divergência na aba Recebimento.
+          </p>
+        </section>
+      )}
     </div>
   );
 }
@@ -5764,28 +5705,13 @@ function SalePage({
       rangeId: range.id,
     })),
   );
-  // CR-026/RN-012: compradores elegíveis DERIVADOS DA MATRIZ — não hardcoded. O perfil
-  // vendedor é o da loja (LOJA_AGROPECUARIA); um perfil-comprador entra se o DESTINO da
-  // Venda dele não estiver bloqueado e (em ESCOPO) incluir a vendedora. Fábrica e SEAPI
-  // ficam fora (não compram no varejo — Venda/DESTINO delas já é BLOQUEIO na matriz).
+  // CR-026/RN-012: compradores elegíveis DERIVADOS DA MATRIZ — não hardcoded. A derivação
+  // (vendedora = perfil da loja do catálogo; DOIS lados validados — RN-012) vive em
+  // dominio.ts (consultaVendaDaLoja) — editou a matriz, a lista de compradores muda.
   const [tipoComprador, setTipoComprador] = useState("");
-  const perfilVendedor = "LOJA_AGROPECUARIA";
-  const origemVenda = regras[perfilVendedor]?.["Venda"]?.origem ?? { tipo: "LIVRE" };
-  const vendaBloqueada = origemVenda.tipo === "BLOQUEIO";
-  // RN-012 — validação dos DOIS lados: o lado ORIGEM da vendedora (ESCOPO) também restringe
-  // a lista — só aparecem compradores que estão simultaneamente nos alvos da origem e cujo
-  // lado DESTINO autoriza a loja como remetente
-  const alvosOrigem = origemVenda.tipo === "ESCOPO" ? (origemVenda.alvos ?? []) : null;
-  const tiposCompradores = perfis
-    .filter((p) => p.code !== perfilVendedor && p.code !== "FABRICA" && p.code !== "SEAPI")
-    .filter((p) => {
-      if (alvosOrigem && !alvosOrigem.includes(p.code)) return false;
-      const destino = regras[p.code]?.["Venda"]?.destino ?? { tipo: "LIVRE" };
-      if (destino.tipo === "BLOQUEIO") return false;
-      if (destino.tipo === "ESCOPO" && !(destino.alvos ?? []).includes(perfilVendedor)) return false;
-      return true;
-    })
-    .map((p) => ({ code: p.code, label: p.label ?? labelPerfil(p.code) }));
+  const venda = consultaVendaDaLoja(regras, perfis);
+  const vendaBloqueada = venda.bloqueada;
+  const tiposCompradores = venda.compradores;
   const vendaHabilitada = !vendaBloqueada && tiposCompradores.length > 0;
   const tipoAtivo = tiposCompradores.some((t) => t.code === tipoComprador)
     ? tipoComprador
@@ -6359,6 +6285,11 @@ function HistoryPage({
   const anoPickerRef = useRef(2025);
   const [pickerPos, setPickerPos] = useState({ top: 0, left: 0 });
   const periodoRef = useRef<HTMLDivElement | null>(null);
+  // Dropdown "Novo lançamento" (refinamento 03/12): gatilho com Envio × Recebimento —
+  // mesmo padrão do month-picker (portal + clique externo), fechando também por Esc.
+  const [novoLancAberto, setNovoLancAberto] = useState(false);
+  const novoLancRef = useRef<HTMLDivElement | null>(null);
+  const [novoLancPos, setNovoLancPos] = useState({ top: 0, left: 0 });
   const deRef = useRef<HTMLDivElement | null>(null);
   const ateRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -6375,11 +6306,38 @@ function HistoryPage({
     document.addEventListener("mousedown", fechar);
     return () => document.removeEventListener("mousedown", fechar);
   }, []);
+  useEffect(() => {
+    if (!novoLancAberto) return;
+    const fecharFora = (e: MouseEvent) => {
+      const alvo = e.target as HTMLElement;
+      if (
+        novoLancRef.current &&
+        !novoLancRef.current.contains(alvo) &&
+        !alvo.closest(".novo-lancamento-menu")
+      ) {
+        setNovoLancAberto(false);
+      }
+    };
+    const fecharEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setNovoLancAberto(false);
+    };
+    document.addEventListener("mousedown", fecharFora);
+    document.addEventListener("keydown", fecharEsc);
+    return () => {
+      document.removeEventListener("mousedown", fecharFora);
+      document.removeEventListener("keydown", fecharEsc);
+    };
+  }, [novoLancAberto]);
   function abrirPicker(qual: "de" | "ate") {
     const ref = qual === "de" ? deRef : ateRef;
     const rect = ref.current?.getBoundingClientRect();
     if (rect) setPickerPos({ top: rect.bottom + 6, left: rect.left });
     setPickerAberto((atual) => (atual === qual ? null : qual));
+  }
+  function abrirNovoLanc() {
+    const rect = novoLancRef.current?.getBoundingClientRect();
+    if (rect) setNovoLancPos({ top: rect.bottom + 6, left: rect.right - 220 });
+    setNovoLancAberto((atual) => !atual);
   }
   const mesesCurto = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
   const tiposDistintos = [...new Set(moves.map((m) => m.type))];
@@ -6446,17 +6404,65 @@ function HistoryPage({
     if (q && !`${m.from} ${m.to} ${m.type} ${m.items ?? ""}`.toLowerCase().includes(q)) return false;
     return true;
   });
-  const podeEnviar =
-    role !== "fabrica" && movimentosEnvioDoPerfil(perfilPorRole[role], regras).length > 0;
+  // Derivação por papel (RN-033) via dominio.ts — "Envio" só com podeEnviar; "Recebimento"
+  // só para os papéis com a página válida (saiu da sidebar — refinamento 03/12). Uma única
+  // opção = navegação direta no clique (sem dropdown de um item só).
+  const podeEnviar = podeEnviarPapel(role, regras);
+  const podeReceberNestePapel = temRecebimentoPapel(role);
+  const opcoesNovoLancamento = [
+    ...(podeEnviar ? [{ to: `/${role}/enviar`, label: "Envio", icone: "transfer" }] : []),
+    ...(podeReceberNestePapel
+      ? [{ to: `/${role}/recebimento`, label: "Recebimento", icone: "scan" }]
+      : []),
+  ];
   return (
     <div className="page-container">
       <section className="header">
-        <h3>Lançamentos de custódia</h3>
-        {podeEnviar && (
+        <h3>Lançamentos de Custódia de Brinco</h3>
+        {opcoesNovoLancamento.length > 0 && (
           <div className="header-actions">
-            <Link to={`/${role}/enviar`} className="btn primary">
-              <Icon name="plus" /> Novo lançamento
-            </Link>
+            {opcoesNovoLancamento.length === 1 ? (
+              <Link to={opcoesNovoLancamento[0].to} className="btn primary">
+                <Icon name="plus" /> Novo lançamento
+              </Link>
+            ) : (
+              <div className="novo-lancamento-wrap" ref={novoLancRef}>
+                <button
+                  type="button"
+                  className="btn primary"
+                  aria-haspopup="menu"
+                  aria-expanded={novoLancAberto}
+                  onClick={abrirNovoLanc}
+                >
+                  <Icon name="plus" /> Novo lançamento
+                  <span className="nlc-caret">
+                    <Icon name="chevron" size={14} />
+                  </span>
+                </button>
+                {novoLancAberto &&
+                  createPortal(
+                    <div
+                      className="novo-lancamento-menu"
+                      style={{ top: novoLancPos.top, left: novoLancPos.left }}
+                      role="menu"
+                    >
+                      {opcoesNovoLancamento.map((op) => (
+                        <Link
+                          key={op.to}
+                          to={op.to}
+                          className="novo-lancamento-item"
+                          role="menuitem"
+                          onClick={() => setNovoLancAberto(false)}
+                        >
+                          <Icon name={op.icone} size={16} />
+                          <span>{op.label}</span>
+                        </Link>
+                      ))}
+                    </div>,
+                    document.body,
+                  )}
+              </div>
+            )}
           </div>
         )}
       </section>
@@ -7028,22 +7034,9 @@ const iniciaisNome = (nome: string) =>
     .filter(Boolean)
     .slice(0, 2)
     .map((p) => p[0]?.toUpperCase() ?? "")
-    .join("");// Rótulos de exibição por perfil (decisão do operador 25/11/2026 — ADR-026): o código canônico do banco
-// (tabela SDA_CREDENCIADO do legado) permanece CREDENCIADO; a UI mostra "Habilitado".
-const perfilLabel: Record<string, string> = {
-  CREDENCIADO: "Habilitado",
-  LOJA_AGROPECUARIA: "Loja Agropecuária",
-  PREFEITURA: "Prefeitura",
-  COOPERATIVA_LEITE: "Cooperativa de Leite",
-  INSPETORIA: "Inspetoria de Defesa Agropecuária (IDA)",
-  POSTO: "Escritório de Defesa Agropecuária (EDA)",
-  SEAPI: "SEAPI",
-  FABRICA: "Fábrica de brincos",
-  PRODUTOR: "Produtor",
-};
-function labelPerfil(code: string) {
-  return perfilLabel[code] ?? code;
-}
+    .join("");
+// perfilLabel / labelPerfil / perfilMovimentos / RegraFluxo vivem em dominio.ts
+// (fonte única — importados no topo deste arquivo).
 
 // RN-013: contagem de custódias/itens do ator no estado único (mock — pedaços por titular)
 function contagemEstoqueAtor(nome: string): { custodias: number; itens: number } {
@@ -7053,21 +7046,8 @@ function contagemEstoqueAtor(nome: string): { custodias: number; itens: number }
     .filter((p) => p.titular.split(" ")[0] === primeiraPalavra);
   return { custodias: pecas.length, itens: pecas.reduce((n, p) => n + p.qty, 0) };
 }
-const perfilMovimentos = ["Abastecimento", "Venda", "Transferência", "Devolução", "Perda", "Animal Identificado", "Estorno"];
+// perfilMovimentos / RegraFluxo vivem em dominio.ts (fonte única — importados).
 
-type RegraFluxo = {
-  tipo: "LIVRE" | "BLOQUEIO" | "ESCOPO";
-  alvos?: string[];
-  aprovacao?: { aprovador: "SEAPI" | "DESTINO" } | null;
-  // Flag por célula (mesmo modelo do APROVACAO), nos DOIS lados da matriz (CR-033):
-  // · lado DESTINO (Receber) — o recebimento do perfil exige leitura do brinco eletrônico
-  //   (entrada manual desabilitada na tela de Recebimento do perfil);
-  // · lado ORIGEM (Enviar) — a declaração do envio exige leitura (entrada manual desabilitada
-  //   na tela Enviar brincos e nas telas dedicadas — a matriz não pode ser contornada).
-  // BLOQUEIO prevalece (célula bloqueada nem abre); na Venda/ORIGEM o flag é redundante —
-  // a venda já exige leitura individual (RN-009).
-  exigeLeitor?: boolean;
-};
 
 // Atores autorizáveis no escopo de uma regra (RN-012) — seleção múltipla.
 // Perfis = classes de estocadores habilitáveis; titulares fixos = atores de estado sempre existentes:
@@ -11391,8 +11371,8 @@ function NumberingPage({
       if (r.tipo !== filterVal) return false;
     }
     if (filterSituacao !== "Todas as situações" && r.situacao !== filterSituacao) return false;
-    if (filterFonte === "Herdadas" && r.modoGeracao !== "Herdada") return false;
-    if (filterFonte === "Geradas no novo" && r.modoGeracao === "Herdada") return false;
+    if (filterFonte === "Antigas" && r.modoGeracao !== "Antigo") return false;
+    if (filterFonte === "Geradas no novo" && r.modoGeracao === "Antigo") return false;
     if (filterDataDe !== "" || filterDataAte !== "") {
       const criacao = r.dataCadastro.split("/").reverse().join("-");
       if (filterDataDe !== "" && criacao < filterDataDe) return false;
@@ -11483,7 +11463,7 @@ function NumberingPage({
                 <input placeholder="Buscar por código de barras (15 dígitos)..." value={searchNum} onChange={(e) => setSearchNum(e.target.value)} />
               </div>
             </div>
-            <div className="filter-row">
+            <div className="filter-row filter-row--numeracao">
               <select className="filter-field" value={filterOrigem} onChange={(e) => setFilterOrigem(e.target.value)}>
                 <option>Todas as origens</option>
                 <option>PNIB</option>
@@ -11502,7 +11482,7 @@ function NumberingPage({
               </select>
               <select className="filter-field" value={filterFonte} onChange={(e) => setFilterFonte(e.target.value)}>
                 <option>Todas as proveniências</option>
-                <option>Herdadas</option>
+                <option>Antigas</option>
                 <option>Geradas no novo</option>
               </select>
               <div
@@ -11563,8 +11543,8 @@ function NumberingPage({
                   </td>
                   <td>
                     <Badge tone={r.origem === "PNIB" ? "blue" : "purple"}>{r.origem}</Badge>
-                    {r.modoGeracao === "Herdada" && (
-                      <span className="proveniencia-tag">Herdada</span>
+                    {r.modoGeracao === "Antigo" && (
+                      <span className="proveniencia-tag">Antigo</span>
                     )}
                   </td>
                   <td>
@@ -11618,7 +11598,7 @@ function NumberingPage({
                       <circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
                     </svg>
                     <span>Origem: <strong>{r.origem}</strong></span>
-                    {r.modoGeracao === "Herdada" && <span className="proveniencia-tag">Herdada</span>}
+                    {r.modoGeracao === "Antigo" && <span className="proveniencia-tag">Antigo</span>}
                   </div>
                   <div className="grid-card-info-row">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -14782,17 +14762,9 @@ function PedidoSdaFormPage({
     { nome: "Depósito central SEAPI", tipos: ["SEAPI"], municipio: "Porto Alegre", doc: "10.000.000/0001-91", natureza: "PJ" },
   ];
   type BaseAtor = (typeof baseAtores)[number];
-  const tiposAtor = [
-    "LOJA_AGROPECUARIA",
-    "PRODUTOR",
-    "PREFEITURA",
-    "COOPERATIVA_LEITE",
-    "CREDENCIADO",
-    "FABRICA",
-    "INSPETORIA",
-    "POSTO",
-    "SEAPI",
-  ];
+  // Catálogo único (dominio.ts — TIPOS_ATOR): o select "TIPO DE ATOR SOLICITANTE" deriva
+  // do catálogo pela consulta de contexto — nada de lista paralela hardcoded.
+  const tiposAtor = tiposDeAtorPara(role).solicitantes.map((s) => s.code);
   const atoresDoTipo = baseAtores.filter((a) => a.tipos.includes(tipoAtor));
   const resultadosAtor = buscaAtor.trim()
     ? atoresDoTipo.filter((a) => `${a.nome} ${a.doc}`.toLowerCase().includes(buscaAtor.trim().toLowerCase()))
