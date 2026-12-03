@@ -9608,7 +9608,7 @@ function NumeracaoFabricaPage({
               </div>
             )}
             {modoFaixa === "existente" && (
-              <div className="scope-targets">
+              <div className="faixas-existentes">
                 <span className="scope-targets-title">
                   Faixas disponíveis no estoque central (do mesmo padrão)
                 </span>

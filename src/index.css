@@ -5131,6 +5131,15 @@ td {
   border: 1px dashed #d1d5db;
   border-radius: 10px;
 }
+.faixas-existentes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  background: #f9fafb;
+  border: 1px dashed #d1d5db;
+  border-radius: 10px;
+}
 .scope-targets-title {
   grid-column: 1 / -1;
   font-size: 12px;
