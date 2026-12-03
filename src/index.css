@@ -7383,8 +7383,7 @@ button.filter-select .chev {
 
 /* Passo — cabeçalho centralizado (padrão do step-header do MFE) */
 .passo-conteudo {
-  max-width: 1000px;
-  margin: 0 auto;
+  width: 100%;
 }
 .passo-cabecalho {
   text-align: center;
