@@ -9065,6 +9065,11 @@ function ProfilesPanel({
     aprovador: "SEAPI" | "DESTINO";
     exigeLeitor: boolean;
   }>({ alvosTipo: "LIVRE", alvos: [], exigeAprovacao: false, aprovador: "DESTINO", exigeLeitor: false });
+  // Fluxo do editor em 2 PASSOS — 1 Restrição (apenas os CONTROLES) → Prosseguir →
+  // 2 Confirmação (resumo do que será salvo + impacto derivado do draft vigente) →
+  // Salvar restrição. O impacto é LIVE: recalcula do rascunho a cada render — Voltar,
+  // ajustar e Prosseguir reflete o novo estado na conferência (sem snapshot/congelamento).
+  const [editorPasso, setEditorPasso] = useState<1 | 2>(1);
   function abrirEditor(movement: string, side: "origem" | "destino") {
     const regra = rules[selected][movement][side];
     setDraft({
@@ -9075,6 +9080,7 @@ function ProfilesPanel({
       exigeLeitor: !!regra.exigeLeitor,
     });
     setEditor({ movement, side });
+    setEditorPasso(1);
   }
   // A RegraFluxo que o rascunho atual produz — fonte única do Salvar E do preview de impacto
   // (o preview tem que calcular sobre EXATAMENTE o que o Salvar gravaria)
@@ -9086,6 +9092,9 @@ function ProfilesPanel({
         ? { tipo: "ESCOPO", alvos: [...draft.alvos], aprovacao: aprov, exigeLeitor: draft.exigeLeitor }
         : { tipo: "LIVRE", aprovacao: aprov, exigeLeitor: draft.exigeLeitor };
   }
+  // Salvável = a MESMA condição do salvarEditor (ESCOPO exige ≥ 1 alvo): o Prosseguir
+  // desabilita já no passo 1 e o title do botão explica o porquê.
+  const rascunhoSalvavel = !(draft.alvosTipo === "ESCOPO" && draft.alvos.length === 0);
   function salvarEditor() {
     if (!editor) return;
     if (draft.alvosTipo === "ESCOPO" && draft.alvos.length === 0) {
@@ -9118,7 +9127,19 @@ function ProfilesPanel({
       },
     }));
     setEditor(null);
+    setEditorPasso(1);
     notify("Restrição atualizada — efeito prospectivo: lançamentos já registrados não são revalidados.");
+  }
+  // Fecha o editor zerando o fluxo de 2 passos (Escape, backdrop e Cancelar passam aqui)
+  function fecharEditor() {
+    setEditor(null);
+    setEditorPasso(1);
+  }
+  // Prosseguir (passo 1 → 2): sem snapshot — o impacto do passo 2 é DERIVADO do draft
+  // vigente no render; se o operador voltar, ajustar e prosseguir, o resumo reflete.
+  function prosseguirEditor() {
+    if (!editor || !rascunhoSalvavel) return;
+    setEditorPasso(2);
   }
   // ── IMPACTO DA MUDANÇA — preview ao vivo (candidato (i) de MATRIZ-IMPLICACOES-CRUZADAS §8):
   // aplica o rascunho atual sobre a matriz VIGENTE sem salvar → diff do motor de coerência
@@ -9377,6 +9398,230 @@ function ProfilesPanel({
     }
     return { escopoVazio: false, rascunhoIgual, novas, resolvidas, superficies: sup, fluxos };
   })();
+  // ── Bloco de IMPACTO do editor — render único, exibido SÓ no passo 2 (o passo 1 ficou
+  // só com os CONTROLES — decisão do operador 04/12): o impacto é DERIVADO do draft
+  // vigente (live) — recalcula a cada ajuste do rascunho, inclusive depois de
+  // Voltar → ajustar → Prosseguir. Sem snapshot/congelamento: o diff (pares × novas ×
+  // resolvidas × superfícies) vem sempre do impacto ao vivo.
+  function blocoImpacto(im: ImpactoMudanca) {
+    const pares = im.fluxos?.pares ?? [];
+    const morrem = pares.filter((p) => p.estado === "morre").length;
+    const nascem = pares.filter((p) => p.estado === "nasce").length;
+    const condicionais = pares.filter((p) => p.estado === "condicional").length;
+    const semEfeito =
+      morrem + nascem + condicionais === 0 &&
+      im.novas.length === 0 &&
+      im.resolvidas.length === 0 &&
+      im.superficies.length === 0;
+    return (
+      <div className="impacto">
+        <div className="impacto-head">
+          <Icon name="alert" size={16} />
+          <strong>Impacto da mudança</strong>
+          <span className="impacto-badge">
+            resumo do impacto antes de salvar — Voltar para ajustar
+          </span>
+        </div>
+        {im.escopoVazio ? (
+          <div className="impacto-nota">
+            <Icon name="alert" size={14} />
+            <span>
+              Selecione ao menos um ator no escopo — o preview calcula sobre o
+              rascunho que será salvo, e a restrição só salva com o escopo
+              preenchido.
+            </span>
+          </div>
+        ) : semEfeito ? (
+          <div className="impacto-nota">
+            <Icon name="check" size={14} />
+            <span>
+              {im.rascunhoIgual
+                ? "O rascunho está igual à célula atual — ajuste a restrição para ver o impacto ao vivo."
+                : "Nenhum impacto cruzado além da célula editada — nenhuma interseção, fila ou superfície derivada muda."}
+            </span>
+          </div>
+        ) : (
+          <>
+            {/* Sumário — a linha de impacto imediato, antes de qualquer lista */}
+            <p className="impacto-resumo">
+              Esta mudança{" "}
+              {morrem === 0 && nascem === 0 && condicionais === 0 && (
+                <b>não muda nenhum fluxo entre perfis</b>
+              )}
+              {morrem > 0 && (
+                <b className="impacto-mata">
+                  mata {morrem} {morrem === 1 ? "fluxo" : "fluxos"}
+                </b>
+              )}
+              {morrem > 0 && (nascem > 0 || condicionais > 0) && " e "}
+              {nascem > 0 && (
+                <b className="impacto-nasce">
+                  revive {nascem} {nascem === 1 ? "fluxo" : "fluxos"}
+                </b>
+              )}
+              {nascem > 0 && condicionais > 0 && " e "}
+              {condicionais > 0 && (
+                <b className="impacto-condicional">
+                  deixa {condicionais}{" "}
+                  {condicionais === 1 ? "condicional" : "condicionais"}
+                </b>
+              )}
+              {im.superficies.length > 0 && (
+                <span className="impacto-telas">
+                  {" "}· afeta {im.superficies.length}{" "}
+                  {im.superficies.length === 1 ? "tela" : "telas"}
+                </span>
+              )}
+            </p>
+
+            {/* Pares concretos do movimento editado — quem morre, nasce, condiciona */}
+            {im.fluxos && (
+              <div className="impacto-bloco">
+                <div className="impacto-bloco-head">
+                  <strong>{im.fluxos.movimento}:</strong>
+                  {morrem > 0 && (
+                    <span className="impacto-mata">
+                      {morrem} {morrem === 1 ? "fluxo morre" : "fluxos morrem"}
+                    </span>
+                  )}
+                  {morrem > 0 && (nascem > 0 || condicionais > 0) && <span>·</span>}
+                  {nascem > 0 && (
+                    <span className="impacto-nasce">
+                      {nascem} {nascem === 1 ? "nasce" : "nascem"}
+                    </span>
+                  )}
+                  {nascem > 0 && condicionais > 0 && <span>·</span>}
+                  {condicionais > 0 && (
+                    <span className="impacto-condicional">
+                      {condicionais}{" "}
+                      {condicionais === 1 ? "condicional" : "condicionais"}
+                    </span>
+                  )}
+                </div>
+                <div className="impacto-pares">
+                  {im.fluxos.pares.map((par, i) => (
+                    <div
+                      key={`par-${i}`}
+                      className={`impacto-par ${par.estado}`}
+                      title={par.nota}
+                    >
+                      <span className="impacto-par-marca">
+                        {par.estado === "morre"
+                          ? "✗"
+                          : par.estado === "nasce"
+                            ? "✓"
+                            : "○"}
+                      </span>
+                      <span className="impacto-par-fluxo">
+                        {labelDe(par.remetente)}
+                        <span className="impacto-par-seta"> → </span>
+                        {labelDe(par.destino)}
+                      </span>
+                      <span className="impacto-par-estado">
+                        {par.estado === "morre"
+                          ? "morre"
+                          : par.estado === "nasce"
+                            ? "nasce"
+                            : "condicional"}
+                      </span>
+                      {par.estado === "condicional" && (
+                        <span className="impacto-par-nota">{par.nota}</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                {im.fluxos.inalterados > 0 && (
+                  <span className="impacto-inalterados">
+                    {im.fluxos.inalterados}{" "}
+                    {im.fluxos.inalterados === 1
+                      ? "par inalterado"
+                      : "pares inalterados"}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* Vereditos do motor — o que a mudança cria e o que conserta
+                (a sigla I1/I2/I3 fica no tooltip — severidade fala pela cor) */}
+            {im.novas.length > 0 && (
+              <div className="impacto-bloco impacto-bloco-mata">
+                <div className="impacto-bloco-head">
+                  <span className="impacto-mata">
+                    Cria {im.novas.length}{" "}
+                    {im.novas.length === 1 ? "problema novo" : "problemas novos"}
+                  </span>
+                </div>
+                {im.novas.map((inc, i) => (
+                  <div
+                    key={`nova-${i}`}
+                    className="impacto-achado nova"
+                    title={`Achado ${inc.classe} do motor de coerência — ${inc.motivo}`}
+                  >
+                    <span className="impacto-achado-titulo">{inc.titulo}.</span>
+                    <span className="impacto-achado-motivo">{inc.motivo}</span>
+                    <span className="impacto-achado-celulas">
+                      {inc.celulas.map((c, j) => (
+                        <span key={`nc-${i}-${j}`} className="impacto-celula-chip">
+                          {labelDe(c.perfil)} · {c.lado === "origem" ? "Enviar" : "Receber"}
+                        </span>
+                      ))}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {im.resolvidas.length > 0 && (
+              <div className="impacto-bloco impacto-bloco-nasce">
+                <div className="impacto-bloco-head">
+                  <span className="impacto-nasce">
+                    Resolve {im.resolvidas.length}
+                  </span>
+                </div>
+                {im.resolvidas.map((inc, i) => (
+                  <div
+                    key={`resolvida-${i}`}
+                    className="impacto-achado resolvida"
+                    title={`Achado ${inc.classe} do motor de coerência — ${inc.motivo}`}
+                  >
+                    <span className="impacto-achado-titulo">{inc.titulo}.</span>
+                    <span className="impacto-achado-celulas">
+                      {inc.celulas.map((c, j) => (
+                        <span key={`rc-${i}-${j}`} className="impacto-celula-chip">
+                          {labelDe(c.perfil)} · {c.lado === "origem" ? "Enviar" : "Receber"}
+                        </span>
+                      ))}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Telas e fluxos derivados — chips curtos; a nuance completa
+                (ausente × desabilitado, quem decide) fica no tooltip */}
+            {im.superficies.length > 0 && (
+              <div className="impacto-bloco">
+                <div className="impacto-bloco-head">
+                  <span>Telas afetadas nos pares</span>
+                </div>
+                <div className="impacto-chips">
+                  {im.superficies.map((s, i) => (
+                    <span key={`sup-${i}`} className="impacto-chip" title={s.detalhe}>
+                      <Icon name={s.icone} size={13} />
+                      <b>{s.tela}:</b> {s.acao}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+        <span className="impacto-rodape">
+          Resumo derivado do rascunho vigente, antes de salvar — o Salvar grava exatamente
+          esta restrição e registra o rastro RN-029 na auditoria.
+        </span>
+      </div>
+    );
+  }
   const selectedProfile = profiles.find((p) => p.code === selected)!;
   return (
     <div className="enable-layout">
@@ -9645,9 +9890,44 @@ function ProfilesPanel({
               ? "Envio — para quem este ator pode enviar"
               : "Recebimento — de quem este ator pode receber"
           }`}
-          onClose={() => setEditor(null)}
+          onClose={fecharEditor}
         >
           <div className="modal-body pill-form">
+            {/* Stepper do editor — 2 passos (Restrição → Confirmação). Tradução do padrão
+                stepper do protótipo (mesmas classes): concluído (✓, clicável para voltar),
+                atual (destacado) e futuro (neutro). O clique no passo feito = Voltar. */}
+            <div className="enviar-stepper editor-stepper">
+              {[
+                { id: 1 as const, label: "Restrição" },
+                { id: 2 as const, label: "Confirmação" },
+              ].map((p, i) => (
+                <Fragment key={p.id}>
+                  {i > 0 && (
+                    <span className={"stepper-conector" + (editorPasso > p.id ? " feito" : "")} />
+                  )}
+                  <button
+                    type="button"
+                    className={
+                      "enviar-step" +
+                      (editorPasso === p.id ? " atual" : editorPasso > p.id ? " feito" : "")
+                    }
+                    disabled={editorPasso <= p.id}
+                    onClick={() => editorPasso > p.id && setEditorPasso(p.id)}
+                    title={editorPasso > p.id ? "Voltar a este passo" : undefined}
+                  >
+                    <span className="step-dot">
+                      {editorPasso > p.id ? <Icon name="check" size={13} /> : p.id}
+                    </span>
+                    <span className="step-rotulo">{p.label}</span>
+                  </button>
+                </Fragment>
+              ))}
+            </div>
+            {/* PASSO 1 — RESTRIÇÃO: apenas os CONTROLES da restrição (o impacto foi para o
+                passo 2 — decisão do operador 04/12: com a conferência num passo dedicado,
+                o passo 1 fica enxuto). Saída pelo Prosseguir em vez do Salvar direto. */}
+            {editorPasso === 1 && (
+              <>
             <div className="scope-options">
               <label className={`scope-option ${draft.alvosTipo === "LIVRE" ? "selected" : ""}`}>
                 <input
@@ -9776,240 +10056,112 @@ function ProfilesPanel({
               exceção é o Bloqueado, que recusa sempre. O lançamento aprovado executa com efeito
               prospectivo: lançamentos já registrados não são revalidados.
             </p>
-            {/* IMPACTO DA MUDANÇA — preview ao vivo (candidato (i) — MATRIZ-IMPLICACOES-CRUZADAS
-                §8): sumário de impacto imediato + pares concretos do movimento editado
-                (morre/nasce/condicional — interseção RN-033 e casos I2 do motor) + vereditos
-                do motor (novas/resolvidas) + telas derivadas como chips curtos. Apresentação
-                dos MESMOS dados do motor (avaliarCoerenciaMatriz ×2, diff por chave,
-                paresVivosDoMovimento) — recalcula a cada ajuste do rascunho, antes de salvar;
-                o preview não gera rastro RN-029. Referências RN/CR ficam nos tooltips e nos
-                comentários do cálculo — copy visível limpa. */}
-            {impacto && (() => {
-              const pares = impacto.fluxos?.pares ?? [];
-              const morrem = pares.filter((p) => p.estado === "morre").length;
-              const nascem = pares.filter((p) => p.estado === "nasce").length;
-              const condicionais = pares.filter((p) => p.estado === "condicional").length;
-              const semEfeito =
-                morrem + nascem + condicionais === 0 &&
-                impacto.novas.length === 0 &&
-                impacto.resolvidas.length === 0 &&
-                impacto.superficies.length === 0;
+              </>
+            )}
+            {/* PASSO 2 — CONFIRMAÇÃO: resumo de LEITURA do que será salvo (tudo derivado da
+                MESMA regraDoDraft que o Salvar grava — sem leitura paralela do draft) + o
+                impacto DERIVADO do draft vigente no render (sem snapshot): se o operador
+                voltar, ajustar e prosseguir, o resumo reflete o novo estado — o que está
+                na tela antes do Salvar é exatamente o que será gravado no rastro RN-029. */}
+            {editorPasso === 2 && (() => {
+              const regraSalva = regraDoDraft();
               return (
-                <div className="impacto">
-                  <div className="impacto-head">
-                    <Icon name="alert" size={16} />
-                    <strong>Impacto da mudança</strong>
-                    <span className="impacto-badge">preview ao vivo — nada salvo ainda</span>
-                  </div>
-                  {impacto.escopoVazio ? (
-                    <div className="impacto-nota">
-                      <Icon name="alert" size={14} />
-                      <span>
-                        Selecione ao menos um ator no escopo — o preview calcula sobre o
-                        rascunho que será salvo, e a restrição só salva com o escopo
-                        preenchido.
-                      </span>
-                    </div>
-                  ) : semEfeito ? (
-                    <div className="impacto-nota">
-                      <Icon name="check" size={14} />
-                      <span>
-                        {impacto.rascunhoIgual
-                          ? "O rascunho está igual à célula atual — ajuste a restrição para ver o impacto ao vivo."
-                          : "Nenhum impacto cruzado além da célula editada — nenhuma interseção, fila ou superfície derivada muda."}
-                      </span>
-                    </div>
-                  ) : (
-                    <>
-                      {/* Sumário — a linha de impacto imediato, antes de qualquer lista */}
-                      <p className="impacto-resumo">
-                        Esta mudança{" "}
-                        {morrem === 0 && nascem === 0 && condicionais === 0 && (
-                          <b>não muda nenhum fluxo entre perfis</b>
-                        )}
-                        {morrem > 0 && (
-                          <b className="impacto-mata">
-                            mata {morrem} {morrem === 1 ? "fluxo" : "fluxos"}
-                          </b>
-                        )}
-                        {morrem > 0 && (nascem > 0 || condicionais > 0) && " e "}
-                        {nascem > 0 && (
-                          <b className="impacto-nasce">
-                            revive {nascem} {nascem === 1 ? "fluxo" : "fluxos"}
-                          </b>
-                        )}
-                        {nascem > 0 && condicionais > 0 && " e "}
-                        {condicionais > 0 && (
-                          <b className="impacto-condicional">
-                            deixa {condicionais}{" "}
-                            {condicionais === 1 ? "condicional" : "condicionais"}
-                          </b>
-                        )}
-                        {impacto.superficies.length > 0 && (
-                          <span className="impacto-telas">
-                            {" "}· afeta {impacto.superficies.length}{" "}
-                            {impacto.superficies.length === 1 ? "tela" : "telas"}
-                          </span>
-                        )}
-                      </p>
-
-                      {/* Pares concretos do movimento editado — quem morre, nasce, condiciona */}
-                      {impacto.fluxos && (
-                        <div className="impacto-bloco">
-                          <div className="impacto-bloco-head">
-                            <strong>{impacto.fluxos.movimento}:</strong>
-                            {morrem > 0 && (
-                              <span className="impacto-mata">
-                                {morrem} {morrem === 1 ? "fluxo morre" : "fluxos morrem"}
-                              </span>
-                            )}
-                            {morrem > 0 && (nascem > 0 || condicionais > 0) && <span>·</span>}
-                            {nascem > 0 && (
-                              <span className="impacto-nasce">
-                                {nascem} {nascem === 1 ? "nasce" : "nascem"}
-                              </span>
-                            )}
-                            {nascem > 0 && condicionais > 0 && <span>·</span>}
-                            {condicionais > 0 && (
-                              <span className="impacto-condicional">
-                                {condicionais}{" "}
-                                {condicionais === 1 ? "condicional" : "condicionais"}
-                              </span>
-                            )}
-                          </div>
-                          <div className="impacto-pares">
-                            {impacto.fluxos.pares.map((par, i) => (
-                              <div
-                                key={`par-${i}`}
-                                className={`impacto-par ${par.estado}`}
-                                title={par.nota}
-                              >
-                                <span className="impacto-par-marca">
-                                  {par.estado === "morre"
-                                    ? "✗"
-                                    : par.estado === "nasce"
-                                      ? "✓"
-                                      : "○"}
-                                </span>
-                                <span className="impacto-par-fluxo">
-                                  {labelDe(par.remetente)}
-                                  <span className="impacto-par-seta"> → </span>
-                                  {labelDe(par.destino)}
-                                </span>
-                                <span className="impacto-par-estado">
-                                  {par.estado === "morre"
-                                    ? "morre"
-                                    : par.estado === "nasce"
-                                      ? "nasce"
-                                      : "condicional"}
-                                </span>
-                                {par.estado === "condicional" && (
-                                  <span className="impacto-par-nota">{par.nota}</span>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                          {impacto.fluxos.inalterados > 0 && (
-                            <span className="impacto-inalterados">
-                              {impacto.fluxos.inalterados}{" "}
-                              {impacto.fluxos.inalterados === 1
-                                ? "par inalterado"
-                                : "pares inalterados"}
-                            </span>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Vereditos do motor — o que a mudança cria e o que conserta
-                          (a sigla I1/I2/I3 fica no tooltip — severidade fala pela cor) */}
-                      {impacto.novas.length > 0 && (
-                        <div className="impacto-bloco impacto-bloco-mata">
-                          <div className="impacto-bloco-head">
-                            <span className="impacto-mata">
-                              Cria {impacto.novas.length}{" "}
-                              {impacto.novas.length === 1 ? "problema novo" : "problemas novos"}
-                            </span>
-                          </div>
-                          {impacto.novas.map((inc, i) => (
-                            <div
-                              key={`nova-${i}`}
-                              className="impacto-achado nova"
-                              title={`Achado ${inc.classe} do motor de coerência — ${inc.motivo}`}
-                            >
-                              <span className="impacto-achado-titulo">{inc.titulo}.</span>
-                              <span className="impacto-achado-motivo">{inc.motivo}</span>
-                              <span className="impacto-achado-celulas">
-                                {inc.celulas.map((c, j) => (
-                                  <span key={`nc-${i}-${j}`} className="impacto-celula-chip">
-                                    {labelDe(c.perfil)} · {c.lado === "origem" ? "Enviar" : "Receber"}
-                                  </span>
-                                ))}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      {impacto.resolvidas.length > 0 && (
-                        <div className="impacto-bloco impacto-bloco-nasce">
-                          <div className="impacto-bloco-head">
-                            <span className="impacto-nasce">
-                              Resolve {impacto.resolvidas.length}
-                            </span>
-                          </div>
-                          {impacto.resolvidas.map((inc, i) => (
-                            <div
-                              key={`resolvida-${i}`}
-                              className="impacto-achado resolvida"
-                              title={`Achado ${inc.classe} do motor de coerência — ${inc.motivo}`}
-                            >
-                              <span className="impacto-achado-titulo">{inc.titulo}.</span>
-                              <span className="impacto-achado-celulas">
-                                {inc.celulas.map((c, j) => (
-                                  <span key={`rc-${i}-${j}`} className="impacto-celula-chip">
-                                    {labelDe(c.perfil)} · {c.lado === "origem" ? "Enviar" : "Receber"}
-                                  </span>
-                                ))}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {/* Telas e fluxos derivados — chips curtos; a nuance completa
-                          (ausente × desabilitado, quem decide) fica no tooltip */}
-                      {impacto.superficies.length > 0 && (
-                        <div className="impacto-bloco">
-                          <div className="impacto-bloco-head">
-                            <span>Telas afetadas nos pares</span>
-                          </div>
-                          <div className="impacto-chips">
-                            {impacto.superficies.map((s, i) => (
-                              <span key={`sup-${i}`} className="impacto-chip" title={s.detalhe}>
-                                <Icon name={s.icone} size={13} />
-                                <b>{s.tela}:</b> {s.acao}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </>
-                  )}
-                  <span className="impacto-rodape">
-                    Preview calculado sobre o rascunho atual (antes de salvar) — não gera
-                    rastro; o registro RN-029 continua sendo gravado só no Salvar, para a
-                    célula efetivamente alterada.
-                  </span>
+                <>
+              <p className="modal-copy">
+                Confira o resumo antes de salvar — <strong>Voltar</strong> ajusta a restrição;{" "}
+                <strong>Salvar restrição</strong> grava com efeito prospectivo: lançamentos já
+                registrados não são revalidados.
+              </p>
+              <div className="salvar-resumo">
+                <div className="salvar-resumo-head">
+                  <Icon name="check" size={15} />
+                  <strong>Resumo do que será salvo</strong>
                 </div>
+                <div className="salvar-resumo-linha">
+                  <span>Célula</span>
+                  <strong>
+                    {labelDe(selected)} · {editor.movement} ·{" "}
+                    {editor.side === "origem" ? "Enviar" : "Receber"}
+                  </strong>
+                </div>
+                <div className="salvar-resumo-linha">
+                  <span>Restrição</span>
+                  <strong>
+                    {regraSalva.tipo === "LIVRE"
+                      ? "Livre"
+                      : regraSalva.tipo === "BLOQUEIO"
+                        ? "Bloqueado"
+                        : `Escopo · ${(regraSalva.alvos ?? []).length} ${
+                            (regraSalva.alvos ?? []).length === 1 ? "ator" : "atores"
+                          }`}
+                  </strong>
+                </div>
+                {regraSalva.tipo === "ESCOPO" && (
+                  <div className="salvar-resumo-linha">
+                    <span>Alvos do escopo</span>
+                    <strong>
+                      {(regraSalva.alvos ?? [])
+                        .map((a) => escopoAtores.find((x) => x.id === a)?.label ?? a)
+                        .join(" · ")}
+                    </strong>
+                  </div>
+                )}
+                <div className="salvar-resumo-linha">
+                  <span>Aprovação</span>
+                  <strong>
+                    {regraSalva.aprovacao
+                      ? `Sim — decide ${
+                          regraSalva.aprovacao.aprovador === "SEAPI"
+                            ? "a SEAPI"
+                            : "o próprio destinatário"
+                        }`
+                      : "Não"}
+                  </strong>
+                </div>
+                <div className="salvar-resumo-linha">
+                  <span>Leitor</span>
+                  <strong>
+                    {regraSalva.exigeLeitor
+                      ? `Exigido ${
+                          editor.side === "origem" ? "na declaração do envio" : "no recebimento"
+                        }`
+                      : "Não exigido"}
+                  </strong>
+                </div>
+              </div>
+              {impacto && blocoImpacto(impacto)}
+                </>
               );
             })()}
           </div>
           <div className="modal-actions">
-            <button className="btn secondary" onClick={() => setEditor(null)}>
+            {editorPasso === 2 && (
+              <button className="btn secondary" onClick={() => setEditorPasso(1)}>
+                Voltar
+              </button>
+            )}
+            <button className="btn secondary" onClick={fecharEditor}>
               Cancelar
             </button>
-            <button className="btn primary" onClick={salvarEditor}>
-              Salvar restrição
-            </button>
+            {editorPasso === 1 && (
+              <button
+                className="btn primary"
+                disabled={!rascunhoSalvavel}
+                title={
+                  rascunhoSalvavel
+                    ? undefined
+                    : "Selecione ao menos um ator no escopo — ou use Livre/Bloqueado."
+                }
+                onClick={prosseguirEditor}
+              >
+                Prosseguir
+              </button>
+            )}
+            {editorPasso === 2 && (
+              <button className="btn primary" onClick={salvarEditor}>
+                Salvar restrição
+              </button>
+            )}
           </div>
         </ModalShell>
       )}
@@ -17149,10 +17301,13 @@ function FactoryPage({
               className="btn small primary"
               title="Sempre antes de produzir é necessário que haja numeração concedida com saldo"
               onClick={() => {
-                // Pré-seleciona a primeira faixa com saldo e pré-preenche o saldo dela —
-                // o operador ajusta a quantidade (≤ saldo restante da faixa escolhida)
-                setFaixaProducao(faixasProducao[0].faixa.start);
-                setQtdProducao(String(faixasProducao[0].saldo));
+                // Abre VAZIO — sem faixa pré-selecionada e sem quantidade pré-preenchida:
+                // abrir vazio → escolher a faixa → digitar a quantidade → produzir
+                // (a quantidade fica a cargo do operador, dentro do saldo restante)
+                setFaixaProducao(null);
+                setQtdProducao("");
+                setFaixaProducaoBusca("");
+                setFaixaProducaoListaAberta(false);
                 setProducaoAberta(true);
               }}
             >
@@ -17643,7 +17798,7 @@ function FactoryPage({
                   placeholder={
                     faixasProducao.length === 0
                       ? "Sem faixas concedidas com saldo restante..."
-                      : "Buscar faixa pelo intervalo, tipo ou origem..."
+                      : "Selecione a faixa concedida…"
                   }
                   value={
                     faixaProducaoSel
@@ -17678,18 +17833,19 @@ function FactoryPage({
                           className="autocomplete-item"
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => {
+                            // Só seleciona a faixa — a quantidade NÃO é pré-preenchida;
+                            // o operador digita (dentro do saldo restante exibido no item)
                             setFaixaProducao(faixa.start);
-                            setQtdProducao(String(saldo));
                             setFaixaProducaoBusca("");
                             setFaixaProducaoListaAberta(false);
                           }}
                         >
-                          <span style={{ display: "grid", gap: 2, minWidth: 0 }}>
-                            <span style={{ flexWrap: "wrap" }}>
+                          <span className="autocomplete-item-corpo">
+                            <strong className="autocomplete-item-titulo">
                               <TagNumeroBrinco tipo={faixa.tipo} valor={faixa.start} /> até{" "}
                               <TagNumeroBrinco tipo={faixa.tipo} valor={faixa.end} />
-                            </span>
-                            <small style={{ opacity: 0.85 }}>
+                            </strong>
+                            <small className="autocomplete-item-sub">
                               origem {faixa.origem} · saldo restante{" "}
                               {saldo.toLocaleString("pt-BR")} de{" "}
                               {faixa.qty.toLocaleString("pt-BR")} brincos
