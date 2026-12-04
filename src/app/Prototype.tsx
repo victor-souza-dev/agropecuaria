@@ -6,6 +6,7 @@ import { Link, Outlet, useLocation, useNavigate, useOutletContext, useParams, us
 // os call sites existentes não mudam; nada de lista paralela.
 import {
   TIPOS_ATOR,
+  avaliarCoerenciaMatriz,
   atorPorRole,
   consultaVendaDaLoja,
   labelPerfil,
@@ -323,7 +324,7 @@ function numSolicitacoesSeed(): NumSolicitacao[] {
       tipo: "SISBOV",
       status: "CONCEDIDA",
       data: "10/06/2025",
-      vinculada: "Pedido #45 — Cooperativa Campos de Cima",
+      vinculada: "Pedido #45 — Cooperativa Agropecuária Vale do Verde",
       inicio: "105430057060001",
       fim: "105430057060700",
       origem: "Interna",
@@ -399,6 +400,19 @@ function labelTipoBrinco(tipo: string): string {
   return tipo;
 }
 
+// Quantidade da cadeia é INTEIRO > 0 (produção, envio, solicitações de numeração e pedidos):
+// rejeita vazio, não-numérico, ≤ 0 e não-inteiro (ex.: 10,5). Utilitária compartilhada —
+// PRÉ-REQUISITO de formato antes das checagens de estoque/guarda (ERR-055, déficit,
+// concedida). Retorna a mensagem de erro ou null quando a quantidade é válida.
+function qtdInvalida(valor: string, rotulo = "quantidade"): string | null {
+  const cru = valor.trim();
+  const n = Number(cru);
+  if (!cru || !Number.isFinite(n)) return `Informe a ${rotulo} (maior que zero).`;
+  if (n <= 0) return `A ${rotulo} deve ser maior que zero.`;
+  if (!Number.isInteger(n)) return `A ${rotulo} deve ser um número inteiro.`;
+  return null;
+}
+
 // RN-003 (CR-016/CR-017): pedido da fábrica com origem e ciclo de produção
 type PedidoFabrica = {
   id: number;
@@ -413,6 +427,11 @@ type PedidoFabrica = {
   destinoSede: boolean;
 };
 
+// store = ATOR CANÔNICO do catálogo (dominio.ts — TIPOS_ATOR.ator): o badge de origem do
+// pedido na fábrica (origemTipoAtor) casa o store contra o catálogo — nome fora dele cai no
+// fallback de nome cru. Seeds alinhados ao catálogo (04/12/2026): "Cooperativa Campos de Cima"
+// → "Cooperativa Agropecuária Vale do Verde" (tipo cooperativa) e "Casa Rural Missões Ltda."
+// → "Agropecuária Pampa Sul Ltda." (tipo loja — casa agropecuária).
 const pedidosFabricaSeed: PedidoFabrica[] = [
   {
     id: 47,
@@ -427,7 +446,7 @@ const pedidosFabricaSeed: PedidoFabrica[] = [
   },
   {
     id: 46,
-    store: "Cooperativa Campos de Cima",
+    store: "Cooperativa Agropecuária Vale do Verde",
     city: "Vacaria/RS",
     origem: "LOJA",
     tipo: "SISBOV",
@@ -460,7 +479,7 @@ const pedidosFabricaSeed: PedidoFabrica[] = [
   },
   {
     id: 42,
-    store: "Casa Rural Missões Ltda.",
+    store: "Agropecuária Pampa Sul Ltda.",
     city: "Santo Ângelo/RS",
     origem: "LOJA",
     tipo: "INTERNACIONAL",
@@ -471,7 +490,7 @@ const pedidosFabricaSeed: PedidoFabrica[] = [
   },
   {
     id: 40,
-    store: "Cooperativa Campos de Cima",
+    store: "Cooperativa Agropecuária Vale do Verde",
     city: "Vacaria/RS",
     origem: "LOJA",
     tipo: "SISBOV",
@@ -2409,8 +2428,6 @@ export function ModulePage({ page }: { page: Page }) {
         <HistoryPage
           role={context.role}
           moves={context.moves}
-          expanded={context.expanded}
-          setExpanded={context.setExpanded}
           onModal={context.openModal}
           pendencias={context.pendencias}
           setPendencias={context.setPendencias}
@@ -2504,7 +2521,6 @@ export function ModulePage({ page }: { page: Page }) {
           guardaVolume={context.guardaVolume}
           setGuardaVolume={context.setGuardaVolume}
           anomaliasVolume={context.anomaliasVolume}
-          mediaPedidosAtor={context.mediaPedidosAtor}
           setPedidosFabrica={context.setPedidosFabrica}
           pedidosFabrica={context.pedidosFabrica}
         />
@@ -2745,7 +2761,7 @@ export function MovementItemsPage() {
                     <td>
                       <div className="movement-tag">
                         <span className="barcode-mark" aria-hidden="true" />
-                        <strong>{formatTag(item.number)}</strong>
+                        <strong>{formatarCodigoRecebimento(item.number)}</strong>
                       </div>
                     </td>
                     <td>
@@ -3083,7 +3099,7 @@ export function TagDetailPage() {
         </Link>
         <div className="tag-detail-hero-copy">
           <div>
-            <h1>Brinco {formatTag(number)}</h1>
+            <h1>Brinco {formatarCodigoRecebimento(number)}</h1>
             <Badge tone={status === "Usado" ? "red" : "green"}>{status}</Badge>
           </div>
           <p>Sob custódia de {holder} — {entradaCustodia}</p>
@@ -3142,7 +3158,7 @@ export function TagDetailPage() {
               <div>
                 <dt>Faixa de origem</dt>
                 <dd>
-                  {formatTag(faixaOrigemInicio)} a {formatTag(faixaOrigemFim)}
+                  {formatarCodigoRecebimento(faixaOrigemInicio)} a {formatarCodigoRecebimento(faixaOrigemFim)}
                 </dd>
               </div>
               <div>
@@ -3293,6 +3309,8 @@ export function RangeDetailPage() {
       destino: null,
       dataCadastro: new Date().toLocaleDateString("pt-BR"),
       fonteInterna: true,
+      criadoPor: "Não registrado — faixa avulsa",
+      modoGeracao: "Antigo",
     } : undefined);
 
   if (!range) {
@@ -3609,7 +3627,7 @@ function StockPage({
       brincos: 1200,
     },
   ]);
-  const ligarAtor = (sel) =>
+  const ligarAtor = (sel: string) =>
     setHolderStocks((list) =>
       list.map((h) => (h.select === sel ? { ...h, canal: "NOVO" } : h)),
     );
@@ -3910,9 +3928,9 @@ function StockPage({
           <div>
             <h2>Brincos em estoque</h2>
             <p>
-              {role === "seapi"
-                ? `${holder} — posição detalhada do titular selecionado`
-                : "Posição atual por numeração e situação"}
+              {/* Painel só renderiza com showDetail (role !== "seapi") — a variante
+                  "seapi" era inacessível (TS2367) e foi removida sem mudança de comportamento */}
+              Posição atual por numeração e situação
               {mode === "range"
                 ? ` · ${blocosFiltrados.length} de ${blocosDoTitular.length} faixas no recorte`
                 : ` · ${brincosFiltrados.length} de ${brincosDoTitular.length} brincos no recorte`}
@@ -5057,7 +5075,7 @@ function EnviarBrincosPage({
                     )}
                     <div className="envio-resumo-linha">
                       <span>Faixa</span>
-                      <strong>{inicio && fim ? `${formatTag(inicio)} → ${formatTag(fim)}` : "—"}</strong>
+                      <strong>{inicio && fim ? `${formatarCodigoRecebimento(inicio)} → ${formatarCodigoRecebimento(fim)}` : "—"}</strong>
                     </div>
                     <div className="envio-resumo-linha">
                       <span>Quantidade</span>
@@ -6130,7 +6148,7 @@ function SalePage({
                           <span className="read-check">
                             <Icon name="check" size={13} />
                           </span>
-                          <span className="stock-item-number">{formatTag(tag)}</span>
+                          <span className="stock-item-number">{formatarCodigoRecebimento(tag)}</span>
                           <span className="stock-item-range">{rangeIdOf(tag) ?? "—"}</span>
                           <Badge tone="green">Lido</Badge>
                           <button
@@ -6228,7 +6246,7 @@ function SalePage({
                                 {range.id} · Entrada em {range.received}
                               </small>
                               <strong>
-                                {formatTag(range.start)} <i>a</i> {formatTag(range.end)}
+                                {formatarCodigoRecebimento(range.start)} <i>a</i> {formatarCodigoRecebimento(range.end)}
                               </strong>
                             </span>
                             <span className="stock-item-range">{range.quantity}</span>
@@ -8728,6 +8746,7 @@ function ProfilesPanel({
           </span>
         </div>
       </aside>
+      <PainelCoerenciaMatriz regras={regras} perfis={profiles} />
       {apagarAlvo && (
         <ModalShell
           title="Apagar perfil"
@@ -8974,6 +8993,101 @@ function ProfilesPanel({
         </ModalShell>
       )}
     </div>
+  );
+}
+
+// Painel de coerência da matriz (candidato iii — support/MATRIZ-IMPLICACOES-CRUZADAS.md §8):
+// executa o motor avaliarCoerenciaMatriz sobre a matriz VIGENTE a cada render — efeito
+// prospectivo: editou uma célula, reavalia na hora. Somente leitura: reporta I1/I2/I3 e não
+// toca em célula nenhuma (a correção segue manual, pela SEAPI). Não varre fluxos em curso
+// (pedidos ENVIADO, pendências de aceite — classe I5 temporal da análise).
+function PainelCoerenciaMatriz({
+  regras,
+  perfis,
+}: {
+  regras: Record<string, PerfilRegras>;
+  perfis: PerfilCatalogo[];
+}) {
+  const labelDe = (code: string) => perfis.find((p) => p.code === code)?.label ?? labelPerfil(code);
+  const incoerencias = avaliarCoerenciaMatriz(regras);
+  const classeLabel: Record<string, string> = {
+    I1: "I1 · Alcance",
+    I2: "I2 · Necessidade",
+    I3: "I3 · Dependência",
+  };
+  return (
+    <section className="panel" style={{ gridColumn: "1 / -1" }}>
+      <div className="panel-head">
+        <div>
+          <span className="eyebrow">SAÚDE DA CONFIGURAÇÃO</span>
+          <h2>Coerência da matriz</h2>
+          <p>
+            Avaliação ao vivo dos pares Enviar × Receber (interseção RN-033) — reavalia a cada
+            edição da matriz. Somente leitura: o painel não edita células; a correção segue
+            manual, pela SEAPI.
+          </p>
+        </div>
+        {incoerencias.length === 0 ? (
+          <Badge tone="green">Matriz coerente</Badge>
+        ) : (
+          <Badge tone="red">
+            {incoerencias.length} {incoerencias.length === 1 ? "incoerência" : "incoerências"}
+          </Badge>
+        )}
+      </div>
+      {incoerencias.length === 0 ? (
+        <div className="audit-note">
+          <Icon name="check" />
+          <span>
+            Nenhum par inalcançável, escopo sem contraparte ou fluxo sustentado ameaçado na
+            configuração vigente. Flags de leitor assimétricas e assimetrias declarativas são
+            configurações legítimas — não entram nesta lista.
+          </span>
+        </div>
+      ) : (
+        <div style={{ display: "grid", gap: 10, padding: "4px 15px 12px" }}>
+          {incoerencias.map((inc, i) => (
+            <div
+              key={i}
+              style={{
+                border: `1px solid ${inc.severidade === "bloqueio" ? "#f2c4c4" : "#ecd9b0"}`,
+                background: inc.severidade === "bloqueio" ? "#fdf4f4" : "#fdfaf0",
+                borderRadius: 10,
+                padding: "12px 14px",
+                display: "grid",
+                gap: 6,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <Badge tone={inc.severidade === "bloqueio" ? "red" : "yellow"}>
+                  {classeLabel[inc.classe]}
+                </Badge>
+                <strong>{inc.movimento}</strong>
+                <span style={{ color: "#5a6b7b", fontSize: 12 }}>
+                  {inc.celulas
+                    .map(
+                      (c) =>
+                        `${labelDe(c.perfil)} · ${inc.movimento} · ${c.lado === "origem" ? "Enviar" : "Receber"}`,
+                    )
+                    .join("  ×  ")}
+                </span>
+              </div>
+              <span style={{ fontSize: 13, lineHeight: 1.55 }}>
+                <strong>{inc.titulo}.</strong> {inc.motivo}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="audit-note">
+        <Icon name="alert" />
+        <span>
+          I1 — célula viva que nunca executa (par inalcançável) · I2 — escopo do Enviar que exige
+          o Receber de cada alvo · I3 — célula que sustenta fluxos de terceiros. A leitura cobre a
+          matriz vigente; fluxos em curso (pedidos ENVIADO, pendências de aceite) não são varridos.
+        </span>
+      </div>
+    </section>
   );
 }
 
@@ -10897,7 +11011,7 @@ function EstocadoresDashboard({
   const escPeriodo = (n: number) => (n > 0 ? Math.max(1, Math.round(n * fP * fR * fS)) : 0);
   const prefixoPerfil =
     perfilFiltro === "TODOS" ? null : PREFIXO_PERFIL[perfilFiltro] ?? labelDeFiltro(perfilFiltro);
-  const filtraPerfil = (rows: { label: string }[]) =>
+  const filtraPerfil = <T extends { label: string }>(rows: T[]) =>
     prefixoPerfil ? rows.filter((r) => r.label.startsWith(prefixoPerfil)) : rows;
   const barras = (
     rows: { label: string; value: number; display?: string; color?: string }[],
@@ -13029,7 +13143,9 @@ const gatilhoBadge = (a: Automacao) =>
         ? "Agendamento mensal"
         : "Agendamento semanal";
 
-const gatilhoCurto = (a: Automacao) =>
+const gatilhoCurto = (
+  a: Pick<Automacao, "gatilho" | "frequencia" | "diaMes" | "diaSemana">,
+) =>
   a.gatilho === "estoque"
     ? "estoque mínimo"
     : a.gatilho === "pedido"
@@ -13038,8 +13154,23 @@ const gatilhoCurto = (a: Automacao) =>
         ? `agendamento dia ${a.diaMes}`
         : `agendamento ${diasSemanaNomes[a.diaSemana].toLowerCase()}`;
 
-// Nome derivado da configuração — não é campo livre, é sempre recalculado
-const nomeAutomacao = (a: Automacao) => {
+// Nome derivado da configuração — não é campo livre, é sempre recalculado.
+// Pick (não Automacao): campos de resultado (ultimaGeracao/ultimaQtd) não participam
+// do nome — permite passar a Automacao completa quanto form + id ao criar/editar.
+const nomeAutomacao = (
+  a: Pick<
+    Automacao,
+    | "origem"
+    | "tipo"
+    | "alvoModo"
+    | "atores"
+    | "tiposAtores"
+    | "gatilho"
+    | "frequencia"
+    | "diaMes"
+    | "diaSemana"
+  >,
+) => {
   const alvo =
     a.alvoModo === "tipo"
       ? a.tiposAtores.join(" + ") || "sem alvo"
@@ -13345,6 +13476,8 @@ function AutomacoesPage({
   };
 
   const gerarAgora = (id: number) => {
+    const alvo = automacoes.find((a) => a.id === id);
+    if (!alvo) return;
     setAutomacoes((prev) =>
       prev.map((a) => {
         if (a.id !== id) return a;
@@ -13375,7 +13508,7 @@ function AutomacoesPage({
       setAutomacoes((prev) =>
         prev.map((a) => (a.id === form.id ? { ...a, ...form } : a))
       );
-      registraEventoAutomacao(form.id, nomeAutomacao({ ...form, id: 0 }), "Automação editada", "configuração vale para as próximas gerações");
+      registraEventoAutomacao(form.id, nomeAutomacao(form), "Automação editada", "configuração vale para as próximas gerações");
       notify("Automação atualizada — vale para as próximas gerações.");
     } else {
       const novoId = Date.now();
@@ -13383,7 +13516,7 @@ function AutomacoesPage({
         ...prev,
         { ...form, id: novoId, ultimaGeracao: "—", ultimaQtd: null },
       ]);
-      registraEventoAutomacao(novoId, nomeAutomacao({ ...form, id: 0 }), "Automação criada", "a geração seguirá a configuração definida");
+      registraEventoAutomacao(novoId, nomeAutomacao(form), "Automação criada", "a geração seguirá a configuração definida");
       notify("Automação criada — a geração seguirá a configuração definida.");
     }
     setForm(null);
@@ -13976,8 +14109,6 @@ function PedidosSdaPage({
     setAprovadorFiltro("Todos os aprovadores");
     setMunicipioFiltro("Todos os municípios");
     setAnomaliaFiltro("Todos");
-    setPeriodoDe("");
-    setPeriodoAte("");
   }
   const [reason, setReason] = useState("");
   const [atending, setAtending] = useState<PedidoSda | null>(null);
@@ -14540,9 +14671,9 @@ function NumeracoesSolicitadasPage({
   notify: (m: string) => void;
   numSolicitacoes: NumSolicitacao[];
   setNumSolicitacoes: React.Dispatch<React.SetStateAction<NumSolicitacao[]>>;
-  producaoFabrica: { pronto: number; numeracaoConcedida: number };
+  producaoFabrica: { pronto: number; produzidoSemNum: number; numeracaoConcedida: number };
   setProducaoFabrica: React.Dispatch<
-    React.SetStateAction<{ pronto: number; numeracaoConcedida: number }>
+    React.SetStateAction<{ pronto: number; produzidoSemNum: number; numeracaoConcedida: number }>
   >;
   pedidosFabrica: PedidoFabrica[];
 }) {
@@ -14580,6 +14711,10 @@ function NumeracoesSolicitadasPage({
     const qtd = Number(novaQtd);
     if (!Number.isFinite(qtd) || qtd <= 0) {
       notify("Informe a quantidade de brincos (maior que zero).");
+      return;
+    }
+    if (!Number.isInteger(qtd)) {
+      notify("A quantidade deve ser um número inteiro.");
       return;
     }
     setNumSolicitacoes((current) => [
@@ -14741,6 +14876,7 @@ function NumeracoesSolicitadasPage({
                 <input
                   type="number"
                   min={1}
+                  step="1"
                   value={novaQtd}
                   placeholder="Ex.: 200"
                   onChange={(e) => setNovaQtd(e.target.value)}
@@ -14838,7 +14974,7 @@ function NumeracoesSolicitadasPage({
             </button>
             <button
               className="btn primary"
-              disabled={!(Number(novaQtd) > 0)}
+              disabled={qtdInvalida(novaQtd) !== null}
               onClick={criarSolicitacao}
             >
               Enviar solicitação
@@ -14901,6 +15037,10 @@ function PedidoSdaFormPage({
     }
     if (!Number.isFinite(qtd) || qtd <= 0) {
       notify("Informe a quantidade de brincos (maior que zero).");
+      return;
+    }
+    if (!Number.isInteger(qtd)) {
+      notify("A quantidade deve ser um número inteiro.");
       return;
     }
     const novoId = Math.max(0, ...pedidos.map((p) => p.id)) + 1;
@@ -15039,6 +15179,7 @@ function PedidoSdaFormPage({
               <input
                 type="number"
                 min={1}
+                step="1"
                 value={novaQtd}
                 placeholder="Ex.: 480"
                 onChange={(e) => setNovaQtd(e.target.value)}
@@ -15118,7 +15259,7 @@ function PedidoSdaFormPage({
             </Link>
             <button
               className="btn primary"
-              disabled={!atorSel || !novaQtd || Number(novaQtd) <= 0}
+              disabled={!atorSel || qtdInvalida(novaQtd) !== null}
               onClick={criarPedido}
             >
               Registrar pedido
@@ -15520,9 +15661,9 @@ function FactoryPage({
   setPedidosFabrica: React.Dispatch<React.SetStateAction<PedidoFabrica[]>>;
   numSolicitacoes: NumSolicitacao[];
   setNumSolicitacoes: React.Dispatch<React.SetStateAction<NumSolicitacao[]>>;
-  producaoFabrica: { pronto: number; numeracaoConcedida: number };
+  producaoFabrica: { pronto: number; produzidoSemNum: number; numeracaoConcedida: number };
   setProducaoFabrica: React.Dispatch<
-    React.SetStateAction<{ pronto: number; numeracaoConcedida: number }>
+    React.SetStateAction<{ pronto: number; produzidoSemNum: number; numeracaoConcedida: number }>
   >;
 }) {
   const [selected, setSelected] = useState<number | null>(null);
@@ -15563,8 +15704,14 @@ function FactoryPage({
   // Déficit do pedido em edição (insuficiência de prontos — CR-018): o que falta para a
   // quantidade declarada caber no estoque; 0 quando a quantidade é inválida ou cabe.
   const qtdEnvioNum = Number(qtdEnvio);
+  // Pré-validação de formato (inteiro > 0 — utilitária qtdInvalida): PRÉ-REQUISITO antes
+  // da checagem de estoque — o ERR-055 (excede prontos) só é avaliado com quantidade válida.
+  const erroQtdEnvio = qtdInvalida(qtdEnvio, "quantidade enviada");
   const deficitEnvio =
-    selectedOrder && Number.isFinite(qtdEnvioNum) && qtdEnvioNum > 0
+    selectedOrder &&
+    Number.isFinite(qtdEnvioNum) &&
+    qtdEnvioNum > 0 &&
+    Number.isInteger(qtdEnvioNum)
       ? Math.max(0, qtdEnvioNum - prontosParaEnvio)
       : 0;
   // Erro de envio DERIVADO do estado atual (ERR-055 — revalidação reativa, não snapshot):
@@ -15573,8 +15720,8 @@ function FactoryPage({
   // string congelada em estado.
   const erroEnvio = !selectedOrder
     ? ""
-    : !Number.isFinite(qtdEnvioNum) || qtdEnvioNum <= 0
-      ? "Informe a quantidade enviada (maior que zero)."
+    : erroQtdEnvio
+      ? erroQtdEnvio
       : qtdEnvioNum > prontosParaEnvio
         ? `A quantidade excede os brincos prontos para envio (${prontosParaEnvio.toLocaleString("pt-BR")} disponíveis) — registre produção com a numeração concedida antes de enviar (ERR-055).`
         : "";
@@ -15583,6 +15730,13 @@ function FactoryPage({
   const faixaTipoEfetiva: "INTERNACIONAL" | "SISBOV" =
     faixaTipoAjuste ?? (selectedOrder?.tipo === "SISBOV" ? "SISBOV" : "INTERNACIONAL");
   const faixaQtdEfetiva = faixaQtdAjuste !== "" ? Number(faixaQtdAjuste) : deficitEnvio;
+  // Override do operador também é INTEIRO > 0 (mesma utilitária da cadeia); o déficit
+  // pré-preenchido já nasce inteiro por construção (Math.max sobre inteiros).
+  const faixaQtdInvalida =
+    faixaQtdAjuste.trim() !== "" ? qtdInvalida(faixaQtdAjuste, "quantidade da faixa") : "";
+  // Produção: formato INTEIRO > 0 antes da guarda da concedida (mesma utilitária) — vazio
+  // não exibe erro (o botão segue desabilitado, como antes).
+  const erroQtdProducao = qtdProducao.trim() !== "" ? qtdInvalida(qtdProducao) : "";
   const origemSelecionada = selectedOrder ? origemTipoAtor(selectedOrder) : null;
   const pendentes = orders.filter((o) => o.situacao === "PENDENTE").length;
   const producao = orders.filter((o) => o.situacao === "EM_PRODUCAO").length;
@@ -15637,7 +15791,14 @@ function FactoryPage({
   // e desabilita o submit (mesma tríade do modal de envio).
   function registrarProducao() {
     const qtd = Number(qtdProducao);
-    if (!Number.isFinite(qtd) || qtd <= 0 || qtd > producaoFabrica.numeracaoConcedida) return;
+    // Formato INTEIRO > 0 é pré-requisito (qtdInvalida) — a guarda da concedida vem depois
+    if (
+      !Number.isFinite(qtd) ||
+      qtd <= 0 ||
+      !Number.isInteger(qtd) ||
+      qtd > producaoFabrica.numeracaoConcedida
+    )
+      return;
     setProducaoFabrica((p) => ({
       ...p,
       pronto: p.pronto + qtd,
@@ -15654,7 +15815,8 @@ function FactoryPage({
   function produzirDeficit() {
     if (!selectedOrder) return;
     const deficit = Math.max(0, Number(qtdEnvio) - prontosParaEnvio);
-    if (!(deficit > 0) || deficit > producaoFabrica.numeracaoConcedida) return;
+    if (!(deficit > 0) || !Number.isInteger(deficit) || deficit > producaoFabrica.numeracaoConcedida)
+      return;
     setProducaoFabrica((p) => ({
       ...p,
       pronto: p.pronto + deficit,
@@ -15670,7 +15832,7 @@ function FactoryPage({
   // ato da SEAPI; helper novaNumSolicitacao compartilhado com a página Solicitar faixa de
   // numeração). O pedido permanece no modal até o estoque permitir o envio.
   function solicitarFaixaParaDeficit() {
-    if (!selectedOrder || !(faixaQtdEfetiva > 0)) return;
+    if (!selectedOrder || faixaQtdInvalida || !(faixaQtdEfetiva > 0)) return;
     const nova = novaNumSolicitacao(numSolicitacoes, {
       qty: faixaQtdEfetiva,
       tipo: faixaTipoEfetiva,
@@ -15893,6 +16055,7 @@ function FactoryPage({
                 <input
                   type="number"
                   min={1}
+                  step="1"
                   value={qtdEnvio}
                   onChange={(e) => setQtdEnvio(e.target.value)}
                 />
@@ -15975,15 +16138,21 @@ function FactoryPage({
                                 <input
                                   type="number"
                                   min={1}
+                                  step="1"
                                   value={String(faixaQtdEfetiva)}
                                   onChange={(e) => setFaixaQtdAjuste(e.target.value)}
                                 />
                               </div>
                             </label>
+                            {faixaQtdInvalida && (
+                              <p className="form-error">
+                                <Icon name="alert" size={15} /> {faixaQtdInvalida}
+                              </p>
+                            )}
                             <div>
                               <button
                                 className="btn small primary"
-                                disabled={!(faixaQtdEfetiva > 0)}
+                                disabled={!!faixaQtdInvalida || !(faixaQtdEfetiva > 0)}
                                 onClick={solicitarFaixaParaDeficit}
                               >
                                 Solicitar à SEAPI
@@ -16084,18 +16253,25 @@ function FactoryPage({
                 <input
                   type="number"
                   min={1}
+                  step="1"
                   max={producaoFabrica.numeracaoConcedida}
                   value={qtdProducao}
                   onChange={(e) => setQtdProducao(e.target.value)}
                 />
               </div>
             </label>
-            {Number(qtdProducao) > producaoFabrica.numeracaoConcedida && (
+            {erroQtdProducao ? (
               <p className="form-error">
-                <Icon name="alert" size={15} /> A quantidade excede a numeração concedida
-                disponível ({producaoFabrica.numeracaoConcedida.toLocaleString("pt-BR")} brincos) —
-                produza até esse limite ou solicite nova faixa à SEAPI.
+                <Icon name="alert" size={15} /> {erroQtdProducao}
               </p>
+            ) : (
+              Number(qtdProducao) > producaoFabrica.numeracaoConcedida && (
+                <p className="form-error">
+                  <Icon name="alert" size={15} /> A quantidade excede a numeração concedida
+                  disponível ({producaoFabrica.numeracaoConcedida.toLocaleString("pt-BR")} brincos) —
+                  produza até esse limite ou solicite nova faixa à SEAPI.
+                </p>
+              )
             )}
             <p className="modal-copy">
               Sempre antes de produzir é necessário que haja numeração — produzir consome a
@@ -16110,6 +16286,7 @@ function FactoryPage({
               className="btn primary"
               disabled={
                 !(Number(qtdProducao) > 0) ||
+                !!erroQtdProducao ||
                 Number(qtdProducao) > producaoFabrica.numeracaoConcedida
               }
               onClick={() => registrarProducao()}
@@ -16463,7 +16640,7 @@ function TransferModal({ close, finish }: { close: () => void; finish: (m: strin
         <div className="movement-summary">
           <span>FAIXA SELECIONADA</span>
           <strong>
-            {formatTag("076210077200001")} a {formatTag("076210077200240")}
+            {formatarCodigoRecebimento("076210077200001")} a {formatarCodigoRecebimento("076210077200240")}
           </strong>
           <small>240 brincos disponíveis</small>
         </div>

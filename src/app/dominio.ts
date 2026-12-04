@@ -316,6 +316,223 @@ export function consultaVendaDaLoja(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Motor de coerência da matriz (candidato iii de support/MATRIZ-IMPLICACOES-CRUZADAS.md —
+// consumido pelo painel read-only da aba Perfis). Generaliza a mecânica de interseção
+// RN-033 (candidatosDestino/consultaVendaDaLoja) para TODOS os pares perfil×movimento e
+// REPORTA — nunca edita — as configurações incoerentes da matriz vigente:
+//   · I1 ALCANCE (dura) — célula viva que nunca executa: o lado autoriza o movimento, mas
+//     TODAS as contrapartes negam o par (a interseção esvazia em silêncio); e o reverso —
+//     lado DESTINO aberto sem NENHUMA origem possível.
+//   · I2 NECESSIDADE (advertência) — ORIGEM ESCOPO(S) exige que cada alvo do escopo contenha
+//     o remetente no próprio DESTINO (LIVRE, ESCOPO incluindo-o — ou com aprovação, que
+//     combina); senão a operação específica é inalcançável (o vendedor autoriza, o comprador
+//     bloqueia — §5 da análise).
+//   · I3 DEPENDÊNCIA (advertência) — célula que sustenta fluxos de terceiros: Receber ·
+//     Abastecimento bloqueado mata o término de pedidos RN-014 / envio direto RN-017 /
+//     adoção RN-013/032 do perfil; Estorno declarado sem nenhum executor tira a única saída
+//     pós-uso (RN-005).
+// NÃO são incoerências: flags de leitor assimétricas (por célula — legítimas, CR-031/033);
+// assimetrias declarativas fora da matriz (Abastecimento×ENVIO_FABRICA — CR-013); postura
+// declarada BLOQUEIO dos dois lados do mesmo perfil (§7 da análise — interseção vazia é,
+// às vezes, a política correta); Perda/Animal Identificado (sem contraparte por construção
+// — PERFIS §3.5/3.6). A função é pura: mesmo estado, mesma lista — o painel exibe ao vivo.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Movimentos sem contraparte (célula DESTINO não aplicável) — fora do motor
+const MOVIMENTOS_SEM_CONTRAPARTE = ["Perda", "Animal Identificado"];
+
+export type ClasseCoerencia = "I1" | "I2" | "I3";
+export type SeveridadeCoerencia = "bloqueio" | "advertencia";
+
+export type IncoerenciaMatriz = {
+  classe: ClasseCoerencia;
+  severidade: SeveridadeCoerencia;
+  movimento: string;
+  titulo: string;
+  motivo: string;
+  celulas: { perfil: string; lado: "origem" | "destino" }[];
+};
+
+// O lado ORIGEM do perfil autoriza enviar o movimento para o alvo? (interseção RN-033, lado 1;
+// sem restrição registrada = LIVRE — postura padrão RN-012, mesma leitura de movimentosEnvioDoPerfil)
+function origemAutoriza(
+  regras: Record<string, PerfilRegras>,
+  perfil: string,
+  movimento: string,
+  alvo: string,
+): boolean {
+  const origem = regras[perfil]?.[movimento]?.origem;
+  if (!origem || origem.tipo === "LIVRE") return true;
+  if (origem.tipo === "BLOQUEIO") return false;
+  return (origem.alvos ?? []).includes(alvo);
+}
+
+// O lado ORIGEM do perfil está vivo (≠ BLOQUEIO)?
+function origemViva(
+  regras: Record<string, PerfilRegras>,
+  perfil: string,
+  movimento: string,
+): boolean {
+  return (regras[perfil]?.[movimento]?.origem?.tipo ?? "LIVRE") !== "BLOQUEIO";
+}
+
+// O lado DESTINO do perfil está vivo (≠ BLOQUEIO)?
+function destinoVivo(
+  regras: Record<string, PerfilRegras>,
+  perfil: string,
+  movimento: string,
+): boolean {
+  return (regras[perfil]?.[movimento]?.destino?.tipo ?? "LIVRE") !== "BLOQUEIO";
+}
+
+// O lado DESTINO do perfil aceita o par com o remetente? (interseção RN-033, lado 2 —
+// APROVACAO combina: difere a execução, não nega o par — RN-023/CR-014)
+function destinoAceita(
+  regras: Record<string, PerfilRegras>,
+  destino: string,
+  movimento: string,
+  remetente: string,
+): boolean {
+  const regra = regras[destino]?.[movimento]?.destino;
+  if (!regra || regra.tipo === "LIVRE") return true;
+  if (regra.tipo === "BLOQUEIO") return false;
+  return (regra.alvos ?? []).includes(remetente);
+}
+
+export function avaliarCoerenciaMatriz(
+  regras: Record<string, PerfilRegras>,
+): IncoerenciaMatriz[] {
+  const perfis = Object.keys(regras);
+  const achados: IncoerenciaMatriz[] = [];
+  const movimentos = perfilMovimentos.filter(
+    (m) => !MOVIMENTOS_SEM_CONTRAPARTE.includes(m),
+  );
+
+  for (const movimento of movimentos) {
+    // ── I1 (forma típica — par inalcançável) + I2 (escopo exige contraparte): lado ORIGEM
+    //    vivo × contrapartes DESTINO ──
+    for (const p of perfis) {
+      const origem = regras[p]?.[movimento]?.origem;
+      const tipo = origem?.tipo ?? "LIVRE";
+      if (tipo === "BLOQUEIO") continue;
+      const alvosEscopo = tipo === "ESCOPO" ? (origem?.alvos ?? []) : null;
+      // Candidatos = interseção RN-033: os demais perfis (a fábrica nunca é contraparte —
+      // mesma exclusão da candidatosDestino); o próprio perfil entra só quando o escopo o
+      // declara (titular↔titular do mesmo perfil — RN-030, produtor→produtor).
+      const candidatos = perfis.filter((c) => {
+        if (c === "FABRICA") return false;
+        if (c === p) return alvosEscopo?.includes(p) ?? false;
+        return !alvosEscopo || alvosEscopo.includes(c);
+      });
+      if (
+        candidatos.length > 0 &&
+        !candidatos.some((c) => destinoAceita(regras, c, movimento, p))
+      ) {
+        achados.push({
+          classe: "I1",
+          severidade: "bloqueio",
+          movimento,
+          titulo: `Enviar ${movimento} de ${labelPerfil(p)} não executa para nenhum destinatário`,
+          motivo:
+            tipo === "ESCOPO"
+              ? `O Enviar · ${movimento} de ${labelPerfil(p)} está restrito ao escopo, mas nenhum destinatário elegível aceita receber ${movimento} de ${labelPerfil(p)} — a interseção da matriz esvazia em silêncio e a célula inteira vira configuração morta.`
+              : `O Enviar · ${movimento} de ${labelPerfil(p)} está aberto (Livre), mas todos os demais perfis negam receber ${movimento} de ${labelPerfil(p)} — a interseção da matriz esvazia em silêncio e a célula inteira vira configuração morta.`,
+          celulas: [{ perfil: p, lado: "origem" }],
+        });
+      }
+      // I2 — cada alvo do escopo deveria aceitar o remetente no próprio Receber
+      if (alvosEscopo) {
+        for (const alvo of alvosEscopo) {
+          if (alvo === "FABRICA") continue; // fora da matriz como contraparte (CR-013)
+          const regraAlvo = regras[alvo]?.[movimento]?.destino;
+          const negaComo =
+            !regraAlvo || regraAlvo.tipo === "LIVRE"
+              ? null
+              : regraAlvo.tipo === "BLOQUEIO"
+                ? "Bloqueado"
+                : `Escopo que não inclui ${labelPerfil(p)}`;
+          if (negaComo) {
+            achados.push({
+              classe: "I2",
+              severidade: "advertencia",
+              movimento,
+              titulo: `Escopo exige contraparte: ${labelPerfil(alvo)} não aceita receber ${movimento} de ${labelPerfil(p)}`,
+              motivo: `O Enviar · ${movimento} de ${labelPerfil(p)} ficou restrito ao escopo, e o Receber · ${movimento} de ${labelPerfil(alvo)} nega o par (${negaComo}). Essa operação específica fica inalcançável — quem envia autoriza, quem recebe bloqueia. Para o par executar, o Receber do alvo precisa conter ${labelPerfil(p)} (Livre, Escopo incluindo-o — ou com aprovação, que combina).`,
+              celulas: [
+                { perfil: p, lado: "origem" },
+                { perfil: alvo, lado: "destino" },
+              ],
+            });
+          }
+        }
+      }
+    }
+    // ── I1 reverso — lado DESTINO vivo sem nenhuma origem possível ──
+    for (const d of perfis) {
+      if (!destinoVivo(regras, d, movimento)) continue;
+      const temPar = perfis.some(
+        (p) =>
+          p !== d &&
+          origemAutoriza(regras, p, movimento, d) &&
+          destinoAceita(regras, d, movimento, p),
+      );
+      if (!temPar) {
+        const destino = regras[d]?.[movimento]?.destino;
+        const abertoComo =
+          destino?.tipo === "ESCOPO"
+            ? `Escopo · ${destino.alvos?.length ?? 0} ${((destino.alvos?.length ?? 0) === 1 ? "ator" : "atores")}`
+            : "Livre";
+        achados.push({
+          classe: "I1",
+          severidade: "bloqueio",
+          movimento,
+          titulo: `Receber ${movimento} de ${labelPerfil(d)} sem nenhum remetente possível`,
+          motivo: `O Receber · ${movimento} de ${labelPerfil(d)} está aberto (${abertoComo}), mas nenhum par chega a ele: não existe Enviar · ${movimento} vivo que liste ${labelPerfil(d)} — e o que listasse seria negado por este Receber. O lado declarado nunca executa (config morta silenciosa).`,
+          celulas: [{ perfil: d, lado: "destino" }],
+        });
+      }
+    }
+    // ── I3 — dependência de fluxo (célula que sustenta terceiros) ──
+    if (movimento === "Abastecimento") {
+      for (const x of perfis) {
+        if (x === "FABRICA") continue; // origem declarada do fluxo — não é receptor (CR-013)
+        if (!destinoVivo(regras, x, movimento)) {
+          achados.push({
+            classe: "I3",
+            severidade: "advertencia",
+            movimento,
+            titulo: `Receber Abastecimento bloqueado sustenta fluxos de terceiros`,
+            motivo: `Com o Receber · Abastecimento de ${labelPerfil(x)} bloqueado, o perfil não conclui fornecimento algum: pedidos ao estoque central (RN-014) ficam sem término (presos em ENVIADO), o envio direto da fábrica (RN-017) não tem confirmação e a adoção de novo (RN-013/032) fica comprometida — ator ligado ao novo sem conseguir receber fornecimento.`,
+            celulas: [{ perfil: x, lado: "destino" }],
+          });
+        }
+      }
+    }
+    if (movimento === "Estorno") {
+      const fluxoDeclarado = perfis.some(
+        (p) => origemViva(regras, p, movimento) || destinoVivo(regras, p, movimento),
+      );
+      const temExecutor = perfis.some((p) => origemViva(regras, p, movimento));
+      if (fluxoDeclarado && !temExecutor) {
+        achados.push({
+          classe: "I3",
+          severidade: "advertencia",
+          movimento,
+          titulo: "Estorno declarado sem nenhum executor",
+          motivo: `Nenhuma célula Enviar · Estorno está aberta — nenhum perfil declara estorno pela matriz, e o estorno é a única saída pós-uso (RN-005): brincos já aplicados ficam sem caminho de correção pela custódia. (No protótipo, o fluxo de estorno do demo vive por atalho de papel, fora da matriz.)`,
+          celulas: perfis
+            .filter((p) => destinoVivo(regras, p, movimento))
+            .map((p) => ({ perfil: p, lado: "destino" as const })),
+        });
+      }
+    }
+  }
+
+  const rank = { I1: 0, I2: 1, I3: 2 } as const;
+  return achados.sort((a, b) => rank[a.classe] - rank[b.classe]);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // tiposDeAtorPara — consulta por contexto: o que o papel chamador enxerga de TIPOS de ator.
 // · solicitantes — o catálogo completo do papel solicitante (select "TIPO DE ATOR
 //   SOLICITANTE" do formulário de pedidos da SEAPI — nada de lista paralela);
