@@ -215,6 +215,10 @@ type PrototypeContext = {
   registraAuditoria: (entry: AuditoriaMatrizRow) => void;
   auditoriaAutomacoes: Record<number, RegistroAuditoria[]>;
   registraEventoAutomacao: (id: number, alvo: string, evento: string, detalhe?: string) => void;
+  // Automações de geração (AutomacoesPage) — fatia de mundo persistida: criar, editar,
+  // ativar/desativar, excluir e executar sobrevivem ao F5 (a auditoria delas já persistia)
+  automacoes: Automacao[];
+  setAutomacoes: React.Dispatch<React.SetStateAction<Automacao[]>>;
   auditoriaEstocadores: Record<string, RegistroAuditoria[]>;
   registraEventoEstocador: (nome: string, evento: string, detalhe?: string) => void;
   pedidosSda: PedidoSda[];
@@ -241,6 +245,10 @@ type PrototypeContext = {
   setSegmentosProduzidos: React.Dispatch<React.SetStateAction<SegmentoProduzido[]>>;
   estocadores: Estocador[];
   setEstocadores: React.Dispatch<React.SetStateAction<Estocador[]>>;
+  // Rede de titulares do estoque SEAPI (StockPage) — fatia de mundo persistida: o canal de
+  // operação "Ligado no novo × Portal Antigo" (RN-013/CR-012) muda na ligação do titular
+  holderStocks: TitularEstoqueRow[];
+  setHolderStocks: React.Dispatch<React.SetStateAction<TitularEstoqueRow[]>>;
   atendentes: Record<string, Atendente[]>;
   setAtendentes: React.Dispatch<React.SetStateAction<Record<string, Atendente[]>>>;
   trilhaTransicao: EventoTransicao[];
@@ -1878,6 +1886,9 @@ export default function Prototype() {
   const [auditoriaMatriz, setAuditoriaMatriz] = useState<AuditoriaMatrizRow[]>(AUDITORIA_SEED);
   const [auditoriaAutomacoes, setAuditoriaAutomacoes] = useState(auditoriaAutomacoesSeed);
   const [auditoriaEstocadores, setAuditoriaEstocadores] = useState(auditoriaEstocadoresSeed);
+  // Automações de geração — fatia de mundo elevada ao contexto (AutomacoesPage consumia
+  // estado local: automações criadas/editadas/ativadas/excluídas sumiam no F5)
+  const [automacoes, setAutomacoes] = useState(automacoesIniciais);
   const [moves, setMoves] = useState(initialMoves);
   const [requests, setRequests] = useState<RequestRecord[]>(initialRequests);
   const [pedidosSda, setPedidosSda] = useState<PedidoSda[]>(pedidosSdaSeed);
@@ -1920,6 +1931,9 @@ export default function Prototype() {
   // vazio de "Brincos prontos" informa o saldo disponível e aponta para a produção.
   const [segmentosProduzidos, setSegmentosProduzidos] = useState<SegmentoProduzido[]>([]);
   const [estocadores, setEstocadores] = useState<Estocador[]>(estocadoresBase);
+  // Rede de titulares do estoque SEAPI — fatia de mundo elevada ao contexto (a ligação do
+  // titular no novo canal era perdida no F5)
+  const [holderStocks, setHolderStocks] = useState<TitularEstoqueRow[]>(holderStocksSeed);
   const [atendentes, setAtendentes] = useState(atendentesSeed);
   const [trilhaTransicao, setTrilhaTransicao] = useState<EventoTransicao[]>(trilhaTransicaoSeed);
   const [pedidosFabrica, setPedidosFabrica] = useState<PedidoFabrica[]>(pedidosFabricaSeed);
@@ -1957,6 +1971,7 @@ export default function Prototype() {
       auditoriaMatriz,
       auditoriaAutomacoes,
       auditoriaEstocadores,
+      automacoes,
       requests,
       pedidosSda,
       numSolicitacoes,
@@ -1964,8 +1979,10 @@ export default function Prototype() {
       anomaliasVolume,
       segmentosProduzidos,
       estocadores,
+      holderStocks,
       atendentes,
       trilhaTransicao,
+      transicaoSeq,
       pedidosFabrica,
       faixaPieces: clonarProfundo(faixaPieces),
       faixaConcedidaSeq,
@@ -1995,6 +2012,7 @@ export default function Prototype() {
       );
     if (estado.auditoriaEstocadores)
       setAuditoriaEstocadores(estado.auditoriaEstocadores as Record<string, RegistroAuditoria[]>);
+    if (estado.automacoes) setAutomacoes(estado.automacoes as Automacao[]);
     if (estado.requests) setRequests(estado.requests as RequestRecord[]);
     if (estado.pedidosSda) setPedidosSda(estado.pedidosSda as PedidoSda[]);
     if (estado.numSolicitacoes)
@@ -2017,9 +2035,17 @@ export default function Prototype() {
     if (estado.segmentosProduzidos)
       setSegmentosProduzidos(estado.segmentosProduzidos as SegmentoProduzido[]);
     if (estado.estocadores) setEstocadores(estado.estocadores as Estocador[]);
+    if (estado.holderStocks) setHolderStocks(estado.holderStocks as TitularEstoqueRow[]);
     if (estado.atendentes) setAtendentes(estado.atendentes as Record<string, Atendente[]>);
-    if (estado.trilhaTransicao)
-      setTrilhaTransicao(estado.trilhaTransicao as EventoTransicao[]);
+    if (estado.trilhaTransicao) {
+      const trilha = estado.trilhaTransicao as EventoTransicao[];
+      setTrilhaTransicao(trilha);
+      // Contador de ids da trilha acompanha o maior id restaurado — registro antigo SEM a
+      // fatia `transicaoSeq` não gera colisão de ids nos novos eventos (key={ev.id})
+      const maxId = Math.max(0, ...trilha.map((evento) => evento.id));
+      if (maxId > transicaoSeq) transicaoSeq = maxId;
+    }
+    if (estado.transicaoSeq != null) transicaoSeq = estado.transicaoSeq as number;
     if (estado.pedidosFabrica)
       setPedidosFabrica(estado.pedidosFabrica as PedidoFabrica[]);
     // Registro antigo SEM estas fatias (guard != null) hidrata com os defaults seguros:
@@ -2073,6 +2099,7 @@ export default function Prototype() {
     auditoriaMatriz,
     auditoriaAutomacoes,
     auditoriaEstocadores,
+    automacoes,
     requests,
     pedidosSda,
     numSolicitacoes,
@@ -2080,6 +2107,7 @@ export default function Prototype() {
     anomaliasVolume,
     segmentosProduzidos,
     estocadores,
+    holderStocks,
     atendentes,
     trilhaTransicao,
     pedidosFabrica,
@@ -2349,6 +2377,8 @@ export default function Prototype() {
               setSegmentosProduzidos,
               estocadores,
               setEstocadores,
+              holderStocks,
+              setHolderStocks,
               atendentes,
               setAtendentes,
               trilhaTransicao,
@@ -2378,6 +2408,8 @@ export default function Prototype() {
               registraAuditoria: (entry: AuditoriaMatrizRow) =>
                 setAuditoriaMatriz((current) => [entry, ...current]),
               auditoriaAutomacoes,
+              automacoes,
+              setAutomacoes,
               registraEventoAutomacao: (id: number, alvo: string, evento: string, detalhe?: string) =>
                 setAuditoriaAutomacoes((current) => ({
                   ...current,
@@ -2568,6 +2600,8 @@ export function ModulePage({ page }: { page: Page }) {
           role={context.role}
           producerAdded={context.producerAdded}
           onModal={context.openModal}
+          holderStocks={context.holderStocks}
+          setHolderStocks={context.setHolderStocks}
         />
       );
     }
@@ -2730,6 +2764,8 @@ export function ModulePage({ page }: { page: Page }) {
           role={context.role}
           auditoriaAutomacoes={context.auditoriaAutomacoes}
           registraEventoAutomacao={context.registraEventoAutomacao}
+          automacoes={context.automacoes}
+          setAutomacoes={context.setAutomacoes}
         />
       );
     }
@@ -3726,14 +3762,78 @@ export function RangeDetailPage() {
   );
 }
 
+// Rede de titulares do estoque SEAPI — seed da fatia de mundo `holderStocks` (o canal
+// "Ligado no novo × Portal Antigo" muda na ligação do titular e sobrevive ao F5)
+type TitularEstoqueRow = {
+  select: string;
+  titular: string;
+  doc: string;
+  perfil: string;
+  canal: "NOVO" | "PORTAL";
+  ranges: number;
+  brincos: number;
+};
+
+const holderStocksSeed: TitularEstoqueRow[] = [
+  {
+    select: "Agropecuária Pampa Sul Ltda.",
+    titular: "Agropecuária Pampa Sul Ltda.",
+    doc: "05.043.762/0001-68",
+    perfil: "PJ · LOJA_AGROPECUARIA",
+    canal: "NOVO",
+    ranges: 6,
+    brincos: 473,
+  },
+  {
+    select: "Antônio Carlos Silveira — PF",
+    titular: "Antônio Carlos Silveira",
+    doc: "123.456.789-00",
+    perfil: "PF · CREDENCIADO",
+    canal: "NOVO",
+    ranges: 2,
+    brincos: 120,
+  },
+  {
+    select: "João Pedro Fagundes — Produtor",
+    titular: "João Pedro Fagundes",
+    doc: "234.567.890-11",
+    perfil: "PRODUTOR",
+    canal: "NOVO",
+    ranges: 3,
+    brincos: 22,
+  },
+  {
+    select: "Prefeitura Municipal de Bagé — Portal Antigo",
+    titular: "Prefeitura Municipal de Bagé",
+    doc: "92.876.543/0001-10",
+    perfil: "PREFEITURA",
+    canal: "PORTAL",
+    ranges: 3,
+    brincos: 960,
+  },
+  {
+    select: "Depósito central SEAPI",
+    titular: "Depósito central SEAPI",
+    doc: "10.000.000/0001-91",
+    perfil: "SEAPI",
+    canal: "NOVO",
+    ranges: 3,
+    brincos: 1200,
+  },
+];
+
 function StockPage({
   role,
   producerAdded,
   onModal,
+  holderStocks,
+  setHolderStocks,
 }: {
   role: Role;
   producerAdded: string[];
   onModal: (m: Modal) => void;
+  holderStocks: TitularEstoqueRow[];
+  setHolderStocks: React.Dispatch<React.SetStateAction<TitularEstoqueRow[]>>;
 }) {
   const navigate = useNavigate();
   const [mode, setMode] = useState<"range" | "item">("range");
@@ -3749,56 +3849,9 @@ function StockPage({
   const isLegado = role === "seapi" && holder.startsWith("Prefeitura Municipal de Bagé");
   const [filtersExpanded, setFiltersExpanded] = useState(true);
   const showDetail = role !== "seapi";
-  const [holderStocks, setHolderStocks] = useState([
-    {
-      select: "Agropecuária Pampa Sul Ltda.",
-      titular: "Agropecuária Pampa Sul Ltda.",
-      doc: "05.043.762/0001-68",
-      perfil: "PJ · LOJA_AGROPECUARIA",
-      canal: "NOVO",
-      ranges: 6,
-      brincos: 473,
-    },
-    {
-      select: "Antônio Carlos Silveira — PF",
-      titular: "Antônio Carlos Silveira",
-      doc: "123.456.789-00",
-      perfil: "PF · CREDENCIADO",
-      canal: "NOVO",
-      ranges: 2,
-      brincos: 120,
-    },
-    {
-      select: "João Pedro Fagundes — Produtor",
-      titular: "João Pedro Fagundes",
-      doc: "234.567.890-11",
-      perfil: "PRODUTOR",
-      canal: "NOVO",
-      ranges: 3,
-      brincos: 22,
-    },
-    {
-      select: "Prefeitura Municipal de Bagé — Portal Antigo",
-      titular: "Prefeitura Municipal de Bagé",
-      doc: "92.876.543/0001-10",
-      perfil: "PREFEITURA",
-      canal: "PORTAL",
-      ranges: 3,
-      brincos: 960,
-    },
-    {
-      select: "Depósito central SEAPI",
-      titular: "Depósito central SEAPI",
-      doc: "10.000.000/0001-91",
-      perfil: "SEAPI",
-      canal: "NOVO",
-      ranges: 3,
-      brincos: 1200,
-    },
-  ]);
   const ligarAtor = (sel: string) =>
     setHolderStocks((list) =>
-      list.map((h) => (h.select === sel ? { ...h, canal: "NOVO" } : h)),
+      list.map((h) => (h.select === sel ? { ...h, canal: "NOVO" as const } : h)),
     );
   const custodiaTotal = holderStocks.reduce((n, h) => n + h.brincos, 0);
   const legadoBrincos = holderStocks
@@ -14587,13 +14640,16 @@ function AutomacoesPage({
   role,
   auditoriaAutomacoes,
   registraEventoAutomacao,
+  automacoes,
+  setAutomacoes,
 }: {
   notify: (m: string) => void;
   role: Role;
   auditoriaAutomacoes: Record<number, RegistroAuditoria[]>;
   registraEventoAutomacao: (id: number, alvo: string, evento: string, detalhe?: string) => void;
+  automacoes: Automacao[];
+  setAutomacoes: React.Dispatch<React.SetStateAction<Automacao[]>>;
 }) {
-  const [automacoes, setAutomacoes] = useState(automacoesIniciais);
   const [form, setForm] = useState<FormAutomacao | null>(null);
   const [buscaAtor, setBuscaAtor] = useState("");
   const [viewMode, setViewMode] = useState<"cards" | "lista">("cards");
