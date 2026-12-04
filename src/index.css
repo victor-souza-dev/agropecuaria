@@ -7886,3 +7886,235 @@ button.filter-select .chev {
 .receb-progress.done .receb-pct {
   color: #338d3d;
 }
+
+/* ================================================================
+   IMPACTO DA MUDANÇA — preview ao vivo no editor de célula da
+   matriz (aba Perfis). Apresentação em pares concretos: sumário
+   imediato no topo, tabela morre/nasce/condicional por par
+   (remetente → destinatário), vereditos do motor compactos e
+   telas derivadas como chips curtos. Severidade fala pela COR e
+   pelo verbo — sem badge de taxonomia (a sigla I1/I2/I3 só no
+   tooltip). Tokens do protótipo; tints coerentes com o resto.
+   ================================================================ */
+.impacto {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  display: grid;
+  gap: 10px;
+}
+.impacto-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--blue-900);
+}
+.impacto-head strong {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.impacto-badge {
+  font-size: 11px;
+  color: var(--blue-600);
+  background: #eef4fb;
+  border: 1px solid #cfdef0;
+  border-radius: 999px;
+  padding: 2px 9px;
+}
+.impacto-nota {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  background: #f6f9fc;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.impacto-nota .icon {
+  margin-top: 2px;
+  color: var(--muted);
+}
+.impacto-resumo {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.impacto-resumo b {
+  font-weight: 700;
+}
+.impacto-mata {
+  color: var(--red);
+}
+.impacto-nasce {
+  color: var(--green);
+}
+.impacto-condicional {
+  color: var(--yellow);
+}
+.impacto-telas {
+  color: var(--blue-600);
+}
+.impacto-bloco {
+  border: 1px solid var(--line);
+  background: #fbfcfe;
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 7px;
+}
+.impacto-bloco-mata {
+  border-color: #f2c4c4;
+  background: #fdf4f4;
+}
+.impacto-bloco-nasce {
+  border-color: #c9e2c6;
+  background: #f3faf2;
+}
+.impacto-bloco-head {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.impacto-bloco-head strong {
+  color: var(--blue-900);
+  font-size: 13px;
+}
+.impacto-pares {
+  display: grid;
+  gap: 4px;
+}
+.impacto-par {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12.5px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 4px 9px;
+  cursor: default;
+}
+.impacto-par-marca {
+  flex: 0 0 15px;
+  text-align: center;
+  font-weight: 700;
+}
+.impacto-par.morre .impacto-par-marca {
+  color: var(--red);
+}
+.impacto-par.nasce .impacto-par-marca {
+  color: var(--green);
+}
+.impacto-par.condicional .impacto-par-marca {
+  color: var(--yellow);
+}
+.impacto-par-fluxo {
+  font-weight: 600;
+  color: var(--blue-900);
+}
+.impacto-par-seta {
+  color: var(--muted);
+  font-weight: 400;
+}
+.impacto-par-estado {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.impacto-par.morre .impacto-par-estado {
+  color: var(--red);
+}
+.impacto-par.nasce .impacto-par-estado {
+  color: var(--green);
+}
+.impacto-par.condicional .impacto-par-estado {
+  color: var(--yellow);
+}
+.impacto-par.condicional {
+  border-color: #eadfc0;
+  background: #fdfaf2;
+}
+.impacto-par-nota {
+  flex-basis: 100%;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.impacto-inalterados {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.impacto-achado {
+  display: grid;
+  gap: 3px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--red);
+  border-radius: 7px;
+  padding: 6px 9px;
+  cursor: default;
+}
+.impacto-achado.resolvida {
+  border-left-color: var(--green);
+}
+.impacto-achado-titulo {
+  font-weight: 600;
+  color: var(--blue-900);
+}
+.impacto-achado-motivo {
+  font-size: 12px;
+  color: var(--muted);
+}
+.impacto-achado-celulas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.impacto-celula-chip {
+  font-size: 11px;
+  background: #eef2f7;
+  color: #4a5a70;
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+.impacto-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.impacto-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  font-size: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 10px 3px 8px;
+  cursor: default;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.impacto-chip .icon {
+  flex: 0 0 auto;
+  color: var(--blue-600);
+}
+.impacto-chip b {
+  font-weight: 600;
+  color: var(--blue-900);
+}
+.impacto-rodape {
+  font-size: 11.5px;
+  color: var(--muted);
+}

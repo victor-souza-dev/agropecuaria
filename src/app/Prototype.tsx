@@ -8894,12 +8894,40 @@ function AdesaoTransicaoPage({
 // dois estados da matriz — sem fonte paralela de verdade.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Um par da interseção que morre/nasce/fica condicional com a mudança — apresentação
+// CONCRETA do que a prosa antiga dizia: "Loja → Produtor (Venda): ✗ morre". A `nota`
+// carrega o porquê mecânico (sai/reentra da interseção RN-033; condição do I2) para tooltip.
+type ParImpacto = {
+  remetente: string;
+  destino: string;
+  estado: "morre" | "nasce" | "condicional";
+  nota: string;
+};
+
+// Pares do movimento editado agrupados para o bloco do preview — só movimento com
+// par mudando gera bloco; pares inalterados ficam de fora (só a contagem discreta)
+type ImpactoFluxos = {
+  movimento: string;
+  pares: ParImpacto[];
+  inalterados: number;
+};
+
+// Superfície (tela/fluxo derivado) afetada — chip curto ("Venda: compradores saem")
+// com o detalhe honesto (nuance ausente×desabilitado, referências RN/CR) no tooltip
+type SuperficieImpacto = {
+  tela: string;
+  icone: string;
+  acao: string;
+  detalhe: string;
+};
+
 type ImpactoMudanca = {
   escopoVazio: boolean;
   rascunhoIgual: boolean;
   novas: ReturnType<typeof avaliarCoerenciaMatriz>;
   resolvidas: ReturnType<typeof avaliarCoerenciaMatriz>;
-  superficies: string[];
+  superficies: SuperficieImpacto[];
+  fluxos: ImpactoFluxos | null;
 };
 
 // Identidade estável de uma incoerência para o diff antes × depois — o motor é puro
@@ -9104,7 +9132,7 @@ function ProfilesPanel({
     const regraNova = regraDoDraft();
     const rascunhoIgual = JSON.stringify(regraAntes) === JSON.stringify(regraNova);
     if (draft.alvosTipo === "ESCOPO" && draft.alvos.length === 0) {
-      return { escopoVazio: true, rascunhoIgual, novas: [], resolvidas: [], superficies: [] };
+      return { escopoVazio: true, rascunhoIgual, novas: [], resolvidas: [], superficies: [], fluxos: null };
     }
     const regrasDraft: Record<string, PerfilRegras> = {
       ...rules,
@@ -9125,22 +9153,30 @@ function ProfilesPanel({
     // papel usam o rótulo do perfil e não geram superfícies de papel
     const papel = TIPOS_ATOR.find((t) => t.perfil === selected);
     const nomeSuperficie = papel ? papel.label : labelDe(selected);
-    const sup: string[] = [];
+    const sup: SuperficieImpacto[] = [];
     if (editor.side === "origem" && papel?.id !== "fabrica") {
       // Card na Enviar Brincos — mesmo recorte da tela (Animal Identificado não é declarado
-      // nela); a fábrica não recebe a tela (ENVIO_FABRICA fora da matriz — CR-013)
+      // nela); a fábrica não recebe a tela (ENVIO_FABRICA fora da matriz — CR-013).
+      // RN-033: o movimento sai/volta do acesso por AUSÊNCIA do card — nuance preservada
+      // no detalhe do chip, não na copy visível.
       const visiveis = (rs: Record<string, PerfilRegras>) =>
         movimentosEnvioDoPerfil(selected, rs).filter((m) => m !== "Animal Identificado");
       const antesVisivel = visiveis(rules).includes(editor.movement);
       const depoisVisivel = visiveis(regrasDraft).includes(editor.movement);
       if (antesVisivel && !depoisVisivel)
-        sup.push(
-          `Enviar Brincos · ${nomeSuperficie}: o card "${editor.movement}" some da declaração — o movimento sai do acesso (ausente, não desabilitado — RN-033).`,
-        );
+        sup.push({
+          tela: "Enviar Brincos",
+          icone: "transfer",
+          acao: `card "${editor.movement}" sai`,
+          detalhe: `Enviar Brincos · ${nomeSuperficie}: o card "${editor.movement}" sai da declaração de envio — o movimento sai do acesso (ausente, não desabilitado — RN-033).`,
+        });
       if (!antesVisivel && depoisVisivel)
-        sup.push(
-          `Enviar Brincos · ${nomeSuperficie}: o card "${editor.movement}" volta a aparecer na declaração (RN-033).`,
-        );
+        sup.push({
+          tela: "Enviar Brincos",
+          icone: "transfer",
+          acao: `card "${editor.movement}" volta`,
+          detalhe: `Enviar Brincos · ${nomeSuperficie}: o card "${editor.movement}" volta a aparecer na declaração de envio (RN-033).`,
+        });
     }
     if (papel) {
       // Opção "Envio" do "Novo lançamento" na tela de Lançamentos (Recebimento é guarda de
@@ -9148,13 +9184,19 @@ function ProfilesPanel({
       const antesEnvio = podeEnviarPapel(papel.id, rules);
       const depoisEnvio = podeEnviarPapel(papel.id, regrasDraft);
       if (antesEnvio && !depoisEnvio)
-        sup.push(
-          `Lançamentos · ${papel.label}: a opção "Envio" some do botão "Novo lançamento" — sem nenhum Enviar vivo, o papel perde a declaração (RN-033).`,
-        );
+        sup.push({
+          tela: "Lançamentos",
+          icone: "plus",
+          acao: `opção "Envio" sai`,
+          detalhe: `Lançamentos · ${papel.label}: a opção "Envio" some do botão "Novo lançamento" — sem nenhum Enviar vivo, o papel perde a declaração (RN-033).`,
+        });
       if (!antesEnvio && depoisEnvio)
-        sup.push(
-          `Lançamentos · ${papel.label}: a opção "Envio" volta ao botão "Novo lançamento" (RN-033).`,
-        );
+        sup.push({
+          tela: "Lançamentos",
+          icone: "plus",
+          acao: `opção "Envio" volta`,
+          detalhe: `Lançamentos · ${papel.label}: a opção "Envio" volta ao botão "Novo lançamento" (RN-033).`,
+        });
     }
     if (regraAntes.tipo !== "BLOQUEIO" && regraNova.tipo !== "BLOQUEIO") {
       // Fila de aprovações (RN-023) — pendência nasce/para de nascer/muda o decididor
@@ -9163,32 +9205,53 @@ function ProfilesPanel({
       const quemAprova = (a: { aprovador: "SEAPI" | "DESTINO" }) =>
         a.aprovador === "DESTINO" ? "o próprio destinatário do lançamento" : "a SEAPI";
       if (!aprovAntes && aprovDepois)
-        sup.push(
-          `Pendências · ${nomeSuperficie}: os lançamentos de ${editor.movement} passam a nascer na fila de aprovações — decisão de ${quemAprova(aprovDepois)}, com brinco reservado até a decisão (RN-023).`,
-        );
+        sup.push({
+          tela: "Pendências",
+          icone: "history",
+          acao: `fila de ${editor.movement} passa a nascer`,
+          detalhe: `Pendências · ${nomeSuperficie}: os lançamentos de ${editor.movement} passam a nascer na fila de aprovações — decisão de ${quemAprova(aprovDepois)}, com brinco reservado até a decisão (RN-023).`,
+        });
       if (aprovAntes && !aprovDepois)
-        sup.push(
-          `Pendências · ${nomeSuperficie}: a fila de aprovações para de nascer para ${editor.movement} — o lançamento volta a executar direto (RN-023).`,
-        );
+        sup.push({
+          tela: "Pendências",
+          icone: "history",
+          acao: `fila de ${editor.movement} para de nascer`,
+          detalhe: `Pendências · ${nomeSuperficie}: a fila de aprovações para de nascer para ${editor.movement} — o lançamento volta a executar direto (RN-023).`,
+        });
       if (aprovAntes && aprovDepois && aprovAntes.aprovador !== aprovDepois.aprovador)
-        sup.push(
-          `Pendências · ${nomeSuperficie}: o decididor das pendências de ${editor.movement} muda para ${quemAprova(aprovDepois)} (RN-023).`,
-        );
+        sup.push({
+          tela: "Pendências",
+          icone: "history",
+          acao:
+            aprovDepois.aprovador === "DESTINO"
+              ? `decididor muda para o destinatário`
+              : `decididor muda para a SEAPI`,
+          detalhe: `Pendências · ${nomeSuperficie}: o decididor das pendências de ${editor.movement} muda para ${quemAprova(aprovDepois)} (RN-023).`,
+        });
       // Flag de leitor — a tela afetada entra/sai em modo leitor (CR-033 envio · CR-031 recebimento)
       const leitorAntes = regraAntes.exigeLeitor ?? false;
       const leitorDepois = regraNova.exigeLeitor ?? false;
       if (leitorAntes !== leitorDepois) {
-        const tela =
+        const telaCurta =
           editor.side === "origem"
-            ? `a declaração de envio (${editor.movement})`
-            : `o recebimento (${editor.movement})`;
+            ? `declaração de ${editor.movement}`
+            : `recebimento de ${editor.movement}`;
         const rn = editor.side === "origem" ? "RN-012/CR-033" : "RN-012/CR-031";
         const redundante = editor.movement === "Venda" && editor.side === "origem";
-        sup.push(
-          leitorDepois
-            ? `Leitor · ${nomeSuperficie}: ${tela} passa a exigir leitor — entrada manual desabilitada na tela (${redundante ? "redundante — a venda já exige leitura individual, RN-009/RN-012" : rn}).`
-            : `Leitor · ${nomeSuperficie}: ${tela} deixa de exigir leitor — a tela volta ao fluxo manual (${rn}).`,
-        );
+        sup.push({
+          tela: "Leitor",
+          icone: "scan",
+          acao: leitorDepois
+            ? `${telaCurta} passa a exigir leitor`
+            : `${telaCurta} deixa de exigir leitor`,
+          detalhe: leitorDepois
+            ? `Leitor · ${nomeSuperficie}: ${telaCurta} passa a exigir leitor — entrada manual desabilitada na tela (${
+                redundante
+                  ? "redundante — a venda já exige leitura individual, RN-009/RN-012"
+                  : rn
+              }).`
+            : `Leitor · ${nomeSuperficie}: ${telaCurta} deixa de exigir leitor — a tela volta ao fluxo manual (${rn}).`,
+        });
       }
     }
     if (editor.movement === "Venda") {
@@ -9196,11 +9259,16 @@ function ProfilesPanel({
       const vendaAntes = consultaVendaDaLoja(rules, profiles);
       const vendaDepois = consultaVendaDaLoja(regrasDraft, profiles);
       if (vendaAntes.bloqueada !== vendaDepois.bloqueada)
-        sup.push(
-          vendaDepois.bloqueada
-            ? `Venda · papel Loja: a venda fica desabilitada — nenhum comprador elegível pela interseção (RN-033).`
-            : `Venda · papel Loja: a venda volta a ficar habilitada (RN-033).`,
-        );
+        sup.push({
+          tela: "Venda",
+          icone: "sale",
+          acao: vendaDepois.bloqueada ? `venda desabilitada` : `venda volta a habilitar`,
+          detalhe: `Venda · papel Loja: a venda ${
+            vendaDepois.bloqueada
+              ? "fica desabilitada — nenhum comprador elegível pela interseção (RN-033)"
+              : "volta a ficar habilitada (RN-033)"
+          }.`,
+        });
       const saem = vendaAntes.compradores.filter(
         (c) => !vendaDepois.compradores.some((d) => d.code === c.code),
       );
@@ -9208,55 +9276,106 @@ function ProfilesPanel({
         (c) => !vendaAntes.compradores.some((d) => d.code === c.code),
       );
       if (saem.length > 0)
-        sup.push(
-          `Venda · papel Loja: ${saem.map((c) => c.label).join(", ")} ${saem.length === 1 ? "sai" : "saem"} do select de tipo de comprador (RN-033/CR-026).`,
-        );
+        sup.push({
+          tela: "Venda",
+          icone: "sale",
+          acao: `compradores: ${saem.map((c) => c.label).join(", ")} ${saem.length === 1 ? "sai" : "saem"}`,
+          detalhe: `Venda · papel Loja: ${saem.map((c) => c.label).join(", ")} ${saem.length === 1 ? "sai" : "saem"} do select de tipo de comprador (RN-033/CR-026).`,
+        });
       if (entram.length > 0)
-        sup.push(
-          `Venda · papel Loja: ${entram.map((c) => c.label).join(", ")} ${entram.length === 1 ? "entra" : "entram"} no select de tipo de comprador (RN-033/CR-026).`,
-        );
+        sup.push({
+          tela: "Venda",
+          icone: "sale",
+          acao: `compradores: ${entram.map((c) => c.label).join(", ")} ${entram.length === 1 ? "entra" : "entram"}`,
+          detalhe: `Venda · papel Loja: ${entram.map((c) => c.label).join(", ")} ${entram.length === 1 ? "entra" : "entram"} no select de tipo de comprador (RN-033/CR-026).`,
+        });
     }
     if (editor.movement === "Abastecimento" && editor.side === "destino") {
       // Pedidos ao estoque central (RN-014) — Receber · Abastecimento sustenta o término
       const bloqueadoAntes = regraAntes.tipo === "BLOQUEIO";
       const bloqueadoDepois = regraNova.tipo === "BLOQUEIO";
       if (bloqueadoDepois && !bloqueadoAntes) {
-        sup.push(
-          `Pedidos · ${nomeSuperficie}: pedidos ao estoque central ficam sem término — presos em ENVIADO (RN-014); envio direto da fábrica sem confirmação (RN-017); adoção comprometida (RN-013/032).`,
-        );
-        sup.push(
-          `Recebimento · ${nomeSuperficie}: o recebimento fica indisponível — ausente do acesso, não desabilitado (RN-033/CR-031).`,
-        );
+        sup.push({
+          tela: "Pedidos",
+          icone: "request",
+          acao: `pedidos ficam sem término`,
+          detalhe: `Pedidos · ${nomeSuperficie}: pedidos ao estoque central ficam sem término — presos em ENVIADO (RN-014); envio direto da fábrica sem confirmação (RN-017); adoção comprometida (RN-013/032).`,
+        });
+        sup.push({
+          tela: "Recebimento",
+          icone: "box",
+          acao: `recebimento indisponível`,
+          detalhe: `Recebimento · ${nomeSuperficie}: o recebimento fica indisponível — ausente do acesso, não desabilitado (RN-033/CR-031).`,
+        });
       }
       if (!bloqueadoDepois && bloqueadoAntes) {
-        sup.push(
-          `Recebimento · ${nomeSuperficie}: o recebimento volta a ficar disponível — pedidos RN-014 voltam a ter término e o envio direto (RN-017) volta a ser confirmável.`,
-        );
+        sup.push({
+          tela: "Recebimento",
+          icone: "box",
+          acao: `recebimento volta`,
+          detalhe: `Recebimento · ${nomeSuperficie}: o recebimento volta a ficar disponível — pedidos RN-014 voltam a ter término e o envio direto (RN-017) volta a ser confirmável.`,
+        });
       }
     }
     // Pares da interseção que nascem/morrem com a mudança (RN-033) — Perda e Animal
-    // Identificado não passam (sem contraparte por construção — mesmo recorte do motor)
+    // Identificado não passam (sem contraparte por construção — mesmo recorte do motor).
+    // Mesma mecânica de sempre (paresVivosDoMovimento sobre vigente × draft, diff por
+    // chave) — agora como DADOS estruturados para a tabela de pares, sem prosa.
+    let fluxos: ImpactoFluxos | null = null;
     if (editor.movement !== "Perda" && editor.movement !== "Animal Identificado") {
       const paresAntes = paresVivosDoMovimento(rules, editor.movement);
       const paresDepois = paresVivosDoMovimento(regrasDraft, editor.movement);
+      const pares: ParImpacto[] = [];
       for (const par of paresAntes) {
         if (!paresDepois.includes(par)) {
           const [remetente, destino] = par.split("→");
-          sup.push(
-            `Par ${labelDe(remetente)} → ${labelDe(destino)} deixa de executar em ${editor.movement} — sai da interseção dos dois lados (RN-033).`,
-          );
+          pares.push({
+            remetente,
+            destino,
+            estado: "morre",
+            nota: `Sai da interseção dos dois lados — o par deixa de executar em ${editor.movement} (RN-033).`,
+          });
         }
       }
       for (const par of paresDepois) {
         if (!paresAntes.includes(par)) {
           const [remetente, destino] = par.split("→");
-          sup.push(
-            `Par ${labelDe(remetente)} → ${labelDe(destino)} volta a executar em ${editor.movement} — reentra na interseção dos dois lados (RN-033).`,
-          );
+          pares.push({
+            remetente,
+            destino,
+            estado: "nasce",
+            nota: `Reentra na interseção dos dois lados — o par volta a executar em ${editor.movement} (RN-033).`,
+          });
         }
       }
+      // Condicional (casos I2): par que o rascunho AUTORIZA pelo lado editado, mas o
+      // contraparte ainda nega no próprio Receber — só vive se o contraparte ajustar.
+      // Vem do achado I2 do próprio motor (novas) — sem segunda fonte de verdade.
+      const vistas = new Set(pares.map((p) => `${p.remetente}→${p.destino}`));
+      for (const inc of novas) {
+        if (inc.classe !== "I2" || inc.movimento !== editor.movement) continue;
+        const remetente = inc.celulas[0]?.perfil;
+        const destino = inc.celulas[1]?.perfil;
+        if (!remetente || !destino) continue;
+        const chave = `${remetente}→${destino}`;
+        if (vistas.has(chave)) continue;
+        vistas.add(chave);
+        pares.push({
+          remetente,
+          destino,
+          estado: "condicional",
+          nota: `Só executa se ${labelDe(destino)} passar a aceitar ${labelDe(remetente)} no Receber de ${editor.movement}.`,
+        });
+      }
+      if (pares.length > 0) {
+        fluxos = {
+          movimento: editor.movement,
+          pares,
+          inalterados: paresAntes.filter((p) => paresDepois.includes(p)).length,
+        };
+      }
     }
-    return { escopoVazio: false, rascunhoIgual, novas, resolvidas, superficies: sup };
+    return { escopoVazio: false, rascunhoIgual, novas, resolvidas, superficies: sup, fluxos };
   })();
   const selectedProfile = profiles.find((p) => p.code === selected)!;
   return (
@@ -9658,136 +9777,231 @@ function ProfilesPanel({
               prospectivo: lançamentos já registrados não são revalidados.
             </p>
             {/* IMPACTO DA MUDANÇA — preview ao vivo (candidato (i) — MATRIZ-IMPLICACOES-CRUZADAS
-                §8): o que a mudança pendente cria (I1/I2/I3 novas) e conserta (resolvidas) +
-                superfícies derivadas afetadas nos pares. Recalcula a cada ajuste do rascunho,
-                antes de salvar; o preview não gera rastro RN-029. */}
-            {impacto && (
-              <div style={{ borderTop: "1px solid #e3e8ee", paddingTop: 12, display: "grid", gap: 8 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <Icon name="alert" size={16} />
-                  <strong style={{ fontSize: 12, letterSpacing: "0.04em", textTransform: "uppercase" }}>
-                    Impacto da mudança
-                  </strong>
-                  <Badge tone="blue">preview ao vivo — nada salvo ainda</Badge>
-                </div>
-                {impacto.escopoVazio ? (
-                  <div className="audit-note">
-                    <Icon name="alert" />
-                    <span>
-                      Selecione ao menos um ator no escopo — o preview calcula sobre o rascunho que
-                      será salvo, e a restrição só salva com o escopo preenchido.
-                    </span>
+                §8): sumário de impacto imediato + pares concretos do movimento editado
+                (morre/nasce/condicional — interseção RN-033 e casos I2 do motor) + vereditos
+                do motor (novas/resolvidas) + telas derivadas como chips curtos. Apresentação
+                dos MESMOS dados do motor (avaliarCoerenciaMatriz ×2, diff por chave,
+                paresVivosDoMovimento) — recalcula a cada ajuste do rascunho, antes de salvar;
+                o preview não gera rastro RN-029. Referências RN/CR ficam nos tooltips e nos
+                comentários do cálculo — copy visível limpa. */}
+            {impacto && (() => {
+              const pares = impacto.fluxos?.pares ?? [];
+              const morrem = pares.filter((p) => p.estado === "morre").length;
+              const nascem = pares.filter((p) => p.estado === "nasce").length;
+              const condicionais = pares.filter((p) => p.estado === "condicional").length;
+              const semEfeito =
+                morrem + nascem + condicionais === 0 &&
+                impacto.novas.length === 0 &&
+                impacto.resolvidas.length === 0 &&
+                impacto.superficies.length === 0;
+              return (
+                <div className="impacto">
+                  <div className="impacto-head">
+                    <Icon name="alert" size={16} />
+                    <strong>Impacto da mudança</strong>
+                    <span className="impacto-badge">preview ao vivo — nada salvo ainda</span>
                   </div>
-                ) : (
-                  <>
-                    {impacto.novas.length > 0 && (
-                      <div
-                        style={{
-                          border: "1px solid #f2c4c4",
-                          background: "#fdf4f4",
-                          borderRadius: 10,
-                          padding: "10px 12px",
-                          display: "grid",
-                          gap: 6,
-                        }}
-                      >
-                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                          <Badge tone="red">Novas</Badge>
-                          <strong style={{ fontSize: 13 }}>Incoerências que esta mudança cria</strong>
-                        </div>
-                        {impacto.novas.map((inc, i) => (
-                          <span key={`nova-${i}`} style={{ fontSize: 12.5, lineHeight: 1.5 }}>
-                            <strong>{inc.titulo}.</strong>{" "}
-                            <span style={{ color: "#7a5252" }}>{inc.motivo}</span>
-                            <span style={{ display: "block", color: "#5a6b7b", fontSize: 11.5 }}>
-                              {inc.celulas
-                                .map(
-                                  (c) =>
-                                    `${labelDe(c.perfil)} · ${inc.movimento} · ${c.lado === "origem" ? "Enviar" : "Receber"}`,
-                                )
-                                .join("  ×  ")}
+                  {impacto.escopoVazio ? (
+                    <div className="impacto-nota">
+                      <Icon name="alert" size={14} />
+                      <span>
+                        Selecione ao menos um ator no escopo — o preview calcula sobre o
+                        rascunho que será salvo, e a restrição só salva com o escopo
+                        preenchido.
+                      </span>
+                    </div>
+                  ) : semEfeito ? (
+                    <div className="impacto-nota">
+                      <Icon name="check" size={14} />
+                      <span>
+                        {impacto.rascunhoIgual
+                          ? "O rascunho está igual à célula atual — ajuste a restrição para ver o impacto ao vivo."
+                          : "Nenhum impacto cruzado além da célula editada — nenhuma interseção, fila ou superfície derivada muda."}
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      {/* Sumário — a linha de impacto imediato, antes de qualquer lista */}
+                      <p className="impacto-resumo">
+                        Esta mudança{" "}
+                        {morrem === 0 && nascem === 0 && condicionais === 0 && (
+                          <b>não muda nenhum fluxo entre perfis</b>
+                        )}
+                        {morrem > 0 && (
+                          <b className="impacto-mata">
+                            mata {morrem} {morrem === 1 ? "fluxo" : "fluxos"}
+                          </b>
+                        )}
+                        {morrem > 0 && (nascem > 0 || condicionais > 0) && " e "}
+                        {nascem > 0 && (
+                          <b className="impacto-nasce">
+                            revive {nascem} {nascem === 1 ? "fluxo" : "fluxos"}
+                          </b>
+                        )}
+                        {nascem > 0 && condicionais > 0 && " e "}
+                        {condicionais > 0 && (
+                          <b className="impacto-condicional">
+                            deixa {condicionais}{" "}
+                            {condicionais === 1 ? "condicional" : "condicionais"}
+                          </b>
+                        )}
+                        {impacto.superficies.length > 0 && (
+                          <span className="impacto-telas">
+                            {" "}· afeta {impacto.superficies.length}{" "}
+                            {impacto.superficies.length === 1 ? "tela" : "telas"}
+                          </span>
+                        )}
+                      </p>
+
+                      {/* Pares concretos do movimento editado — quem morre, nasce, condiciona */}
+                      {impacto.fluxos && (
+                        <div className="impacto-bloco">
+                          <div className="impacto-bloco-head">
+                            <strong>{impacto.fluxos.movimento}:</strong>
+                            {morrem > 0 && (
+                              <span className="impacto-mata">
+                                {morrem} {morrem === 1 ? "fluxo morre" : "fluxos morrem"}
+                              </span>
+                            )}
+                            {morrem > 0 && (nascem > 0 || condicionais > 0) && <span>·</span>}
+                            {nascem > 0 && (
+                              <span className="impacto-nasce">
+                                {nascem} {nascem === 1 ? "nasce" : "nascem"}
+                              </span>
+                            )}
+                            {nascem > 0 && condicionais > 0 && <span>·</span>}
+                            {condicionais > 0 && (
+                              <span className="impacto-condicional">
+                                {condicionais}{" "}
+                                {condicionais === 1 ? "condicional" : "condicionais"}
+                              </span>
+                            )}
+                          </div>
+                          <div className="impacto-pares">
+                            {impacto.fluxos.pares.map((par, i) => (
+                              <div
+                                key={`par-${i}`}
+                                className={`impacto-par ${par.estado}`}
+                                title={par.nota}
+                              >
+                                <span className="impacto-par-marca">
+                                  {par.estado === "morre"
+                                    ? "✗"
+                                    : par.estado === "nasce"
+                                      ? "✓"
+                                      : "○"}
+                                </span>
+                                <span className="impacto-par-fluxo">
+                                  {labelDe(par.remetente)}
+                                  <span className="impacto-par-seta"> → </span>
+                                  {labelDe(par.destino)}
+                                </span>
+                                <span className="impacto-par-estado">
+                                  {par.estado === "morre"
+                                    ? "morre"
+                                    : par.estado === "nasce"
+                                      ? "nasce"
+                                      : "condicional"}
+                                </span>
+                                {par.estado === "condicional" && (
+                                  <span className="impacto-par-nota">{par.nota}</span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                          {impacto.fluxos.inalterados > 0 && (
+                            <span className="impacto-inalterados">
+                              {impacto.fluxos.inalterados}{" "}
+                              {impacto.fluxos.inalterados === 1
+                                ? "par inalterado"
+                                : "pares inalterados"}
                             </span>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {impacto.resolvidas.length > 0 && (
-                      <div
-                        style={{
-                          border: "1px solid #c9e2c6",
-                          background: "#f3faf2",
-                          borderRadius: 10,
-                          padding: "10px 12px",
-                          display: "grid",
-                          gap: 6,
-                        }}
-                      >
-                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                          <Badge tone="green">Resolvidas</Badge>
-                          <strong style={{ fontSize: 13 }}>
-                            Incoerências que esta mudança conserta
-                          </strong>
-                        </div>
-                        {impacto.resolvidas.map((inc, i) => (
-                          <span key={`resolvida-${i}`} style={{ fontSize: 12.5, lineHeight: 1.5 }}>
-                            <strong>{inc.titulo}.</strong>
-                            <span style={{ display: "block", color: "#5a6b7b", fontSize: 11.5 }}>
-                              {inc.celulas
-                                .map(
-                                  (c) =>
-                                    `${labelDe(c.perfil)} · ${inc.movimento} · ${c.lado === "origem" ? "Enviar" : "Receber"}`,
-                                )
-                                .join("  ×  ")}
-                            </span>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {impacto.superficies.length > 0 && (
-                      <div
-                        style={{
-                          border: "1px solid #dbe6ef",
-                          background: "#f6f9fc",
-                          borderRadius: 10,
-                          padding: "10px 12px",
-                          display: "grid",
-                          gap: 6,
-                        }}
-                      >
-                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                          <Badge tone="blue">Superfícies</Badge>
-                          <strong style={{ fontSize: 13 }}>Telas e fluxos afetados nos pares</strong>
-                        </div>
-                        <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }}>
-                          {impacto.superficies.map((s, i) => (
-                            <li key={`sup-${i}`} style={{ fontSize: 12.5, lineHeight: 1.5 }}>
-                              {s}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    {impacto.novas.length === 0 &&
-                      impacto.resolvidas.length === 0 &&
-                      impacto.superficies.length === 0 && (
-                        <div className="audit-note">
-                          <Icon name="check" />
-                          <span>
-                            {impacto.rascunhoIgual
-                              ? "O rascunho está igual à célula atual — ajuste a restrição para ver o impacto ao vivo."
-                              : "Nenhum impacto cruzado além da célula editada — nenhuma interseção, fila ou superfície derivada muda."}
-                          </span>
+                          )}
                         </div>
                       )}
-                  </>
-                )}
-                <span style={{ fontSize: 11.5, color: "#5a6b7b" }}>
-                  Preview calculado sobre o rascunho atual (antes de salvar) — não gera rastro; o
-                  registro RN-029 continua sendo gravado só no Salvar, para a célula efetivamente
-                  alterada.
-                </span>
-              </div>
-            )}
+
+                      {/* Vereditos do motor — o que a mudança cria e o que conserta
+                          (a sigla I1/I2/I3 fica no tooltip — severidade fala pela cor) */}
+                      {impacto.novas.length > 0 && (
+                        <div className="impacto-bloco impacto-bloco-mata">
+                          <div className="impacto-bloco-head">
+                            <span className="impacto-mata">
+                              Cria {impacto.novas.length}{" "}
+                              {impacto.novas.length === 1 ? "problema novo" : "problemas novos"}
+                            </span>
+                          </div>
+                          {impacto.novas.map((inc, i) => (
+                            <div
+                              key={`nova-${i}`}
+                              className="impacto-achado nova"
+                              title={`Achado ${inc.classe} do motor de coerência — ${inc.motivo}`}
+                            >
+                              <span className="impacto-achado-titulo">{inc.titulo}.</span>
+                              <span className="impacto-achado-motivo">{inc.motivo}</span>
+                              <span className="impacto-achado-celulas">
+                                {inc.celulas.map((c, j) => (
+                                  <span key={`nc-${i}-${j}`} className="impacto-celula-chip">
+                                    {labelDe(c.perfil)} · {c.lado === "origem" ? "Enviar" : "Receber"}
+                                  </span>
+                                ))}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {impacto.resolvidas.length > 0 && (
+                        <div className="impacto-bloco impacto-bloco-nasce">
+                          <div className="impacto-bloco-head">
+                            <span className="impacto-nasce">
+                              Resolve {impacto.resolvidas.length}
+                            </span>
+                          </div>
+                          {impacto.resolvidas.map((inc, i) => (
+                            <div
+                              key={`resolvida-${i}`}
+                              className="impacto-achado resolvida"
+                              title={`Achado ${inc.classe} do motor de coerência — ${inc.motivo}`}
+                            >
+                              <span className="impacto-achado-titulo">{inc.titulo}.</span>
+                              <span className="impacto-achado-celulas">
+                                {inc.celulas.map((c, j) => (
+                                  <span key={`rc-${i}-${j}`} className="impacto-celula-chip">
+                                    {labelDe(c.perfil)} · {c.lado === "origem" ? "Enviar" : "Receber"}
+                                  </span>
+                                ))}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Telas e fluxos derivados — chips curtos; a nuance completa
+                          (ausente × desabilitado, quem decide) fica no tooltip */}
+                      {impacto.superficies.length > 0 && (
+                        <div className="impacto-bloco">
+                          <div className="impacto-bloco-head">
+                            <span>Telas afetadas nos pares</span>
+                          </div>
+                          <div className="impacto-chips">
+                            {impacto.superficies.map((s, i) => (
+                              <span key={`sup-${i}`} className="impacto-chip" title={s.detalhe}>
+                                <Icon name={s.icone} size={13} />
+                                <b>{s.tela}:</b> {s.acao}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+                  <span className="impacto-rodape">
+                    Preview calculado sobre o rascunho atual (antes de salvar) — não gera
+                    rastro; o registro RN-029 continua sendo gravado só no Salvar, para a
+                    célula efetivamente alterada.
+                  </span>
+                </div>
+              );
+            })()}
           </div>
           <div className="modal-actions">
             <button className="btn secondary" onClick={() => setEditor(null)}>
@@ -16554,6 +16768,11 @@ function FactoryPage({
   // Faixa escolhida no modal de produção por faixa (ref = start da faixa concedida) —
   // a produção SEMPRE referencia a faixa de onde os números saem (redesign 04/12/2026)
   const [faixaProducao, setFaixaProducao] = useState<string | null>(null);
+  // Busca e abertura do menu do seletor de faixa — autocomplete no padrão do seletor de
+  // ator da distribuição (caixa → menu vertical clicável; sem opções em linha que
+  // transbordam o modal)
+  const [faixaProducaoBusca, setFaixaProducaoBusca] = useState("");
+  const [faixaProducaoListaAberta, setFaixaProducaoListaAberta] = useState(false);
   // Atalho da insuficiência (CR-018): solicitação de faixa à SEAPI INLINE no próprio modal
   // de envio (sem modal sobre modal) — MESMO caminho/estado do fluxo existente ("Nova
   // solicitação de numeração", numSolicitacoes, helper novaNumSolicitacao). Tipo/quantidade
@@ -16681,6 +16900,19 @@ function FactoryPage({
   const saldoFaixaProducao = faixaProducaoSel
     ? saldoRestanteFaixa(faixaProducaoSel, segmentosProduzidos)
     : 0;
+  // Opções do menu do seletor de faixa: todas com saldo quando a busca está vazia; com
+  // busca, filtra pelo intervalo (formatado e cru), tipo e origem — MESMA técnica do
+  // autocomplete de vínculo (resultadosPedido)
+  const resultadosFaixaProducao = faixaProducaoBusca.trim()
+    ? faixasProducao.filter(({ faixa }) =>
+        `${formatarNumeroBrinco(faixa.tipo, faixa.start)} ${formatarNumeroBrinco(
+          faixa.tipo,
+          faixa.end,
+        )} ${faixa.start} ${faixa.end} ${labelTipoBrinco(faixa.tipo)} ${faixa.origem}`
+          .toLowerCase()
+          .includes(faixaProducaoBusca.trim().toLowerCase()),
+      )
+    : faixasProducao;
   const qtdProducaoNum = Number(qtdProducao);
   const qtdProducaoValida =
     Number.isFinite(qtdProducaoNum) && qtdProducaoNum > 0 && Number.isInteger(qtdProducaoNum);
@@ -16804,6 +17036,8 @@ function FactoryPage({
     setProducaoAberta(false);
     setQtdProducao("");
     setFaixaProducao(null);
+    setFaixaProducaoBusca("");
+    setFaixaProducaoListaAberta(false);
   }
   // Caminho 1 da insuficiência (CR-018/RN-003/ADR-030): a numeração concedida cobre o
   // déficit → a produção acontece na hora, do tamanho EXATO do déficit, a partir da
@@ -17404,31 +17638,98 @@ function FactoryPage({
             </div>
             <label className="scan-input">
               <span>FAIXA CONCEDIDA — DE ONDE OS NÚMEROS SAEM</span>
-              <div className="chip-set" style={{ flexDirection: "column", alignItems: "stretch", gap: 6 }}>
-                {faixasProducao.map(({ faixa, saldo }) => (
-                  <button
-                    key={faixa.start}
-                    type="button"
-                    className={`chip ${faixaProducao === faixa.start ? "active" : ""}`}
-                    style={{ display: "grid", textAlign: "left", gap: 2 }}
-                    onClick={() => {
-                      setFaixaProducao(faixa.start);
-                      setQtdProducao(String(saldo));
-                    }}
-                  >
-                    <span>
-                      <TagNumeroBrinco tipo={faixa.tipo} valor={faixa.start} /> até{" "}
-                      <TagNumeroBrinco tipo={faixa.tipo} valor={faixa.end} />
-                    </span>
-                    <span style={{ opacity: 0.85 }}>
-                      {labelTipoBrinco(faixa.tipo)} · origem {faixa.origem} · saldo restante{" "}
-                      <strong>{saldo.toLocaleString("pt-BR")}</strong> de{" "}
-                      {faixa.qty.toLocaleString("pt-BR")} brincos
-                    </span>
-                  </button>
-                ))}
+              <div className="autocomplete-box">
+                <input
+                  placeholder={
+                    faixasProducao.length === 0
+                      ? "Sem faixas concedidas com saldo restante..."
+                      : "Buscar faixa pelo intervalo, tipo ou origem..."
+                  }
+                  value={
+                    faixaProducaoSel
+                      ? `${formatarNumeroBrinco(faixaProducaoSel.tipo, faixaProducaoSel.start)} até ${formatarNumeroBrinco(faixaProducaoSel.tipo, faixaProducaoSel.end)}`
+                      : faixaProducaoBusca
+                  }
+                  onChange={(e) => {
+                    setFaixaProducaoBusca(e.target.value);
+                    setFaixaProducao(null);
+                  }}
+                  onFocus={() => setFaixaProducaoListaAberta(true)}
+                  onBlur={() => {
+                    // Atraso curto para o clique no item do menu vencer o blur do input
+                    window.setTimeout(() => setFaixaProducaoListaAberta(false), 150);
+                  }}
+                />
+                {faixaProducaoListaAberta && (
+                  <div className="autocomplete-menu">
+                    {faixasProducao.length === 0 ? (
+                      <div className="autocomplete-empty">
+                        Nenhuma faixa concedida com saldo restante — solicite numeração à SEAPI.
+                      </div>
+                    ) : resultadosFaixaProducao.length === 0 ? (
+                      <div className="autocomplete-empty">
+                        Nenhuma faixa encontrada para a busca "{faixaProducaoBusca.trim()}".
+                      </div>
+                    ) : (
+                      resultadosFaixaProducao.map(({ faixa, saldo }) => (
+                        <button
+                          key={faixa.start}
+                          type="button"
+                          className="autocomplete-item"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setFaixaProducao(faixa.start);
+                            setQtdProducao(String(saldo));
+                            setFaixaProducaoBusca("");
+                            setFaixaProducaoListaAberta(false);
+                          }}
+                        >
+                          <span style={{ display: "grid", gap: 2, minWidth: 0 }}>
+                            <span style={{ flexWrap: "wrap" }}>
+                              <TagNumeroBrinco tipo={faixa.tipo} valor={faixa.start} /> até{" "}
+                              <TagNumeroBrinco tipo={faixa.tipo} valor={faixa.end} />
+                            </span>
+                            <small style={{ opacity: 0.85 }}>
+                              origem {faixa.origem} · saldo restante{" "}
+                              {saldo.toLocaleString("pt-BR")} de{" "}
+                              {faixa.qty.toLocaleString("pt-BR")} brincos
+                            </small>
+                          </span>
+                          <span className="autocomplete-rotulo">
+                            {labelTipoBrinco(faixa.tipo)}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
               </div>
             </label>
+            {faixaProducaoSel && (
+              <div className="allocation-note">
+                <Icon name="hash" size={16} />
+                <div>
+                  <span>FAIXA SELECIONADA — SALDO PARA PRODUZIR</span>
+                  <strong>
+                    <TagNumeroBrinco tipo={faixaProducaoSel.tipo} valor={faixaProducaoSel.start} />{" "}
+                    até <TagNumeroBrinco tipo={faixaProducaoSel.tipo} valor={faixaProducaoSel.end} />
+                  </strong>
+                  <small>
+                    {labelTipoBrinco(faixaProducaoSel.tipo)} · origem {faixaProducaoSel.origem} ·
+                    saldo restante {saldoFaixaProducao.toLocaleString("pt-BR")} de{" "}
+                    {faixaProducaoSel.qty.toLocaleString("pt-BR")} brincos
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="text-btn"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setFaixaProducao(null)}
+                >
+                  Trocar de faixa
+                </button>
+              </div>
+            )}
             <label className="scan-input">
               <span>QUANTIDADE A PRODUZIR — ATÉ O SALDO RESTANTE DA FAIXA ESCOLHIDA</span>
               <div>
@@ -17487,6 +17788,8 @@ function FactoryPage({
                 setProducaoAberta(false);
                 setFaixaProducao(null);
                 setQtdProducao("");
+                setFaixaProducaoBusca("");
+                setFaixaProducaoListaAberta(false);
               }}
             >
               Cancelar
