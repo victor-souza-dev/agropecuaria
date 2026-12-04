@@ -11,6 +11,7 @@ import {
   consultaVendaDaLoja,
   labelPerfil,
   leitorExigidoNaOrigem,
+  movimentosEnvioDoPerfil,
   perfilMovimentos,
   perfilPorRole,
   podeEnviarPapel,
@@ -236,10 +237,8 @@ type PrototypeContext = {
   mediaPedidosAtor: Record<string, number>;
   numSolicitacoes: NumSolicitacao[];
   setNumSolicitacoes: React.Dispatch<React.SetStateAction<NumSolicitacao[]>>;
-  producaoFabrica: { pronto: number; produzidoSemNum: number; numeracaoConcedida: number };
-  setProducaoFabrica: React.Dispatch<
-    React.SetStateAction<{ pronto: number; produzidoSemNum: number; numeracaoConcedida: number }>
-  >;
+  segmentosProduzidos: SegmentoProduzido[];
+  setSegmentosProduzidos: React.Dispatch<React.SetStateAction<SegmentoProduzido[]>>;
   estocadores: Estocador[];
   setEstocadores: React.Dispatch<React.SetStateAction<Estocador[]>>;
   atendentes: Record<string, Atendente[]>;
@@ -256,6 +255,13 @@ type PrototypeContext = {
   // Faixas de numeração (NumberingPage) — fatia de mundo persistida (`numberingRanges`)
   faixas: typeof numberingRanges;
   setFaixas: React.Dispatch<React.SetStateAction<typeof numberingRanges>>;
+  // Conferência de recebimento (ReceivingPage) — fatias de mundo persistidas: leituras
+  // acumuladas da conferência (caixas por faixa + unidades do modo Por unidade) e envios
+  // em trânsito do titular (`conferenciaRecebimento` × `enviosTransito` no IndexedDB)
+  conferenciaRecebimento: CaixaConferencia[];
+  setConferenciaRecebimento: React.Dispatch<React.SetStateAction<CaixaConferencia[]>>;
+  enviosTransito: EnvioTransito[];
+  setEnviosTransito: React.Dispatch<React.SetStateAction<EnvioTransito[]>>;
 };
 
 type NumSolicitacao = {
@@ -272,6 +278,133 @@ type NumSolicitacao = {
   // quando uma existente é destinada
   origem?: "PNIB" | "Interna";
 };
+
+// Produção POR FAIXA (redesign 04/12/2026 — D2/D3): produção sempre a partir de uma faixa
+// concedida — cada registro é um SEGMENTO produzido dela (faixa × ini–fim com os números
+// concretos; ini = primeiro ponto não produzido da faixa). A faixa é consumida POR SEGMENTO
+// (análogo à partição de custódia do faixaPieces) e a produção parcial é o segmento
+// persistido — NÃO há mais escalar de produção (producaoFabrica foi removido, D2 também
+// removeu produzidoSemNum: produção sempre requer numeração prévia — CR-018).
+// Saldo restante da faixa = qty da faixa − Σ segmentos dela · Prontos totais = Σ segmentos.
+type SegmentoProduzido = {
+  id: number;
+  faixaStart: string; // ref da faixa concedida (numberingRanges.start — chave estável)
+  tipo: "INTERNACIONAL" | "SISBOV";
+  ini: string;
+  fim: string;
+  qty: number;
+  data: string;
+};
+
+// Offset sobre a sequência do brinco (cru, só dígitos) — soma exata por BigInt com reposição
+// do padding (mesma técnica do somarSeq da geração de faixa interna). Preserva o tamanho do
+// cru (14/15 dígitos); o formato canônico é aplicado na EXIBIÇÃO (TagNumeroBrinco).
+function somarSeqBrinco(seq: string, delta: number): string {
+  return String(BigInt(seq) + BigInt(delta)).padStart(seq.length, "0");
+}
+
+// Σ de brincos já produzidos de uma faixa — pelo ref faixaStart (chave estável do intervalo)
+function produzidoFaixa(faixaStart: string, segmentos: SegmentoProduzido[]): number {
+  return segmentos.reduce((t, s) => (s.faixaStart === faixaStart ? t + s.qty : t), 0);
+}
+
+// Saldo restante NÃO produzido da faixa concedida — base da guarda da produção por faixa
+// (e da coluna de saldo na numeração concedida / devolução futura da ADR-030)
+function saldoRestanteFaixa(
+  faixa: { start: string; qty: number },
+  segmentos: SegmentoProduzido[],
+): number {
+  return faixa.qty - produzidoFaixa(faixa.start, segmentos);
+}
+
+// Prontos totais da fábrica — derivação da soma dos segmentos (fonte única: não há escalar
+// de produção; o envio valida/consumia contra este total até a seleção manual da Fase 2)
+function prontoTotalSegmentos(segmentos: SegmentoProduzido[]): number {
+  return segmentos.reduce((t, s) => t + s.qty, 0);
+}
+
+// Consumo FIFO dos prontos pelo envio (TRANSIÇÃO Fase 1 — a Fase 2 trocará pela seleção
+// manual de faixa/segmento, D1): consome do segmento mais antigo primeiro; segmento
+// parcialmente consumido tem o ini AVANÇADO (restam os números ainda não enviados) e o
+// esgotado sai da lista. Puro — devolve os restantes E os intervalos efetivamente enviados.
+function consumirProntosFIFO(
+  segmentos: SegmentoProduzido[],
+  qtd: number,
+): {
+  restantes: SegmentoProduzido[];
+  intervalos: { tipo: SegmentoProduzido["tipo"]; ini: string; fim: string }[];
+} {
+  const ordenados = [...segmentos].sort((a, b) => (a.ini < b.ini ? -1 : a.ini > b.ini ? 1 : 0));
+  const restantes: SegmentoProduzido[] = [];
+  const intervalos: { tipo: SegmentoProduzido["tipo"]; ini: string; fim: string }[] = [];
+  let falta = qtd;
+  for (const s of ordenados) {
+    if (falta <= 0) {
+      restantes.push(s);
+      continue;
+    }
+    if (s.qty <= falta) {
+      intervalos.push({ tipo: s.tipo, ini: s.ini, fim: s.fim });
+      falta -= s.qty;
+    } else {
+      intervalos.push({ tipo: s.tipo, ini: s.ini, fim: somarSeqBrinco(s.ini, falta - 1) });
+      restantes.push({ ...s, ini: somarSeqBrinco(s.ini, falta), qty: s.qty - falta });
+      falta = 0;
+    }
+  }
+  return { restantes, intervalos };
+}
+
+// Consumo POR SELEÇÃO (Fase 2 — redesign 04/12/2026, D1): o envio consome EXCLUSIVAMENTE
+// os segmentos escolhidos pelo operador no modal de envio — nada de FIFO automático. Cada
+// segmento selecionado contribui até o seu saldo, na ordem canônica (ini crescente); o
+// corte parcial sai SEMPRE do INÍCIO do saldo restante do segmento (o trecho enviado é
+// [ini .. ini+k−1] e o ini do segmento avança k — o que sobra segue contíguo e numerado).
+// Segmento totalmente consumido sai da lista; segmento selecionado mas não alcançado
+// (soma > qtd) não é tocado; fora da seleção, nada muda. Puro — devolve os restantes E os
+// trechos efetivamente enviados.
+function consumirSegmentosSelecionados(
+  segmentos: SegmentoProduzido[],
+  idsSelecionados: number[],
+  qtd: number,
+): {
+  restantes: SegmentoProduzido[];
+  intervalos: { tipo: SegmentoProduzido["tipo"]; ini: string; fim: string }[];
+} {
+  const tocados = new Set(idsSelecionados);
+  const escolhidos = segmentos
+    .filter((s) => tocados.has(s.id))
+    .sort((a, b) => (a.ini < b.ini ? -1 : a.ini > b.ini ? 1 : 0));
+  const restantes = segmentos.filter((s) => !tocados.has(s.id));
+  const intervalos: { tipo: SegmentoProduzido["tipo"]; ini: string; fim: string }[] = [];
+  let falta = qtd;
+  for (const s of escolhidos) {
+    if (falta <= 0) {
+      restantes.push(s);
+      continue;
+    }
+    const k = Math.min(s.qty, falta);
+    intervalos.push({ tipo: s.tipo, ini: s.ini, fim: somarSeqBrinco(s.ini, k - 1) });
+    falta -= k;
+    if (k < s.qty) restantes.push({ ...s, ini: somarSeqBrinco(s.ini, k), qty: s.qty - k });
+  }
+  return { restantes, intervalos };
+}
+
+// Seleção sugerida (Fase 2 — D1): atalho FIFO — política D5 preservada como sugestão
+// REVERSÍVEL (pré-marca a seleção; o operador desmarca/troca à mão antes de confirmar).
+// Derivada do MESMO consumirProntosFIFO da transição: um segmento foi "tocado" pelo FIFO
+// se sumiu dos restantes (consumido inteiro) ou teve ini/qty alterados (parcial).
+function sugerirSelecaoFIFO(segmentos: SegmentoProduzido[], qtd: number): number[] {
+  if (!(qtd > 0) || !Number.isInteger(qtd)) return [];
+  const { restantes } = consumirProntosFIFO(segmentos, qtd);
+  return segmentos
+    .filter((s) => {
+      const r = restantes.find((x) => x.id === s.id);
+      return !r || r.ini !== s.ini || r.qty !== s.qty;
+    })
+    .map((s) => s.id);
+}
 
 let faixaConcedidaSeq = 0;
 function alocarFaixaConcedida(tipo: "INTERNACIONAL" | "SISBOV", qty: number) {
@@ -929,6 +1062,22 @@ const numberingRanges = [
   { start: "076210077234001", end: "076210077236000", qty: 2000, tipo: "INTERNACIONAL", origem: "PNIB", situacao: "Distribuída", destino: "Identifica Brasil S.A.", dataCadastro: "28/04/2025", fonteInterna: false, criadoPor: "Autorização PNIB nº 074/2025 — SEAPI", modoGeracao: "Manual" },
   { start: "10543005702201", end: "10543005706200", qty: 4000, tipo: "SISBOV", origem: "Interna", situacao: "Disponível", destino: null, dataCadastro: "12/06/2025", fonteInterna: true, criadoPor: "Carlos M. Duarte — SEAPI", modoGeracao: "Manual" },
 ];
+
+// Recorte canônico das faixas concedidas à fábrica (situacao "Distribuída" + destino =
+// titular da fábrica — MESMO recorte escrito pela concessão na NumeracaoFabricaPage).
+// Ordenadas pela data de criação desc (mesma chave da listagem da Gestão de Numeração).
+// Fonte da produção por faixa: cada faixa entra no seletor com seu SALDO RESTANTE
+// (qty − Σ segmentos produzidos dela — ver saldoRestanteFaixa).
+function faixasConcedidasDaFabrica(faixas: typeof numberingRanges, fabrica: string) {
+  return faixas
+    .filter((r) => r.situacao === "Distribuída" && r.destino === fabrica)
+    .sort((a, b) => {
+      const ka = chaveDataCadastro(a.dataCadastro);
+      const kb = chaveDataCadastro(b.dataCadastro);
+      if (ka !== kb) return kb < ka ? -1 : kb > ka ? 1 : 0;
+      return 0;
+    });
+}
 
 // Fábricas mockadas habilitadas para distribuição de faixas (o destino sempre é uma fábrica — ADR-035)
 const FABRICAS_MOCK = ["Identifica Brasil S.A.", "Brinco Sul Indústria"];
@@ -1765,11 +1914,11 @@ export default function Prototype() {
     "Comercial Rural Tradição Ltda.": 240,
     "Prefeitura Municipal de Bagé": 380,
   };
-  const [producaoFabrica, setProducaoFabrica] = useState({
-    pronto: 300,
-    produzidoSemNum: 0,
-    numeracaoConcedida: 200,
-  });
+  // Produção POR FAIXA (redesign 04/12/2026): fatia de mundo persistida — segmentos prontos
+  // por faixa concedida. Seed zerado: a demo COMEÇA sem produção, mas a fábrica já tem
+  // numeração concedida (faixas "Distribuída" destino fábrica do seed acima) — o estado
+  // vazio de "Brincos prontos" informa o saldo disponível e aponta para a produção.
+  const [segmentosProduzidos, setSegmentosProduzidos] = useState<SegmentoProduzido[]>([]);
   const [estocadores, setEstocadores] = useState<Estocador[]>(estocadoresBase);
   const [atendentes, setAtendentes] = useState(atendentesSeed);
   const [trilhaTransicao, setTrilhaTransicao] = useState<EventoTransicao[]>(trilhaTransicaoSeed);
@@ -1779,6 +1928,13 @@ export default function Prototype() {
   // da régua NÃO se persiste: é derivado do maior `end` por tipo na geração — lista
   // restaurada ⇒ régua correta, sem sobreposição de intervalos.
   const [faixas, setFaixas] = useState(numberingRanges);
+  // Conferência de recebimento (ReceivingPage) — fatias de mundo persistidas: as leituras
+  // acumuladas (caixas por faixa + unidades qty 1 do modo Por unidade) e os envios em
+  // trânsito sobrevivem ao reload (F5) como o resto do mundo; leituras começam vazias e os
+  // envios do seed de demonstração. Estado de UI da página (forma de receber, erro, leitura
+  // em curso, aba ativa) continua LOCAL e nunca persiste.
+  const [conferenciaRecebimento, setConferenciaRecebimento] = useState<CaixaConferencia[]>([]);
+  const [enviosTransito, setEnviosTransito] = useState<EnvioTransito[]>(enviosTransitoSeed);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const currentRole = roles.find((r) => r.id === role)!;
@@ -1806,7 +1962,7 @@ export default function Prototype() {
       numSolicitacoes,
       guardaVolume,
       anomaliasVolume,
-      producaoFabrica,
+      segmentosProduzidos,
       estocadores,
       atendentes,
       trilhaTransicao,
@@ -1814,6 +1970,8 @@ export default function Prototype() {
       faixaPieces: clonarProfundo(faixaPieces),
       faixaConcedidaSeq,
       numberingRanges: faixas,
+      conferenciaRecebimento,
+      enviosTransito,
     };
   }
   composerRef.current = composeEstadoMundo;
@@ -1856,20 +2014,21 @@ export default function Prototype() {
           modo: "BLOQUEAR" | "AVISAR";
         }[],
       );
-    if (estado.producaoFabrica)
-      setProducaoFabrica(
-        estado.producaoFabrica as {
-          pronto: number;
-          produzidoSemNum: number;
-          numeracaoConcedida: number;
-        },
-      );
+    if (estado.segmentosProduzidos)
+      setSegmentosProduzidos(estado.segmentosProduzidos as SegmentoProduzido[]);
     if (estado.estocadores) setEstocadores(estado.estocadores as Estocador[]);
     if (estado.atendentes) setAtendentes(estado.atendentes as Record<string, Atendente[]>);
     if (estado.trilhaTransicao)
       setTrilhaTransicao(estado.trilhaTransicao as EventoTransicao[]);
     if (estado.pedidosFabrica)
       setPedidosFabrica(estado.pedidosFabrica as PedidoFabrica[]);
+    // Registro antigo SEM estas fatias (guard != null) hidrata com os defaults seguros:
+    // leituras vazias e envios do seed — sem bump de seedVersion necessário (mudança
+    // aditiva, shape compatível).
+    if (estado.conferenciaRecebimento)
+      setConferenciaRecebimento(estado.conferenciaRecebimento as CaixaConferencia[]);
+    if (estado.enviosTransito)
+      setEnviosTransito(estado.enviosTransito as EnvioTransito[]);
   }
 
   // Hydration no mount: carrega o registro do IndexedDB; seedVersion diferente da vigente
@@ -1919,12 +2078,14 @@ export default function Prototype() {
     numSolicitacoes,
     guardaVolume,
     anomaliasVolume,
-    producaoFabrica,
+    segmentosProduzidos,
     estocadores,
     atendentes,
     trilhaTransicao,
     pedidosFabrica,
     faixas,
+    conferenciaRecebimento,
+    enviosTransito,
   ]);
   useEffect(() => {
     const intervalo = window.setInterval(() => {
@@ -2184,8 +2345,8 @@ export default function Prototype() {
               mediaPedidosAtor,
               numSolicitacoes,
               setNumSolicitacoes,
-              producaoFabrica,
-              setProducaoFabrica,
+              segmentosProduzidos,
+              setSegmentosProduzidos,
               estocadores,
               setEstocadores,
               atendentes,
@@ -2205,6 +2366,10 @@ export default function Prototype() {
               setPedidosFabrica,
               faixas,
               setFaixas,
+              conferenciaRecebimento,
+              setConferenciaRecebimento,
+              enviosTransito,
+              setEnviosTransito,
               perfis,
               setPerfis,
               regras,
@@ -2380,7 +2545,7 @@ export function ModulePage({ page }: { page: Page }) {
           <FabricaEstoquePage
             role={context.role}
             faixas={context.faixas}
-            producaoFabrica={context.producaoFabrica}
+            segmentosProduzidos={context.segmentosProduzidos}
           />
         );
       }
@@ -2412,6 +2577,10 @@ export function ModulePage({ page }: { page: Page }) {
           role={context.role}
           regras={context.regras}
           onSuccess={context.completeReceipt}
+          boxes={context.conferenciaRecebimento}
+          setBoxes={context.setConferenciaRecebimento}
+          envios={context.enviosTransito}
+          setEnvios={context.setEnviosTransito}
         />
       );
     case "venda":
@@ -2573,8 +2742,9 @@ export function ModulePage({ page }: { page: Page }) {
           setPedidosFabrica={context.setPedidosFabrica}
           numSolicitacoes={context.numSolicitacoes}
           setNumSolicitacoes={context.setNumSolicitacoes}
-          producaoFabrica={context.producaoFabrica}
-          setProducaoFabrica={context.setProducaoFabrica}
+          faixas={context.faixas}
+          segmentosProduzidos={context.segmentosProduzidos}
+          setSegmentosProduzidos={context.setSegmentosProduzidos}
         />
       );
     case "numeracao-solicitada":
@@ -2583,8 +2753,7 @@ export function ModulePage({ page }: { page: Page }) {
           notify={context.notify}
           numSolicitacoes={context.numSolicitacoes}
           setNumSolicitacoes={context.setNumSolicitacoes}
-          producaoFabrica={context.producaoFabrica}
-          setProducaoFabrica={context.setProducaoFabrica}
+          segmentosProduzidos={context.segmentosProduzidos}
           pedidosFabrica={context.pedidosFabrica}
         />
       );
@@ -5127,14 +5296,53 @@ function EnviarBrincosPage({
   );
 }
 
+// Fatias de MUNDO da conferência de recebimento (ReceivingPage — persistidas via
+// PrototypeContext/IndexedDB): as leituras acumuladas da conferência (caixa por faixa OU
+// unidade qty 1 do modo Por unidade — start === end) e os envios em trânsito do titular
+// (pedidos de fábrica/SEAPI e transferências aguardando a confirmação por leitura — RN-014:
+// ENVIADO → CONCLUIDO). Vivem no estado global; a página só mantém estado de UI local
+// (forma de receber, erro, leitura em curso, aba) — a conferência em curso sobrevive ao
+// reload (F5) como o resto do mundo persistido.
+type CaixaConferencia = {
+  id: number;
+  start: string;
+  end: string;
+  quantity: number;
+  envioId: number | null;
+};
+
+type EnvioTransito = {
+  id: number;
+  tipo: "abastecimento" | "transferencia";
+  origem: string;
+  quantidade: number;
+  inicio: string;
+  fim: string;
+  dataEnvio: string;
+};
+
+const enviosTransitoSeed: EnvioTransito[] = [
+  { id: 1, tipo: "abastecimento", origem: "Identifica Brasil S.A.", quantidade: 240, inicio: "076210077200001", fim: "076210077200240", dataEnvio: "16/06/2025" },
+  { id: 2, tipo: "abastecimento", origem: "Brinco Sul Indústria", quantidade: 150, inicio: "10512345678901", fim: "10512345679050", dataEnvio: "17/06/2025" },
+  { id: 3, tipo: "transferencia", origem: "Prefeitura Municipal de Bagé", quantidade: 120, inicio: "076210077200241", fim: "076210077200360", dataEnvio: "18/06/2025" },
+];
+
 function ReceivingPage({
   role,
   regras,
   onSuccess,
+  boxes,
+  setBoxes,
+  envios,
+  setEnvios,
 }: {
   role: Role;
   regras: Record<string, PerfilRegras>;
   onSuccess: (message: string, quantity: number) => void;
+  boxes: CaixaConferencia[];
+  setBoxes: React.Dispatch<React.SetStateAction<CaixaConferencia[]>>;
+  envios: EnvioTransito[];
+  setEnvios: React.Dispatch<React.SetStateAction<EnvioTransito[]>>;
 }) {
   // Modularização pela matriz (RN-033/PERFIS §3.3): a tela valida a célula de Recebimento
   // (Abastecimento · lado Receber/DESTINO) do PERFIL do logado — BLOQUEIO → recebimento
@@ -5148,27 +5356,41 @@ function ReceivingPage({
   const leitorExigido = !recebimentoBloqueado && papel.exigeLeitor("Abastecimento", "destino");
   const [startCode, setStartCode] = useState("");
   const [endCode, setEndCode] = useState("");
-  const [boxes, setBoxes] = useState<
-    { id: number; start: string; end: string; quantity: number; envioId: number | null }[]
-  >([]);
+  // Leituras acumuladas (boxes) ELEVADAS ao PrototypeContext (fatia `conferenciaRecebimento`
+  // — persistida): chegam via props, sem useState local — F5 preserva a conferência em curso.
   const [error, setError] = useState("");
   const refStart = useRef<HTMLInputElement | null>(null);
   const refEnd = useRef<HTMLInputElement | null>(null);
   const totalQuantity = boxes.reduce((total, box) => total + box.quantity, 0);
+  // Modo por unidade: entradas com start === end são brincos lidos a unidade (qty 1) — contagem
+  // própria para o resumo da conferência (mistura caixas × unidades é legítima na mesma lista).
+  const unidadesNaConferencia = boxes.filter((b) => b.start === b.end).length;
+  const caixasNaConferencia = boxes.length - unidadesNaConferencia;
+  // Crédito na confirmação, semântica por forma: caixas creditam COMO HOJE (faixa inteira,
+  // inclusive as sem vínculo — o operador decide); unidades (start === end) só creditam COM
+  // vínculo (envioId !== null) — brinco órfão fica fora do crédito (ERR-057/RN-015). Num
+  // fluxo 100% por faixa o valor é idêntico ao totalQuantity — comportamento preservado.
+  const qtyCreditada = boxes.reduce(
+    (n, b) => (b.start === b.end ? (b.envioId !== null ? n + 1 : n) : n + b.quantity),
+    0,
+  );
 
   // Abas da tela: fluxo de leitura (Recebimento) × lista de pedidos pendentes — a lista que
   // vivia nos cards da direita vira seção de largura plena na segunda aba.
   const [aba, setAba] = useState<"recebimento" | "pendentes">("recebimento");
 
-  // Envios em trânsito para este titular — pedidos (fábrica/SEAPI) e transferências aguardando
-  // a confirmação por leitura (RN-014: ENVIADO → CONCLUIDO). Pode haver VÁRIOS simultâneos.
-  const [envios, setEnvios] = useState<
-    { id: number; tipo: "abastecimento" | "transferencia"; origem: string; quantidade: number; inicio: string; fim: string; dataEnvio: string }[]
-  >([
-    { id: 1, tipo: "abastecimento", origem: "Identifica Brasil S.A.", quantidade: 240, inicio: "076210077200001", fim: "076210077200240", dataEnvio: "16/06/2025" },
-    { id: 2, tipo: "abastecimento", origem: "Brinco Sul Indústria", quantidade: 150, inicio: "10512345678901", fim: "10512345679050", dataEnvio: "17/06/2025" },
-    { id: 3, tipo: "transferencia", origem: "Prefeitura Municipal de Bagé", quantidade: 120, inicio: "076210077200241", fim: "076210077200360", dataEnvio: "18/06/2025" },
-  ]);
+  // Forma de receber (decisão do operador): POR FAIXA (padrão — 2 códigos da caixa) × POR
+  // UNIDADE (brinco a brinco — RN-015/ADR-032: faixa fracionada não permite leitura por faixa,
+  // ERR-057; o modo unitário também resolve caixa com unidades de pedidos diferentes). As duas
+  // formas CONVIVEM na mesma conferência: caixas fechadas por faixa + restante fracionado a
+  // unidade acumulam na mesma lista — a troca só descarta a leitura em curso.
+  const [modoLeitura, setModoLeitura] = useState<"faixa" | "unidade">("faixa");
+  const [unitCode, setUnitCode] = useState("");
+  const refUnit = useRef<HTMLInputElement | null>(null);
+
+  // Envios em trânsito para este titular ELEVADOS ao PrototypeContext (fatia `enviosTransito`
+  // — persistida; seed em `enviosTransitoSeed`): chegam via props, sem useState local — F5
+  // preserva os envios ainda não confirmados. Pode haver VÁRIOS simultâneos.
 
   // Progresso por pedido — agregação do estado da página (sem campo novo no domínio):
   // brincos já lidos e vinculados a cada envio ÷ total esperado do envio. O vínculo acontece
@@ -5184,17 +5406,34 @@ function ReceivingPage({
   const pedidosEmConferencia = progressoEnvios.filter((p) => p.recebidos > 0);
 
   // Conferência: contra o envio SELECIONADO — ou o envio localizado automaticamente pela faixa lida.
+  // Modo unidade (param unidade): a quantidade esperada NÃO é divergência por si (o brinco entra
+  // um a um) — diverge quando as unidades já vinculadas ao envio EXCEDEM o esperado ou quando o
+  // brinco não contém em nenhum envio (órfã — sem crédito).
   function divergenciasDaCaixa(box: {
     start: string;
     end: string;
     quantity: number;
     envioId: number | null;
-  }): string[] {
+  }, unidade = false): string[] {
     const alvo = envios.find((e) => e.id === box.envioId);
     if (!alvo) {
       return [
-        "Sem vínculo com os envios em trânsito — verifique a qual envio esta caixa pertence antes de confirmar.",
+        unidade
+          ? "Brinco fora de qualquer envio em trânsito — unidade em divergência, não é creditada."
+          : "Sem vínculo com os envios em trânsito — verifique a qual envio esta caixa pertence antes de confirmar.",
       ];
+    }
+    if (unidade) {
+      const motivosUnidade: string[] = [];
+      const vinculadas = boxes
+        .filter((b) => b.envioId === alvo.id)
+        .reduce((n, b) => n + b.quantity, 0);
+      if (vinculadas > alvo.quantidade) {
+        motivosUnidade.push(
+          `Unidades já vinculadas a este envio (${vinculadas}) excedem a quantidade esperada (${alvo.quantidade})`,
+        );
+      }
+      return motivosUnidade;
     }
     const motivos: string[] = [];
     if (Number(box.start) < Number(alvo.inicio) || Number(box.end) > Number(alvo.fim)) {
@@ -5325,6 +5564,97 @@ function ReceivingPage({
     addBox(startCode, code);
   }
 
+  // ===== Modo POR UNIDADE (RN-015/ADR-032 — ERR-057) =====
+  // Um único código por leitura — brinco a brinco. Mesmo modelo HID da faixa: o leitor digita
+  // os dígitos e confirma com Enter. Valida prefixo/comprimento (RN-002/004) e duplicidade
+  // (o mesmo brinco não entra duas vezes — nem solto, nem dentro de caixa já lida). O campo
+  // start === end marca a entrada como unidade na lista de conferência.
+  function validarUnidade(code: string): string[] {
+    const erros: string[] = [];
+    const prefixoValido = code.length >= 3 && /^(105|076)/.test(code);
+    if (!prefixoValido) {
+      erros.push("Leia códigos iniciados por 105 (Nacional · SISBOV) ou 076 (Internacional).");
+      return erros;
+    }
+    const esperado = DIGITOS_POR_PREFIXO[code.slice(0, 3)];
+    if (code.length !== esperado) {
+      erros.push(
+        "Código incompleto — o padrão Internacional (076) tem 15 dígitos e o SISBOV (105) tem 14.",
+      );
+      return erros;
+    }
+    const n = Number(code);
+    const duplicado = boxes.find((b) => n >= Number(b.start) && n <= Number(b.end));
+    if (duplicado) {
+      erros.push(
+        duplicado.start === duplicado.end
+          ? "Brinco já lido na conferência — o mesmo brinco não pode entrar duas vezes."
+          : `Brinco já lido — integra a caixa ${formatarCodigoRecebimento(duplicado.start)} → ${formatarCodigoRecebimento(duplicado.end)} da conferência.`,
+      );
+    }
+    return erros;
+  }
+
+  function addUnit(valor = unitCode) {
+    const code = normalizeCode(valor);
+    const erros = validarUnidade(code);
+    if (erros.length > 0) {
+      setError(erros[0]);
+      // Retry de entrada, mesmo padrão do modo faixa: a leitura rejeitada NÃO fica presa no
+      // campo — limpa e o foco fica pronto para o leitor repetir (no modo leitor, "Simular
+      // leitura" substitui o valor sem precisar apagar).
+      setUnitCode("");
+      refUnit.current?.focus();
+      return false;
+    }
+    // vínculo por unidade: o envio cujo intervalo CONTÉM o número identifica o pedido de origem
+    const n = Number(code);
+    const envio = envios.find((env) => n >= Number(env.inicio) && n <= Number(env.fim)) ?? null;
+    // A unidade entra na MESMA lista de conferência como caixa de 1 (start = end = código):
+    // total, progresso por pedido e confirmação reutilizam a agregação existente sem fatia nova.
+    setBoxes((current) => [
+      ...current,
+      { id: Date.now(), start: code, end: code, quantity: 1, envioId: envio?.id ?? null },
+    ]);
+    setUnitCode("");
+    setError("");
+    refUnit.current?.focus();
+    return true;
+  }
+
+  // Simulação do modo unidade: o primeiro número ainda não lido do primeiro envio em trânsito —
+  // cada clique lê o brinco seguinte e o progresso do pedido sobe ao vivo.
+  function simularUnidade() {
+    const alvo = envios[0];
+    if (!alvo) {
+      setError("Nenhum envio em trânsito para simular a leitura.");
+      return;
+    }
+    for (let n = Number(alvo.inicio); n <= Number(alvo.fim); n++) {
+      const jaLido = boxes.some((b) => n >= Number(b.start) && n <= Number(b.end));
+      if (!jaLido) {
+        const code = String(n);
+        setUnitCode(code);
+        addUnit(code);
+        return;
+      }
+    }
+    setError(
+      `Todas as unidades do envio #${alvo.id} já foram lidas — confira ou leia de outro envio.`,
+    );
+  }
+
+  // Troca de forma de receber: a conferência acumulada é PRESERVADA (mistura caixas × unidades
+  // é legítima — ex.: caixas fechadas por faixa + restante fracionado brinco a brinco); só a
+  // leitura em curso é descartada (erro e código pela metade não sobrevivem à troca).
+  function trocarModo(modo: "faixa" | "unidade") {
+    setModoLeitura(modo);
+    setError("");
+    setStartCode("");
+    setEndCode("");
+    setUnitCode("");
+  }
+
   // Estado de bloqueio pela matriz (RN-033: lançamento ausente do acesso, não desabilitado) —
   // a SEAPI reabre editando a célula; o efeito é prospectivo, a tela muda na hora
   if (recebimentoBloqueado) {
@@ -5376,19 +5706,44 @@ function ReceivingPage({
               <Icon name="scan" size={26} />
             </div>
             <div>
-              <h2>Leia os dois códigos da caixa</h2>
+              <h2>
+                {modoLeitura === "faixa"
+                  ? "Leia os dois códigos da caixa"
+                  : "Leia o código do brinco — unidade a unidade"}
+              </h2>
               <p>
-                O leitor de código de barras opera como teclado (HID): digita os 15 dígitos e
-                confirma com Enter — o foco avança sozinho e a conferência fica pronta para a
-                próxima caixa.
+                {modoLeitura === "faixa"
+                  ? "O leitor de código de barras opera como teclado (HID): digita os 15 dígitos e confirma com Enter — o foco avança sozinho e a conferência fica pronta para a próxima caixa."
+                  : "Mesmo leitor HID, um código por vez: cada brinco lido entra na conferência e o pedido de origem é identificado pela faixa do envio em trânsito. É a forma exigida quando a faixa está fracionada (RN-015/ADR-032 — ERR-057)."}
               </p>
             </div>
           </div>
-          {leitorExigido && (startCode || endCode) && (
-            <div className="envio-status" style={{ margin: "10px 0 0" }}>
-              <Badge tone="green">Leitura recebida</Badge>
+          <div className="receb-modo-row">
+            <span className="receb-modo-label">Forma de receber</span>
+            <div className="segmented receb-modo-toggle">
+              <button
+                className={modoLeitura === "faixa" ? "selected" : ""}
+                onClick={() => trocarModo("faixa")}
+              >
+                Por faixa
+              </button>
+              <button
+                className={modoLeitura === "unidade" ? "selected" : ""}
+                onClick={() => trocarModo("unidade")}
+              >
+                Por unidade
+              </button>
             </div>
-          )}
+          </div>
+          {leitorExigido &&
+            ((modoLeitura === "faixa" && (startCode || endCode)) ||
+              (modoLeitura === "unidade" && unitCode)) && (
+              <div className="envio-status" style={{ margin: "10px 0 0" }}>
+                <Badge tone="green">Leitura recebida</Badge>
+              </div>
+            )}
+          {modoLeitura === "faixa" ? (
+            <>
           <div className="box-rule-note">
             <div>
               <Icon name="box" size={18} />
@@ -5457,6 +5812,56 @@ function ReceivingPage({
               </div>
             </label>
           </div>
+            </>
+          ) : (
+            <>
+              <div className="box-rule-note unit-rule-note">
+                <div>
+                  <Icon name="scan" size={18} />
+                  <strong>1 leitura</strong>
+                </div>
+                <span>equivale a</span>
+                <div>
+                  <Icon name="hash" size={18} />
+                  <strong>1 brinco</strong>
+                </div>
+                <span>vinculado pela</span>
+                <div>
+                  <Icon name="box" size={18} />
+                  <strong>faixa do envio</strong>
+                </div>
+              </div>
+              <div className="unit-barcode-reader">
+                <label className={`scan-input ${error ? "has-error" : ""}`}>
+                  <span>CÓDIGO DO BRINCO</span>
+                  <div>
+                    <Icon name="scan" />
+                    <input
+                      autoFocus
+                      ref={refUnit}
+                      inputMode="numeric"
+                      maxLength={15}
+                      readOnly={leitorExigido}
+                      value={unitCode}
+                      onChange={(event) => {
+                        const digits = normalizeCode(event.target.value).slice(0, 15);
+                        setUnitCode(digits);
+                        const esperado = DIGITOS_POR_PREFIXO[digits.slice(0, 3)];
+                        if (esperado && digits.length === esperado) {
+                          addUnit(digits);
+                        }
+                      }}
+                      onKeyDown={(event) => event.key === "Enter" && addUnit()}
+                      placeholder="Código do brinco (105 ou 076)"
+                    />
+                    <button onClick={simularUnidade}>
+                      {leitorExigido ? "Simular leitura" : "Simular"}
+                    </button>
+                  </div>
+                </label>
+              </div>
+            </>
+          )}
           {error && (
             <p className="dual-reader-error">
               <Icon name="alert" size={14} />
@@ -5465,26 +5870,42 @@ function ReceivingPage({
           )}
           <div className="add-box-action">
             <span>
-              O foco avança sozinho: leia o código inicial, depois o final — a caixa entra na
-              conferência e a leitura recomeça.
+              {modoLeitura === "faixa"
+                ? "O foco avança sozinho: leia o código inicial, depois o final — a caixa entra na conferência e a leitura recomeça."
+                : "Cada leitura adiciona um brinco à conferência e o progresso do pedido sobe na hora — ideal para o restante de caixa fracionada (leia brinco a brinco)."}
             </span>
             <button
               className="btn secondary"
-              disabled={!startCode || !endCode}
-              onClick={() => addBox()}
+              disabled={modoLeitura === "faixa" ? !startCode || !endCode : !unitCode}
+              onClick={() => (modoLeitura === "faixa" ? addBox() : addUnit())}
             >
-              <Icon name="plus" size={15} /> Adicionar caixa à conferência
+              <Icon name="plus" size={15} />{" "}
+              {modoLeitura === "faixa"
+                ? "Adicionar caixa à conferência"
+                : "Adicionar brinco à conferência"}
             </button>
           </div>
         </section>
         <section className="panel">
           <div className="panel-head">
             <div>
-              <h2>Caixas lidas</h2>
+              <h2>{unidadesNaConferencia > 0 ? "Leituras acumuladas" : "Caixas lidas"}</h2>
               <p>
                 {boxes.length
-                  ? `${boxes.length} ${boxes.length === 1 ? "caixa" : "caixas"} · ${totalQuantity} brincos no total`
-                  : "Aguardando a leitura dos dois códigos"}
+                  ? [
+                      caixasNaConferencia > 0
+                        ? `${caixasNaConferencia} ${caixasNaConferencia === 1 ? "caixa" : "caixas"}`
+                        : "",
+                      unidadesNaConferencia > 0
+                        ? `${unidadesNaConferencia} ${unidadesNaConferencia === 1 ? "brinco a unidade" : "brincos a unidade"}`
+                        : "",
+                      `${totalQuantity} brincos no total`,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : modoLeitura === "faixa"
+                    ? "Aguardando a leitura dos dois códigos"
+                    : "Aguardando a leitura do primeiro brinco"}
               </p>
             </div>
           </div>
@@ -5524,8 +5945,14 @@ function ReceivingPage({
               <div>
                 <Icon name="scan" size={27} />
               </div>
-              <strong>Nenhuma caixa adicionada</strong>
-              <span>Leia o código inicial e o código final da primeira caixa.</span>
+              <strong>
+                {modoLeitura === "faixa" ? "Nenhuma caixa adicionada" : "Nenhum brinco adicionado"}
+              </strong>
+              <span>
+                {modoLeitura === "faixa"
+                  ? "Leia o código inicial e o código final da primeira caixa."
+                  : "Leia o código do primeiro brinco — a unidade entra na conferência com o pedido vinculado."}
+              </span>
             </div>
           ) : (
             <div className="table-wrap">
@@ -5542,14 +5969,33 @@ function ReceivingPage({
                   </tr>
                 </thead>
                 <tbody>
-                  {boxes.map((box, index) => (
+                  {boxes.map((box, index) => {
+                    const unidade = box.start === box.end;
+                    return (
                     <tr key={box.id}>
                       <td>
-                        <strong>Caixa {String(index + 1).padStart(2, "0")}</strong>
-                        <small className="two-code-label">2 códigos · 1 faixa</small>
+                        {unidade ? (
+                          <>
+                            <strong>Brinco {String(index + 1).padStart(2, "0")}</strong>
+                            <small className="two-code-label">leitura unitária · 1 brinco</small>
+                          </>
+                        ) : (
+                          <>
+                            <strong>Caixa {String(index + 1).padStart(2, "0")}</strong>
+                            <small className="two-code-label">2 códigos · 1 faixa</small>
+                          </>
+                        )}
                       </td>
-                      <td className="tag-number">{formatarCodigoRecebimento(box.start)}</td>
-                      <td className="tag-number">{formatarCodigoRecebimento(box.end)}</td>
+                      {unidade ? (
+                        <td colSpan={2} className="tag-number">
+                          {formatarCodigoRecebimento(box.start)}
+                        </td>
+                      ) : (
+                        <>
+                          <td className="tag-number">{formatarCodigoRecebimento(box.start)}</td>
+                          <td className="tag-number">{formatarCodigoRecebimento(box.end)}</td>
+                        </>
+                      )}
                       <td>
                         <strong>{box.quantity}</strong>
                       </td>
@@ -5571,13 +6017,15 @@ function ReceivingPage({
                       </td>
                       <td>
                         {(() => {
-                          const divs = divergenciasDaCaixa(box);
+                          const divs = divergenciasDaCaixa(box, unidade);
                           return (
                             <span
                               title={
                                 divs.length > 0
                                   ? divs.join(" · ")
-                                  : "Bate com o envio — faixa e quantidade dentro do combinado."
+                                  : unidade
+                                    ? "Bate com o envio — brinco dentro da faixa esperada."
+                                    : "Bate com o envio — faixa e quantidade dentro do combinado."
                               }
                             >
                               <Badge tone={divs.length > 0 ? "red" : "green"}>
@@ -5598,15 +6046,18 @@ function ReceivingPage({
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
           <div className="confirm-bar">
             <span>
-              <Icon name="alert" /> Ao confirmar, os brincos das caixas lidas serão creditados no
-              seu estoque e os envios correspondentes serão concluídos.
+              <Icon name="alert" />{" "}
+              {unidadesNaConferencia > 0
+                ? "Ao confirmar, os brincos das leituras acumuladas (caixas por faixa e brincos a unidade) serão creditados no seu estoque e os envios correspondentes serão concluídos — brincos sem vínculo ficam de fora do crédito."
+                : "Ao confirmar, os brincos das caixas lidas serão creditados no seu estoque e os envios correspondentes serão concluídos."}
             </span>
             <button
               className="btn primary"
@@ -5621,7 +6072,7 @@ function ReceivingPage({
                         concluidos.length === 1 ? "envio concluído" : "envios concluídos"
                       }.`
                     : "Brincos recebidos — estoque creditado.",
-                  totalQuantity,
+                  qtyCreditada,
                 );
                 setEnvios((current) => current.filter((e) => !concluidos.includes(e.id)));
                 setBoxes([]);
@@ -8434,6 +8885,61 @@ function AdesaoTransicaoPage({
 }
 
 
+// ─────────────────────────────────────────────────────────────────────────────
+// IMPACTO DA MUDANÇA — preview ao vivo no editor de célula (candidato (i) da análise
+// support/MATRIZ-IMPLICACOES-CRUZADAS.md §8 — "aviso no editor", aqui ANTES de salvar).
+// Helpers PURAMENTE DERIVADOS: o avaliador de verdade segue sendo avaliarCoerenciaMatriz
+// (dominio.ts — reUSADO, intocado); a interseção abaixo só ESPELHA a mecânica de
+// candidatosDestino (mesma regra RN-033) para listar os pares que nascem/morrem entre
+// dois estados da matriz — sem fonte paralela de verdade.
+// ─────────────────────────────────────────────────────────────────────────────
+
+type ImpactoMudanca = {
+  escopoVazio: boolean;
+  rascunhoIgual: boolean;
+  novas: ReturnType<typeof avaliarCoerenciaMatriz>;
+  resolvidas: ReturnType<typeof avaliarCoerenciaMatriz>;
+  superficies: string[];
+};
+
+// Identidade estável de uma incoerência para o diff antes × depois — o motor é puro
+// (mesmo estado, mesma lista), então classe + movimento + título determinam o achado
+function chaveIncoerencia(inc: { classe: string; movimento: string; titulo: string }): string {
+  return `${inc.classe}|${inc.movimento}|${inc.titulo}`;
+}
+
+// Pares vivos (interseção RN-033) de um movimento — mesma mecânica da candidatosDestino
+// (dominio.ts): alvos do ESCOPO da origem × DESTINO de cada candidato (LIVRE aceita;
+// BLOQUEIO nega; ESCOPO só com o remetente nos alvos). Fábrica nunca é contraparte (CR-013);
+// o próprio perfil entra só quando o escopo o declara (titular↔titular — RN-030). Perda e
+// Animal Identificado não passam aqui: sem contraparte por construção (mesmo recorte do
+// motor — PERFIS §3.5/3.6).
+function paresVivosDoMovimento(
+  regras: Record<string, PerfilRegras>,
+  movimento: string,
+): string[] {
+  const perfis = Object.keys(regras);
+  const pares: string[] = [];
+  for (const p of perfis) {
+    const origem = regras[p]?.[movimento]?.origem;
+    const tipo = origem?.tipo ?? "LIVRE";
+    if (tipo === "BLOQUEIO") continue;
+    const alvosEscopo = tipo === "ESCOPO" ? (origem?.alvos ?? []) : null;
+    for (const c of perfis) {
+      if (c === "FABRICA") continue;
+      if (c === p) {
+        if (!alvosEscopo || !alvosEscopo.includes(p)) continue;
+      } else if (alvosEscopo && !alvosEscopo.includes(c)) continue;
+      const destino = regras[c]?.[movimento]?.destino;
+      const tipoDestino = destino?.tipo ?? "LIVRE";
+      if (tipoDestino === "BLOQUEIO") continue;
+      if (tipoDestino === "ESCOPO" && !(destino?.alvos ?? []).includes(p)) continue;
+      pares.push(`${p}→${c}`);
+    }
+  }
+  return pares;
+}
+
 // RN-013 (ADR-038): painel de acompanhamento da adoção — censo, progresso e trilha de transição
 function ProfilesPanel({
   notify,
@@ -8542,19 +9048,23 @@ function ProfilesPanel({
     });
     setEditor({ movement, side });
   }
+  // A RegraFluxo que o rascunho atual produz — fonte única do Salvar E do preview de impacto
+  // (o preview tem que calcular sobre EXATAMENTE o que o Salvar gravaria)
+  function regraDoDraft(): RegraFluxo {
+    const aprov = draft.exigeAprovacao ? { aprovador: draft.aprovador } : null;
+    return draft.alvosTipo === "BLOQUEIO"
+      ? { tipo: "BLOQUEIO" }
+      : draft.alvosTipo === "ESCOPO"
+        ? { tipo: "ESCOPO", alvos: [...draft.alvos], aprovacao: aprov, exigeLeitor: draft.exigeLeitor }
+        : { tipo: "LIVRE", aprovacao: aprov, exigeLeitor: draft.exigeLeitor };
+  }
   function salvarEditor() {
     if (!editor) return;
     if (draft.alvosTipo === "ESCOPO" && draft.alvos.length === 0) {
       notify("Selecione ao menos um ator para o escopo — ou use Livre/Bloqueado.");
       return;
     }
-    const aprov = draft.exigeAprovacao ? { aprovador: draft.aprovador } : null;
-    const nova: RegraFluxo =
-      draft.alvosTipo === "BLOQUEIO"
-        ? { tipo: "BLOQUEIO" }
-        : draft.alvosTipo === "ESCOPO"
-          ? { tipo: "ESCOPO", alvos: [...draft.alvos], aprovacao: aprov, exigeLeitor: draft.exigeLeitor }
-          : { tipo: "LIVRE", aprovacao: aprov, exigeLeitor: draft.exigeLeitor };
+    const nova = regraDoDraft();
     const anterior = rules[selected][editor.movement][editor.side];
     if (JSON.stringify(anterior) !== JSON.stringify(nova)) {
       // RN-029: rastro imutável de toda alteração de restrição — usuário, quando, célula, anterior → nova
@@ -8582,6 +9092,172 @@ function ProfilesPanel({
     setEditor(null);
     notify("Restrição atualizada — efeito prospectivo: lançamentos já registrados não são revalidados.");
   }
+  // ── IMPACTO DA MUDANÇA — preview ao vivo (candidato (i) de MATRIZ-IMPLICACOES-CRUZADAS §8):
+  // aplica o rascunho atual sobre a matriz VIGENTE sem salvar → diff do motor de coerência
+  // (incoerências NOVAS × RESOLVIDAS) + superfícies derivadas das telas/fluxos (RN-033,
+  // RN-014, RN-023). Recalcula a cada mudança no rascunho (o estado `draft` dispara o render);
+  // o preview não salva nada e não gera rastro RN-029 — o rastro continua registrado só no
+  // Salvar, para a célula efetivamente gravada.
+  const impacto: ImpactoMudanca | null = (() => {
+    if (!editor) return null;
+    const regraAntes = rules[selected][editor.movement][editor.side];
+    const regraNova = regraDoDraft();
+    const rascunhoIgual = JSON.stringify(regraAntes) === JSON.stringify(regraNova);
+    if (draft.alvosTipo === "ESCOPO" && draft.alvos.length === 0) {
+      return { escopoVazio: true, rascunhoIgual, novas: [], resolvidas: [], superficies: [] };
+    }
+    const regrasDraft: Record<string, PerfilRegras> = {
+      ...rules,
+      [selected]: {
+        ...rules[selected],
+        [editor.movement]: { ...rules[selected][editor.movement], [editor.side]: regraNova },
+      },
+    };
+    // Diff de coerência: motor rodado sobre a matriz atual × sobre o draft (mesma função
+    // do painel "Coerência da matriz" — nada de segunda opinião)
+    const antes = avaliarCoerenciaMatriz(rules);
+    const depois = avaliarCoerenciaMatriz(regrasDraft);
+    const chavesAntes = new Set(antes.map(chaveIncoerencia));
+    const chavesDepois = new Set(depois.map(chaveIncoerencia));
+    const novas = depois.filter((i) => !chavesAntes.has(chaveIncoerencia(i)));
+    const resolvidas = antes.filter((i) => !chavesDepois.has(chaveIncoerencia(i)));
+    // Superfícies derivadas — papéis vêm do catálogo (TIPOS_ATOR); perfis customizados sem
+    // papel usam o rótulo do perfil e não geram superfícies de papel
+    const papel = TIPOS_ATOR.find((t) => t.perfil === selected);
+    const nomeSuperficie = papel ? papel.label : labelDe(selected);
+    const sup: string[] = [];
+    if (editor.side === "origem" && papel?.id !== "fabrica") {
+      // Card na Enviar Brincos — mesmo recorte da tela (Animal Identificado não é declarado
+      // nela); a fábrica não recebe a tela (ENVIO_FABRICA fora da matriz — CR-013)
+      const visiveis = (rs: Record<string, PerfilRegras>) =>
+        movimentosEnvioDoPerfil(selected, rs).filter((m) => m !== "Animal Identificado");
+      const antesVisivel = visiveis(rules).includes(editor.movement);
+      const depoisVisivel = visiveis(regrasDraft).includes(editor.movement);
+      if (antesVisivel && !depoisVisivel)
+        sup.push(
+          `Enviar Brincos · ${nomeSuperficie}: o card "${editor.movement}" some da declaração — o movimento sai do acesso (ausente, não desabilitado — RN-033).`,
+        );
+      if (!antesVisivel && depoisVisivel)
+        sup.push(
+          `Enviar Brincos · ${nomeSuperficie}: o card "${editor.movement}" volta a aparecer na declaração (RN-033).`,
+        );
+    }
+    if (papel) {
+      // Opção "Envio" do "Novo lançamento" na tela de Lançamentos (Recebimento é guarda de
+      // papel, não de célula — não muda com a edição)
+      const antesEnvio = podeEnviarPapel(papel.id, rules);
+      const depoisEnvio = podeEnviarPapel(papel.id, regrasDraft);
+      if (antesEnvio && !depoisEnvio)
+        sup.push(
+          `Lançamentos · ${papel.label}: a opção "Envio" some do botão "Novo lançamento" — sem nenhum Enviar vivo, o papel perde a declaração (RN-033).`,
+        );
+      if (!antesEnvio && depoisEnvio)
+        sup.push(
+          `Lançamentos · ${papel.label}: a opção "Envio" volta ao botão "Novo lançamento" (RN-033).`,
+        );
+    }
+    if (regraAntes.tipo !== "BLOQUEIO" && regraNova.tipo !== "BLOQUEIO") {
+      // Fila de aprovações (RN-023) — pendência nasce/para de nascer/muda o decididor
+      const aprovAntes = regraAntes.aprovacao ?? null;
+      const aprovDepois = regraNova.aprovacao ?? null;
+      const quemAprova = (a: { aprovador: "SEAPI" | "DESTINO" }) =>
+        a.aprovador === "DESTINO" ? "o próprio destinatário do lançamento" : "a SEAPI";
+      if (!aprovAntes && aprovDepois)
+        sup.push(
+          `Pendências · ${nomeSuperficie}: os lançamentos de ${editor.movement} passam a nascer na fila de aprovações — decisão de ${quemAprova(aprovDepois)}, com brinco reservado até a decisão (RN-023).`,
+        );
+      if (aprovAntes && !aprovDepois)
+        sup.push(
+          `Pendências · ${nomeSuperficie}: a fila de aprovações para de nascer para ${editor.movement} — o lançamento volta a executar direto (RN-023).`,
+        );
+      if (aprovAntes && aprovDepois && aprovAntes.aprovador !== aprovDepois.aprovador)
+        sup.push(
+          `Pendências · ${nomeSuperficie}: o decididor das pendências de ${editor.movement} muda para ${quemAprova(aprovDepois)} (RN-023).`,
+        );
+      // Flag de leitor — a tela afetada entra/sai em modo leitor (CR-033 envio · CR-031 recebimento)
+      const leitorAntes = regraAntes.exigeLeitor ?? false;
+      const leitorDepois = regraNova.exigeLeitor ?? false;
+      if (leitorAntes !== leitorDepois) {
+        const tela =
+          editor.side === "origem"
+            ? `a declaração de envio (${editor.movement})`
+            : `o recebimento (${editor.movement})`;
+        const rn = editor.side === "origem" ? "RN-012/CR-033" : "RN-012/CR-031";
+        const redundante = editor.movement === "Venda" && editor.side === "origem";
+        sup.push(
+          leitorDepois
+            ? `Leitor · ${nomeSuperficie}: ${tela} passa a exigir leitor — entrada manual desabilitada na tela (${redundante ? "redundante — a venda já exige leitura individual, RN-009/RN-012" : rn}).`
+            : `Leitor · ${nomeSuperficie}: ${tela} deixa de exigir leitor — a tela volta ao fluxo manual (${rn}).`,
+        );
+      }
+    }
+    if (editor.movement === "Venda") {
+      // Compradores da venda — select derivado da matriz (mesma consulta da tela — RN-033/CR-026)
+      const vendaAntes = consultaVendaDaLoja(rules, profiles);
+      const vendaDepois = consultaVendaDaLoja(regrasDraft, profiles);
+      if (vendaAntes.bloqueada !== vendaDepois.bloqueada)
+        sup.push(
+          vendaDepois.bloqueada
+            ? `Venda · papel Loja: a venda fica desabilitada — nenhum comprador elegível pela interseção (RN-033).`
+            : `Venda · papel Loja: a venda volta a ficar habilitada (RN-033).`,
+        );
+      const saem = vendaAntes.compradores.filter(
+        (c) => !vendaDepois.compradores.some((d) => d.code === c.code),
+      );
+      const entram = vendaDepois.compradores.filter(
+        (c) => !vendaAntes.compradores.some((d) => d.code === c.code),
+      );
+      if (saem.length > 0)
+        sup.push(
+          `Venda · papel Loja: ${saem.map((c) => c.label).join(", ")} ${saem.length === 1 ? "sai" : "saem"} do select de tipo de comprador (RN-033/CR-026).`,
+        );
+      if (entram.length > 0)
+        sup.push(
+          `Venda · papel Loja: ${entram.map((c) => c.label).join(", ")} ${entram.length === 1 ? "entra" : "entram"} no select de tipo de comprador (RN-033/CR-026).`,
+        );
+    }
+    if (editor.movement === "Abastecimento" && editor.side === "destino") {
+      // Pedidos ao estoque central (RN-014) — Receber · Abastecimento sustenta o término
+      const bloqueadoAntes = regraAntes.tipo === "BLOQUEIO";
+      const bloqueadoDepois = regraNova.tipo === "BLOQUEIO";
+      if (bloqueadoDepois && !bloqueadoAntes) {
+        sup.push(
+          `Pedidos · ${nomeSuperficie}: pedidos ao estoque central ficam sem término — presos em ENVIADO (RN-014); envio direto da fábrica sem confirmação (RN-017); adoção comprometida (RN-013/032).`,
+        );
+        sup.push(
+          `Recebimento · ${nomeSuperficie}: o recebimento fica indisponível — ausente do acesso, não desabilitado (RN-033/CR-031).`,
+        );
+      }
+      if (!bloqueadoDepois && bloqueadoAntes) {
+        sup.push(
+          `Recebimento · ${nomeSuperficie}: o recebimento volta a ficar disponível — pedidos RN-014 voltam a ter término e o envio direto (RN-017) volta a ser confirmável.`,
+        );
+      }
+    }
+    // Pares da interseção que nascem/morrem com a mudança (RN-033) — Perda e Animal
+    // Identificado não passam (sem contraparte por construção — mesmo recorte do motor)
+    if (editor.movement !== "Perda" && editor.movement !== "Animal Identificado") {
+      const paresAntes = paresVivosDoMovimento(rules, editor.movement);
+      const paresDepois = paresVivosDoMovimento(regrasDraft, editor.movement);
+      for (const par of paresAntes) {
+        if (!paresDepois.includes(par)) {
+          const [remetente, destino] = par.split("→");
+          sup.push(
+            `Par ${labelDe(remetente)} → ${labelDe(destino)} deixa de executar em ${editor.movement} — sai da interseção dos dois lados (RN-033).`,
+          );
+        }
+      }
+      for (const par of paresDepois) {
+        if (!paresAntes.includes(par)) {
+          const [remetente, destino] = par.split("→");
+          sup.push(
+            `Par ${labelDe(remetente)} → ${labelDe(destino)} volta a executar em ${editor.movement} — reentra na interseção dos dois lados (RN-033).`,
+          );
+        }
+      }
+    }
+    return { escopoVazio: false, rascunhoIgual, novas, resolvidas, superficies: sup };
+  })();
   const selectedProfile = profiles.find((p) => p.code === selected)!;
   return (
     <div className="enable-layout">
@@ -8981,6 +9657,137 @@ function ProfilesPanel({
               exceção é o Bloqueado, que recusa sempre. O lançamento aprovado executa com efeito
               prospectivo: lançamentos já registrados não são revalidados.
             </p>
+            {/* IMPACTO DA MUDANÇA — preview ao vivo (candidato (i) — MATRIZ-IMPLICACOES-CRUZADAS
+                §8): o que a mudança pendente cria (I1/I2/I3 novas) e conserta (resolvidas) +
+                superfícies derivadas afetadas nos pares. Recalcula a cada ajuste do rascunho,
+                antes de salvar; o preview não gera rastro RN-029. */}
+            {impacto && (
+              <div style={{ borderTop: "1px solid #e3e8ee", paddingTop: 12, display: "grid", gap: 8 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <Icon name="alert" size={16} />
+                  <strong style={{ fontSize: 12, letterSpacing: "0.04em", textTransform: "uppercase" }}>
+                    Impacto da mudança
+                  </strong>
+                  <Badge tone="blue">preview ao vivo — nada salvo ainda</Badge>
+                </div>
+                {impacto.escopoVazio ? (
+                  <div className="audit-note">
+                    <Icon name="alert" />
+                    <span>
+                      Selecione ao menos um ator no escopo — o preview calcula sobre o rascunho que
+                      será salvo, e a restrição só salva com o escopo preenchido.
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    {impacto.novas.length > 0 && (
+                      <div
+                        style={{
+                          border: "1px solid #f2c4c4",
+                          background: "#fdf4f4",
+                          borderRadius: 10,
+                          padding: "10px 12px",
+                          display: "grid",
+                          gap: 6,
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <Badge tone="red">Novas</Badge>
+                          <strong style={{ fontSize: 13 }}>Incoerências que esta mudança cria</strong>
+                        </div>
+                        {impacto.novas.map((inc, i) => (
+                          <span key={`nova-${i}`} style={{ fontSize: 12.5, lineHeight: 1.5 }}>
+                            <strong>{inc.titulo}.</strong>{" "}
+                            <span style={{ color: "#7a5252" }}>{inc.motivo}</span>
+                            <span style={{ display: "block", color: "#5a6b7b", fontSize: 11.5 }}>
+                              {inc.celulas
+                                .map(
+                                  (c) =>
+                                    `${labelDe(c.perfil)} · ${inc.movimento} · ${c.lado === "origem" ? "Enviar" : "Receber"}`,
+                                )
+                                .join("  ×  ")}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {impacto.resolvidas.length > 0 && (
+                      <div
+                        style={{
+                          border: "1px solid #c9e2c6",
+                          background: "#f3faf2",
+                          borderRadius: 10,
+                          padding: "10px 12px",
+                          display: "grid",
+                          gap: 6,
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <Badge tone="green">Resolvidas</Badge>
+                          <strong style={{ fontSize: 13 }}>
+                            Incoerências que esta mudança conserta
+                          </strong>
+                        </div>
+                        {impacto.resolvidas.map((inc, i) => (
+                          <span key={`resolvida-${i}`} style={{ fontSize: 12.5, lineHeight: 1.5 }}>
+                            <strong>{inc.titulo}.</strong>
+                            <span style={{ display: "block", color: "#5a6b7b", fontSize: 11.5 }}>
+                              {inc.celulas
+                                .map(
+                                  (c) =>
+                                    `${labelDe(c.perfil)} · ${inc.movimento} · ${c.lado === "origem" ? "Enviar" : "Receber"}`,
+                                )
+                                .join("  ×  ")}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {impacto.superficies.length > 0 && (
+                      <div
+                        style={{
+                          border: "1px solid #dbe6ef",
+                          background: "#f6f9fc",
+                          borderRadius: 10,
+                          padding: "10px 12px",
+                          display: "grid",
+                          gap: 6,
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <Badge tone="blue">Superfícies</Badge>
+                          <strong style={{ fontSize: 13 }}>Telas e fluxos afetados nos pares</strong>
+                        </div>
+                        <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }}>
+                          {impacto.superficies.map((s, i) => (
+                            <li key={`sup-${i}`} style={{ fontSize: 12.5, lineHeight: 1.5 }}>
+                              {s}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {impacto.novas.length === 0 &&
+                      impacto.resolvidas.length === 0 &&
+                      impacto.superficies.length === 0 && (
+                        <div className="audit-note">
+                          <Icon name="check" />
+                          <span>
+                            {impacto.rascunhoIgual
+                              ? "O rascunho está igual à célula atual — ajuste a restrição para ver o impacto ao vivo."
+                              : "Nenhum impacto cruzado além da célula editada — nenhuma interseção, fila ou superfície derivada muda."}
+                          </span>
+                        </div>
+                      )}
+                  </>
+                )}
+                <span style={{ fontSize: 11.5, color: "#5a6b7b" }}>
+                  Preview calculado sobre o rascunho atual (antes de salvar) — não gera rastro; o
+                  registro RN-029 continua sendo gravado só no Salvar, para a célula efetivamente
+                  alterada.
+                </span>
+              </div>
+            )}
           </div>
           <div className="modal-actions">
             <button className="btn secondary" onClick={() => setEditor(null)}>
@@ -9504,7 +10311,7 @@ function NumeracaoFabricaPage({
   const aguardando = numSolicitacoes.filter((s) => s.status === "AGUARDANDO");
   // Fonte única: estado elevado `faixas` (setFaixas — persistido e hidratado), não a const
   // do módulo — faixas geradas nesta sessão aparecem e faixas já distribuídas somem do select.
-  const { faixas, setFaixas, producaoFabrica, setProducaoFabrica } = useOutletContext<PrototypeContext>();
+  const { faixas, setFaixas } = useOutletContext<PrototypeContext>();
   const faixasDisponiveis = (tipo: string) =>
     faixas.filter(
       (r) =>
@@ -9567,9 +10374,10 @@ function NumeracaoFabricaPage({
     // Escrita única da concessão (ADR-030/RN-003 — CR-018): (1) ciclo de vida da faixa via
     // estado elevado setFaixas — a faixa vira "Distribuída" com destino à fábrica (saída do
     // estoque central — disponivelFaixa cai pela custódia); (2) entrada na custódia da
-    // fábrica (faixaPieces, titular = fábrica); (3) entrada no estoque de numeração
-    // concedida da fábrica (producaoFabrica — persistido; consumido APENAS pela produção,
-    // que converte concedida em prontos — o envio consome prontos: ADR-030/CR-018).
+    // fábrica (faixaPieces, titular = fábrica). A faixa concedida É o crédito da produção
+    // (produção por faixa, redesign 04/12/2026): a fábrica produz por SEGMENTO dela
+    // (saldo restante = qty − Σ segmentos — saldoRestanteFaixa) — não há mais escalar de
+    // numeração concedida a creditar aqui. O envio consome prontos (ADR-030/CR-018).
     if (modoFaixa === "existente") {
       setFaixas((prev) =>
         prev.map((x) =>
@@ -9608,10 +10416,6 @@ function NumeracaoFabricaPage({
           : x,
       ),
     );
-    setProducaoFabrica((p) => ({
-      ...p,
-      numeracaoConcedida: p.numeracaoConcedida + qtyConcedida,
-    }));
     notify(
       `Numeração concedida — origem do brinco: ${origem === "PNIB" ? "PNIB" : "Interna (pool interno)"}. ${aprovando.vinculada} recebe ${qtyConcedida.toLocaleString("pt-BR")} brincos no estoque de numeração concedida e pode produzir e imprimir.`,
     );
@@ -14664,17 +15468,13 @@ function NumeracoesSolicitadasPage({
   notify,
   numSolicitacoes,
   setNumSolicitacoes,
-  producaoFabrica,
-  setProducaoFabrica,
+  segmentosProduzidos,
   pedidosFabrica,
 }: {
   notify: (m: string) => void;
   numSolicitacoes: NumSolicitacao[];
   setNumSolicitacoes: React.Dispatch<React.SetStateAction<NumSolicitacao[]>>;
-  producaoFabrica: { pronto: number; produzidoSemNum: number; numeracaoConcedida: number };
-  setProducaoFabrica: React.Dispatch<
-    React.SetStateAction<{ pronto: number; produzidoSemNum: number; numeracaoConcedida: number }>
-  >;
+  segmentosProduzidos: SegmentoProduzido[];
   pedidosFabrica: PedidoFabrica[];
 }) {
   function cancelarSolicitacao(id: number) {
@@ -14762,7 +15562,8 @@ function NumeracoesSolicitadasPage({
           <div>
             <h2>Solicitações de numeração</h2>
             <p>
-              Estoque interno atual: {producaoFabrica.pronto.toLocaleString("pt-BR")} brincos prontos para
+              Estoque interno atual:{" "}
+              {prontoTotalSegmentos(segmentosProduzidos).toLocaleString("pt-BR")} brincos prontos para
               envio
             </p>
           </div>
@@ -15471,32 +16272,42 @@ function situacaoFabricaBadge(s: PedidoFabrica["situacao"]) {
 
 // Tela "Meu estoque" da fábrica (ADR-030 — estoque do DOMÍNIO da fábrica, distinto do
 // estoque de brincos individuais dos estocadores — StockPage intocada): (1) brincos
-// prontos — contadores de produção (producaoFabrica, escalares, só leitura); (2) numeração
-// concedida — faixas do estado único com concessão à fábrica (situacao "Distribuída" +
-// destino = titular da fábrica — mesmo recorte escrito pela concessão na
-// NumeracaoFabricaPage) e o saldo disponível para produzir (producaoFabrica.numeracaoConcedida,
-// consumido APENAS pela produção). Read-only: concessão é ato da SEAPI — nada é editado aqui.
+// prontos — os SEGMENTOS produzidos por faixa concedida (produção por faixa, redesign
+// 04/12/2026: cada produção cria um segmento ini–fim com os números concretos; total
+// derivado da soma — não há escalar); (2) numeração concedida — faixas do estado único
+// com concessão à fábrica (situacao "Distribuída" + destino = titular da fábrica — mesmo
+// recorte escrito pela concessão na NumeracaoFabricaPage) com o SALDO RESTANTE por faixa
+// (qty − Σ segmentos produzidos dela). Read-only: concessão é ato da SEAPI — nada é
+// editado aqui; produção acontece pela Fila de pedidos (FactoryPage).
 function FabricaEstoquePage({
   role,
   faixas,
-  producaoFabrica,
+  segmentosProduzidos,
 }: {
   role: Role;
   faixas: typeof numberingRanges;
-  producaoFabrica: { pronto: number; produzidoSemNum: number; numeracaoConcedida: number };
+  segmentosProduzidos: SegmentoProduzido[];
 }) {
   const fabrica = titularPorRole.fabrica;
-  // Faixas concedidas à fábrica — recorte canônico da concessão (destino = titular da
-  // fábrica). Ordenadas pela data de criação desc (mesma chave da listagem da Gestão de
-  // Numeração — chaveDataCadastro normaliza dd/MM/aaaa e ISO).
-  const faixasDaFabrica = faixas
-    .filter((r) => r.situacao === "Distribuída" && r.destino === fabrica)
-    .sort((a, b) => {
-      const ka = chaveDataCadastro(a.dataCadastro);
-      const kb = chaveDataCadastro(b.dataCadastro);
-      if (ka !== kb) return kb < ka ? -1 : kb > ka ? 1 : 0;
-      return 0;
-    });
+  // Faixas concedidas à fábrica — recorte canônico (helper compartilhado com a produção)
+  const faixasDaFabrica = faixasConcedidasDaFabrica(faixas, fabrica);
+  // Prontos agrupados pela faixa de origem (ordem da listagem de concedidas; segmentos
+  // por ini dentro do grupo) — a tabela de prontos mostra faixa de origem + segmento
+  const gruposProntos = faixasDaFabrica
+    .map((faixa) => ({
+      faixa,
+      segs: segmentosProduzidos
+        .filter((s) => s.faixaStart === faixa.start)
+        .sort((a, b) => (a.ini < b.ini ? -1 : a.ini > b.ini ? 1 : 0)),
+    }))
+    .filter((g) => g.segs.length > 0);
+  // Prontos totais = soma dos segmentos (derivação — fonte única; sem escalar de produção)
+  const prontoTotal = prontoTotalSegmentos(segmentosProduzidos);
+  // Saldo restante de produção — soma dos saldos por faixa concedida
+  const saldoTotalProducao = faixasDaFabrica.reduce(
+    (t, f) => t + saldoRestanteFaixa(f, segmentosProduzidos),
+    0,
+  );
   return (
     <div className="page-container">
       <section className="header">
@@ -15521,13 +16332,14 @@ function FabricaEstoquePage({
           <div>
             <h2>Brincos prontos</h2>
             <p>
-              Produção concluída — produzir converte numeração concedida em prontos, e o envio
-              consome prontos (ADR-030/CR-018)
+              Produção por faixa — produzir consome o saldo restante de uma faixa concedida e
+              cria um segmento pronto com os números concretos; o envio consome prontos
+              (ADR-030/CR-018)
             </p>
           </div>
-          <Badge tone={producaoFabrica.pronto > 0 ? "green" : "yellow"}>
-            {producaoFabrica.pronto > 0
-              ? `${producaoFabrica.pronto.toLocaleString("pt-BR")} disponíveis para envio`
+          <Badge tone={prontoTotal > 0 ? "green" : "yellow"}>
+            {prontoTotal > 0
+              ? `${prontoTotal.toLocaleString("pt-BR")} disponíveis para envio`
               : "sem brincos prontos"}
           </Badge>
         </div>
@@ -15538,25 +16350,77 @@ function FabricaEstoquePage({
             </div>
             <div>
               <span>Prontos para envio</span>
-              <strong>{producaoFabrica.pronto.toLocaleString("pt-BR")}</strong>
-              <small>brincos produzidos e numerados</small>
-            </div>
-          </article>
-          <article className="stat">
-            <div className="stat-icon yellow">
-              <Icon name="history" />
-            </div>
-            <div>
-              <span>Produzido sem numeração</span>
-              <strong>{producaoFabrica.produzidoSemNum.toLocaleString("pt-BR")}</strong>
-              <small>brincos (irregular — exige regularização)</small>
+              <strong>{prontoTotal.toLocaleString("pt-BR")}</strong>
+              <small>brincos produzidos e numerados (Σ dos segmentos)</small>
             </div>
           </article>
         </div>
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Faixa de origem</th>
+                <th>Segmento pronto</th>
+                <th>Tipo</th>
+                <th>Brincos</th>
+                <th>Produção</th>
+              </tr>
+            </thead>
+            <tbody>
+              {gruposProntos.length === 0 ? (
+                <tr>
+                  <td colSpan={5}>
+                    <span className="aging-note" style={{ display: "block", padding: "12px 16px" }}>
+                      Nenhum segmento produzido ainda — a fábrica já tem numeração concedida (
+                      {saldoTotalProducao.toLocaleString("pt-BR")} brincos de saldo para produzir,
+                      na lista abaixo): registre produção pela Fila de pedidos e o segmento
+                      criado aparece aqui, com o intervalo concreto da faixa de origem.
+                    </span>
+                  </td>
+                </tr>
+              ) : (
+                gruposProntos.map(({ faixa, segs }) =>
+                  segs.map((s, i) => (
+                    <tr key={s.id}>
+                      {i === 0 && (
+                        <td className="range-cell" rowSpan={segs.length}>
+                          <strong>
+                            <TagNumeroBrinco tipo={faixa.tipo} valor={faixa.start} />
+                          </strong>
+                          <span>
+                            até <TagNumeroBrinco tipo={faixa.tipo} valor={faixa.end} />
+                          </span>
+                        </td>
+                      )}
+                      <td className="range-cell">
+                        <strong>
+                          <TagNumeroBrinco tipo={s.tipo} valor={s.ini} />
+                        </strong>
+                        <span>
+                          até <TagNumeroBrinco tipo={s.tipo} valor={s.fim} />
+                        </span>
+                      </td>
+                      <td>
+                        <Badge tone={s.tipo === "SISBOV" ? "purple" : "blue"}>
+                          {labelTipoBrinco(s.tipo)}
+                        </Badge>
+                      </td>
+                      <td>
+                        <strong>{s.qty.toLocaleString("pt-BR")}</strong>
+                      </td>
+                      <td>{s.data}</td>
+                    </tr>
+                  )),
+                )
+              )}
+            </tbody>
+          </table>
+        </div>
         <div className="panel-foot">
           <span>
-            Contadores globais de produção — este protótipo não detalha os prontos por tipo de
-            brinco (Internacional × Nacional · SISBOV).
+            Prontos por faixa/segmento — o envio consome os prontos mais antigos primeiro
+            (FIFO por segmento); a seleção manual de faixa/segmento no envio vem na fase
+            seguinte do redesign.
           </span>
         </div>
       </section>
@@ -15566,11 +16430,11 @@ function FabricaEstoquePage({
             <h2>Numeração concedida</h2>
             <p>
               Faixas destinadas à fábrica pela SEAPI — produção sempre requer numeração prévia
+              e consome o saldo restante por faixa
             </p>
           </div>
-          <Badge tone={producaoFabrica.numeracaoConcedida > 0 ? "blue" : "yellow"}>
-            Saldo para produzir:{" "}
-            {producaoFabrica.numeracaoConcedida.toLocaleString("pt-BR")} brincos
+          <Badge tone={saldoTotalProducao > 0 ? "blue" : "yellow"}>
+            Saldo para produzir: {saldoTotalProducao.toLocaleString("pt-BR")} brincos
           </Badge>
         </div>
         <div className="table-wrap">
@@ -15579,6 +16443,8 @@ function FabricaEstoquePage({
               <tr>
                 <th>Faixa concedida</th>
                 <th>Brincos</th>
+                <th>Produzido</th>
+                <th>Saldo restante</th>
                 <th>Tipo</th>
                 <th>Origem</th>
                 <th>Situação</th>
@@ -15588,7 +16454,7 @@ function FabricaEstoquePage({
             <tbody>
               {faixasDaFabrica.length === 0 ? (
                 <tr>
-                  <td colSpan={6}>
+                  <td colSpan={8}>
                     <span className="aging-note" style={{ display: "block", padding: "12px 16px" }}>
                       Nenhuma numeração concedida ainda — solicite pela fila de pedidos: quando um
                       pedido exigir produção, peça a faixa na página{" "}
@@ -15600,44 +16466,57 @@ function FabricaEstoquePage({
                   </td>
                 </tr>
               ) : (
-                faixasDaFabrica.map((r) => (
-                  <tr key={r.start}>
-                    <td className="range-cell">
-                      <strong>
-                        <TagNumeroBrinco tipo={r.tipo} valor={r.start} />
-                      </strong>
-                      <span>
-                        até <TagNumeroBrinco tipo={r.tipo} valor={r.end} />
-                      </span>
-                    </td>
-                    <td>
-                      <strong>{r.qty.toLocaleString("pt-BR")}</strong>
-                    </td>
-                    <td>
-                      <Badge tone={r.tipo === "SISBOV" ? "purple" : "blue"}>
-                        {labelTipoBrinco(r.tipo)}
-                      </Badge>
-                    </td>
-                    <td>
-                      <Badge tone={r.origem === "PNIB" ? "purple" : "neutral"}>{r.origem}</Badge>
-                    </td>
-                    <td>
-                      <Badge tone="green">{r.situacao}</Badge>
-                    </td>
-                    <td>{r.dataCadastro}</td>
-                  </tr>
-                ))
+                faixasDaFabrica.map((r) => {
+                  const produzido = produzidoFaixa(r.start, segmentosProduzidos);
+                  const saldo = saldoRestanteFaixa(r, segmentosProduzidos);
+                  return (
+                    <tr key={r.start}>
+                      <td className="range-cell">
+                        <strong>
+                          <TagNumeroBrinco tipo={r.tipo} valor={r.start} />
+                        </strong>
+                        <span>
+                          até <TagNumeroBrinco tipo={r.tipo} valor={r.end} />
+                        </span>
+                      </td>
+                      <td>
+                        <strong>{r.qty.toLocaleString("pt-BR")}</strong>
+                      </td>
+                      <td>
+                        {produzido > 0 ? (
+                          <strong>{produzido.toLocaleString("pt-BR")}</strong>
+                        ) : (
+                          <span className="aging-note">—</span>
+                        )}
+                      </td>
+                      <td>
+                        <strong>{saldo.toLocaleString("pt-BR")}</strong>
+                      </td>
+                      <td>
+                        <Badge tone={r.tipo === "SISBOV" ? "purple" : "blue"}>
+                          {labelTipoBrinco(r.tipo)}
+                        </Badge>
+                      </td>
+                      <td>
+                        <Badge tone={r.origem === "PNIB" ? "purple" : "neutral"}>{r.origem}</Badge>
+                      </td>
+                      <td>
+                        <Badge tone="green">{r.situacao}</Badge>
+                      </td>
+                      <td>{r.dataCadastro}</td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
         <div className="panel-foot">
           <span>
-            O saldo disponível para produzir ({producaoFabrica.numeracaoConcedida.toLocaleString(
-              "pt-BR",
-            )}{" "}
-            brincos) é o contador de produção — cada produção consome numeração concedida e
-            converte em prontos; a lista acima é o histórico das faixas concedidas.
+            O saldo restante de cada faixa ({saldoTotalProducao.toLocaleString("pt-BR")} brincos
+            no total) é o que pode produzir — a produção por faixa consome o saldo e cria um
+            segmento pronto com os números concretos (lista acima); a faixa permanece
+            "Distribuída" enquanto houver saldo.
           </span>
         </div>
       </section>
@@ -15652,8 +16531,9 @@ function FactoryPage({
   setPedidosFabrica,
   numSolicitacoes,
   setNumSolicitacoes,
-  producaoFabrica,
-  setProducaoFabrica,
+  faixas,
+  segmentosProduzidos,
+  setSegmentosProduzidos,
 }: {
   notify: (m: string) => void;
   role: Role;
@@ -15661,10 +16541,9 @@ function FactoryPage({
   setPedidosFabrica: React.Dispatch<React.SetStateAction<PedidoFabrica[]>>;
   numSolicitacoes: NumSolicitacao[];
   setNumSolicitacoes: React.Dispatch<React.SetStateAction<NumSolicitacao[]>>;
-  producaoFabrica: { pronto: number; produzidoSemNum: number; numeracaoConcedida: number };
-  setProducaoFabrica: React.Dispatch<
-    React.SetStateAction<{ pronto: number; produzidoSemNum: number; numeracaoConcedida: number }>
-  >;
+  faixas: typeof numberingRanges;
+  segmentosProduzidos: SegmentoProduzido[];
+  setSegmentosProduzidos: React.Dispatch<React.SetStateAction<SegmentoProduzido[]>>;
 }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [qtdEnvio, setQtdEnvio] = useState("");
@@ -15672,6 +16551,9 @@ function FactoryPage({
   const [motivoRecusaFabrica, setMotivoRecusaFabrica] = useState("");
   const [producaoAberta, setProducaoAberta] = useState(false);
   const [qtdProducao, setQtdProducao] = useState("");
+  // Faixa escolhida no modal de produção por faixa (ref = start da faixa concedida) —
+  // a produção SEMPRE referencia a faixa de onde os números saem (redesign 04/12/2026)
+  const [faixaProducao, setFaixaProducao] = useState<string | null>(null);
   // Atalho da insuficiência (CR-018): solicitação de faixa à SEAPI INLINE no próprio modal
   // de envio (sem modal sobre modal) — MESMO caminho/estado do fluxo existente ("Nova
   // solicitação de numeração", numSolicitacoes, helper novaNumSolicitacao). Tipo/quantidade
@@ -15680,13 +16562,33 @@ function FactoryPage({
   const [faixaTipoAjuste, setFaixaTipoAjuste] = useState<"INTERNACIONAL" | "SISBOV" | null>(null);
   const [faixaQtdAjuste, setFaixaQtdAjuste] = useState("");
   const [faixaSolicitada, setFaixaSolicitada] = useState<NumSolicitacao | null>(null);
+  // Seleção manual de faixa/segmento no envio (Fase 2 — redesign 04/12/2026, D1): ids dos
+  // segmentos PRONTOS escolhidos pelo operador para compor o envio do pedido em edição.
+  // Combinar múltiplos segmentos é permitido — a validação (soma dos saldos ≥ quantidade
+  // enviada) é derivada, e o consumo acontece APENAS nos selecionados (ver
+  // consumirSegmentosSelecionados); a sugestão FIFO (D5) é atalho reversível.
+  const [segmentosEnvio, setSegmentosEnvio] = useState<number[]>([]);
   const orders = pedidosFabrica;
   const setOrders = setPedidosFabrica;
   const selectedOrder = orders.find((order) => order.id === selected) ?? null;
+  // ── Produção por faixa (redesign 04/12/2026) ─────────────────────────────────
+  // Faixas concedidas à fábrica — recorte canônico da concessão (Distribuída + destino
+  // fábrica), com o SALDO RESTANTE de cada uma (qty − Σ segmentos produzidos dela).
+  const fabrica = titularPorRole.fabrica;
+  const faixasDaFabrica = faixasConcedidasDaFabrica(faixas, fabrica);
+  const saldosProducao = faixasDaFabrica.map((f) => ({
+    faixa: f,
+    saldo: saldoRestanteFaixa(f, segmentosProduzidos),
+  }));
+  const faixasProducao = saldosProducao.filter((s) => s.saldo > 0);
+  const saldoTotalProducao = saldosProducao.reduce((t, s) => t + s.saldo, 0);
   // Guarda de envio (ADR-030/RN-003 — ERR-055): a declaração de envio valida e consome
   // EXCLUSIVAMENTE os brincos prontos para envio. A numeração concedida NÃO é fonte do
-  // envio — só a produção a consome (produzir converte concedida → prontos).
-  const prontosParaEnvio = producaoFabrica.pronto;
+  // envio — só a produção a consome (produzir cria segmentos a partir da faixa escolhida).
+  // Prontos totais = soma dos segmentos (derivação — não há escalar de produção).
+  // TRANSIÇÃO Fase 2 (D1 — seleção manual de faixa/segmento no envio): até lá o envio
+  // valida e consome contra o total derivado (FIFO — ver declararEnvio).
+  const prontosParaEnvio = prontoTotalSegmentos(segmentosProduzidos);
   // Origem = TIPO DE ATOR do solicitante (catálogo único — dominio.ts TIPOS_ATOR): pedido
   // registrado pela SEAPI → o solicitante é a SEAPI; pedido da loja → o titular (store) é
   // o solicitante e o rótulo vem do perfilLabel do tipo cujo ator canônico é o store.
@@ -15725,6 +16627,41 @@ function FactoryPage({
       : qtdEnvioNum > prontosParaEnvio
         ? `A quantidade excede os brincos prontos para envio (${prontosParaEnvio.toLocaleString("pt-BR")} disponíveis) — registre produção com a numeração concedida antes de enviar (ERR-055).`
         : "";
+  // ── Seleção manual de segmentos (Fase 2 — D1) ────────────────────────────────
+  // Segmentos disponíveis, em ordem canônica (ini crescente): cada um exibe o intervalo
+  // concreto, o tipo e o SALDO (qty do segmento — já líquida dos envios anteriores).
+  const segmentosDisponiveisEnvio = [...segmentosProduzidos].sort((a, b) =>
+    a.ini < b.ini ? -1 : a.ini > b.ini ? 1 : 0,
+  );
+  const somaSelecionadaEnvio = segmentosProduzidos
+    .filter((s) => segmentosEnvio.includes(s.id))
+    .reduce((t, s) => t + s.qty, 0);
+  // Erro da seleção manual (validação qty ≤ saldo SOMADO dos segmentos escolhidos):
+  // derivado e revalidado a cada render — alterar a seleção ou registrar produção
+  // reabilita o botão sozinho (mesma técnica do erroEnvio, sem string congelada).
+  const erroSelecaoEnvio =
+    !selectedOrder || !!erroQtdEnvio || !(qtdEnvioNum > 0)
+      ? ""
+      : somaSelecionadaEnvio < qtdEnvioNum
+        ? `A seleção cobre ${somaSelecionadaEnvio.toLocaleString("pt-BR")} de ${qtdEnvioNum.toLocaleString("pt-BR")} brincos — selecione mais segmentos de origem ou reduza a quantidade enviada.`
+        : "";
+  // Composição derivada do envio: quanto cada segmento selecionado contribui, na ordem
+  // canônica (exibida antes de confirmar — o operador vê o trecho exato que o comprador
+  // vai receber). Corte parcial: sai SEMPRE do INÍCIO do saldo restante do segmento
+  // (trecho [ini .. ini+k−1]; o ini do segmento avança k) — o que sobra segue contíguo.
+  const composicaoEnvio = (() => {
+    if (!selectedOrder || !!erroQtdEnvio || !(qtdEnvioNum > 0)) return null;
+    const pecas: { tipo: SegmentoProduzido["tipo"]; ini: string; fim: string; qty: number }[] = [];
+    let falta = qtdEnvioNum;
+    for (const s of segmentosDisponiveisEnvio) {
+      if (!segmentosEnvio.includes(s.id)) continue;
+      if (falta <= 0) break;
+      const k = Math.min(s.qty, falta);
+      pecas.push({ tipo: s.tipo, ini: s.ini, fim: somarSeqBrinco(s.ini, k - 1), qty: k });
+      falta -= k;
+    }
+    return { pecas, falta };
+  })();
   // Tipo/quantidade efetivos da solicitação inline: pré-preenchidos do pedido em edição e
   // do déficit atual (reativos), com override explícito do operador quando preenchidos.
   const faixaTipoEfetiva: "INTERNACIONAL" | "SISBOV" =
@@ -15734,35 +16671,73 @@ function FactoryPage({
   // pré-preenchido já nasce inteiro por construção (Math.max sobre inteiros).
   const faixaQtdInvalida =
     faixaQtdAjuste.trim() !== "" ? qtdInvalida(faixaQtdAjuste, "quantidade da faixa") : "";
-  // Produção: formato INTEIRO > 0 antes da guarda da concedida (mesma utilitária) — vazio
-  // não exibe erro (o botão segue desabilitado, como antes).
+  // Produção: formato INTEIRO > 0 antes da guarda do saldo da faixa (mesma utilitária) —
+  // vazio não exibe erro (o botão segue desabilitado, como antes).
   const erroQtdProducao = qtdProducao.trim() !== "" ? qtdInvalida(qtdProducao) : "";
+  // Faixa selecionada no modal de produção + saldo restante dela (guarda POR FAIXA — a
+  // quantidade declarada não pode exceder o saldo restante da faixa escolhida).
+  const faixaProducaoSel =
+    faixasDaFabrica.find((f) => f.start === faixaProducao) ?? null;
+  const saldoFaixaProducao = faixaProducaoSel
+    ? saldoRestanteFaixa(faixaProducaoSel, segmentosProduzidos)
+    : 0;
+  const qtdProducaoNum = Number(qtdProducao);
+  const qtdProducaoValida =
+    Number.isFinite(qtdProducaoNum) && qtdProducaoNum > 0 && Number.isInteger(qtdProducaoNum);
+  // Preview do segmento a criar: ini = primeiro ponto não produzido da faixa (start + Σ
+  // segmentos dela), fim = ini + qtd − 1 — só com quantidade válida dentro do saldo.
+  const iniPreview =
+    faixaProducaoSel && qtdProducaoValida && qtdProducaoNum <= saldoFaixaProducao
+      ? somarSeqBrinco(faixaProducaoSel.start, produzidoFaixa(faixaProducaoSel.start, segmentosProduzidos))
+      : null;
+  const fimPreview = iniPreview ? somarSeqBrinco(iniPreview, qtdProducaoNum - 1) : null;
   const origemSelecionada = selectedOrder ? origemTipoAtor(selectedOrder) : null;
   const pendentes = orders.filter((o) => o.situacao === "PENDENTE").length;
   const producao = orders.filter((o) => o.situacao === "EM_PRODUCAO").length;
   const enviados = orders.filter((o) => o.situacao === "ENVIADO" || o.situacao === "CONCLUIDO").length;
+  function sugerirSelecaoEnvio(qtd: number) {
+    setSegmentosEnvio(sugerirSelecaoFIFO(segmentosProduzidos, qtd));
+  }
   function abrirDeclararEnvio(order: PedidoFabrica) {
     setSelected(order.id);
     setQtdEnvio(String(order.qty));
     setFaixaTipoAjuste(null);
     setFaixaQtdAjuste("");
     setFaixaSolicitada(null);
+    // Pré-seleção FIFO (atalho D5 reversível) já no tamanho do pedido — ponto de partida;
+    // a escolha final é do operador (D1), segmento a segmento na lista do modal.
+    setSegmentosEnvio([]);
+    sugerirSelecaoEnvio(order.qty);
   }
   function declararEnvio() {
-    if (!selectedOrder || erroEnvio) return;
+    if (!selectedOrder || erroEnvio || erroSelecaoEnvio) return;
     const qtd = qtdEnvioNum;
-    // Fonte única do envio: o estoque de prontos (ADR-030) — nunca a numeração concedida
-    setProducaoFabrica((p) => ({ ...p, pronto: p.pronto - qtd }));
+    // Fonte única do envio: os prontos DERIVADOS dos segmentos (ADR-030) — nunca a
+    // numeração concedida. Fase 2 (D1 — seleção manual de faixa/segmento): o consumo
+    // segue EXCLUSIVAMENTE os segmentos escolhidos no modal (nada de FIFO automático —
+    // ele resta apenas como sugestão pré-marcada); o corte parcial sai do INÍCIO do
+    // saldo do segmento e os intervalos concretos seguem registrados no estado único e
+    // na notificação do pedido (vínculo).
+    const { restantes, intervalos } = consumirSegmentosSelecionados(
+      segmentosProduzidos,
+      segmentosEnvio,
+      qtd,
+    );
+    setSegmentosProduzidos(restantes);
     setOrders((current) =>
       current.map((o) => (o.id === selectedOrder.id ? { ...o, situacao: "ENVIADO" } : o)),
     );
+    const rotuloIntervalos = intervalos
+      .map((i) => `${formatarNumeroBrinco(i.tipo, i.ini)} a ${formatarNumeroBrinco(i.tipo, i.fim)}`)
+      .join(" · ");
     notify(
       selectedOrder.destinoSede
-        ? `Envio declarado — ${qtd.toLocaleString("pt-BR")} brincos seguem para o estoque central SDA; os intervalos foram registrados no estado único.`
-        : `Envio declarado — ${qtd.toLocaleString("pt-BR")} brincos seguem para ${selectedOrder.store}; os intervalos foram registrados no estado único.`,
+        ? `Envio declarado dos segmentos selecionados — ${qtd.toLocaleString("pt-BR")} brincos seguem para o estoque central SDA; os intervalos foram registrados no estado único (${rotuloIntervalos}).`
+        : `Envio declarado dos segmentos selecionados — ${qtd.toLocaleString("pt-BR")} brincos seguem para ${selectedOrder.store}; os intervalos foram registrados no estado único (${rotuloIntervalos}).`,
     );
     setSelected(null);
     setQtdEnvio("");
+    setSegmentosEnvio([]);
   }
   function iniciarProducao(order: PedidoFabrica) {
     setOrders((current) =>
@@ -15785,45 +16760,93 @@ function FactoryPage({
     setRecusando(null);
     setMotivoRecusaFabrica("");
   }
-  // Registrar produção (modal próprio) consome a concedida e credita prontos — é a saída
-  // para o bloqueio de envio (RN-003/ERR-055, erro derivado no render). Guarda (ADR-030):
-  // só produz até a concedida disponível — o modal exibe o contador, mostra erro ao exceder
-  // e desabilita o submit (mesma tríade do modal de envio).
+  // Registrar produção POR FAIXA (modal próprio): consome o saldo restante da FAIXA
+  // escolhida e cria um segmento pronto com os números concretos [próximo .. próximo+qtd−1]
+  // — a faixa permanece "Distribuída" (o consumo é por segmento). Guarda (ADR-030): só
+  // produz até o saldo restante da faixa selecionada — o modal exibe o saldo, mostra erro
+  // ao exceder e desabilita o submit (mesma tríade do modal de envio).
   function registrarProducao() {
+    const faixa = faixaProducaoSel;
     const qtd = Number(qtdProducao);
-    // Formato INTEIRO > 0 é pré-requisito (qtdInvalida) — a guarda da concedida vem depois
+    // Formato INTEIRO > 0 é pré-requisito (qtdInvalida) — a guarda do saldo da faixa vem depois
     if (
+      !faixa ||
       !Number.isFinite(qtd) ||
       qtd <= 0 ||
       !Number.isInteger(qtd) ||
-      qtd > producaoFabrica.numeracaoConcedida
+      qtd > saldoRestanteFaixa(faixa, segmentosProduzidos)
     )
       return;
-    setProducaoFabrica((p) => ({
-      ...p,
-      pronto: p.pronto + qtd,
-      numeracaoConcedida: p.numeracaoConcedida - qtd,
-    }));
-    notify(`Produção registrada — ${qtd.toLocaleString("pt-BR")} brincos prontos para envio.`);
+    const ini = somarSeqBrinco(faixa.start, produzidoFaixa(faixa.start, segmentosProduzidos));
+    const fim = somarSeqBrinco(ini, qtd - 1);
+    setSegmentosProduzidos((cur) => [
+      ...cur,
+      {
+        id: Math.max(0, ...cur.map((s) => s.id)) + 1,
+        faixaStart: faixa.start,
+        // tipo do seed/estado de faixa é string — o valor é sempre o par canônico
+        tipo: faixa.tipo as SegmentoProduzido["tipo"],
+        ini,
+        fim,
+        qty: qtd,
+        data: new Date().toLocaleDateString("pt-BR"),
+      },
+    ]);
+    notify(
+      `Produção registrada — ${qtd.toLocaleString("pt-BR")} brincos prontos (${formatarNumeroBrinco(
+        faixa.tipo,
+        ini,
+      )} a ${formatarNumeroBrinco(faixa.tipo, fim)}) da faixa concedida ${formatarNumeroBrinco(
+        faixa.tipo,
+        faixa.start,
+      )}.`,
+    );
     setProducaoAberta(false);
     setQtdProducao("");
+    setFaixaProducao(null);
   }
-  // Caminho 1 da insuficiência (CR-018/RN-003/ADR-030): a numeração concedida cobre o déficit
-  // → a produção acontece na hora, do tamanho EXATO do déficit (concedida → prontos — mesma
-  // conversão da tela de produção). O modal mantém o pedido em edição: com o estoque
-  // recomposto, o operador declara o envio na sequência.
+  // Caminho 1 da insuficiência (CR-018/RN-003/ADR-030): a numeração concedida cobre o
+  // déficit → a produção acontece na hora, do tamanho EXATO do déficit, a partir da
+  // PRIMEIRA faixa concedida cujo saldo restante cobre o déficit inteiro (política
+  // automática do atalho — D5 na fase de envio selecionado). Saldo disperso entre faixas →
+  // o atalho não produz (nenhuma faixa única cobre): o operador produz faixa a faixa pela
+  // ação Registrar produção. O modal mantém o pedido em edição.
   function produzirDeficit() {
     if (!selectedOrder) return;
     const deficit = Math.max(0, Number(qtdEnvio) - prontosParaEnvio);
-    if (!(deficit > 0) || !Number.isInteger(deficit) || deficit > producaoFabrica.numeracaoConcedida)
-      return;
-    setProducaoFabrica((p) => ({
-      ...p,
-      pronto: p.pronto + deficit,
-      numeracaoConcedida: p.numeracaoConcedida - deficit,
-    }));
+    if (!(deficit > 0) || !Number.isInteger(deficit)) return;
+    const alvo = faixasProducao.find((s) => s.saldo >= deficit);
+    if (!alvo) return;
+    const ini = somarSeqBrinco(
+      alvo.faixa.start,
+      produzidoFaixa(alvo.faixa.start, segmentosProduzidos),
+    );
+    const fim = somarSeqBrinco(ini, deficit - 1);
+    const novoSeg: SegmentoProduzido = {
+      id: Math.max(0, ...segmentosProduzidos.map((s) => s.id)) + 1,
+      faixaStart: alvo.faixa.start,
+      // tipo do seed/estado de faixa é string — o valor é sempre o par canônico
+      tipo: alvo.faixa.tipo as SegmentoProduzido["tipo"],
+      ini,
+      fim,
+      qty: deficit,
+      data: new Date().toLocaleDateString("pt-BR"),
+    };
+    setSegmentosProduzidos((cur) => [...cur, novoSeg]);
+    // A seleção manual acompanha o atalho (D5 reversível): re-sugere o FIFO já incluindo
+    // o segmento recém-produzido — a escolha final segue do operador (desmarcar/trocar é
+    // livre); sem isso a seleção pré-marcada ficaria cobrindo menos que a quantidade.
+    setSegmentosEnvio(
+      sugerirSelecaoFIFO([...segmentosProduzidos, novoSeg], Number(qtdEnvio)),
+    );
     notify(
-      `Produção registrada — ${deficit.toLocaleString("pt-BR")} brincos da numeração concedida viraram prontos; conclua o envio do pedido de ${selectedOrder.store}.`,
+      `Produção registrada — ${deficit.toLocaleString("pt-BR")} brincos da faixa concedida ${formatarNumeroBrinco(
+        alvo.faixa.tipo,
+        alvo.faixa.start,
+      )} viraram prontos (${formatarNumeroBrinco(alvo.faixa.tipo, ini)} a ${formatarNumeroBrinco(
+        alvo.faixa.tipo,
+        fim,
+      )}); conclua o envio do pedido de ${selectedOrder.store}.`,
     );
   }
   // Caminho 2 da insuficiência (CR-018): a concedida NÃO cobre o déficit → solicitação de
@@ -15853,8 +16876,8 @@ function FactoryPage({
           </div>
           <div>
             <span>Estoque interno</span>
-            <strong>{producaoFabrica.pronto.toLocaleString("pt-BR")}</strong>
-            <small>brincos prontos para envio</small>
+            <strong>{prontosParaEnvio.toLocaleString("pt-BR")}</strong>
+            <small>brincos prontos para envio (Σ dos segmentos)</small>
           </div>
         </article>
         <article className="stat">
@@ -15883,16 +16906,19 @@ function FactoryPage({
           <div>
             <h2>Produção e numeração</h2>
             <p>
-              A numeração concedida é o que a fábrica pode produzir — produção sempre requer
-              numeração prévia
+              Produção por faixa: escolha a faixa concedida e produza até o saldo restante dela
+              — produção sempre requer numeração prévia
             </p>
           </div>
-          {producaoFabrica.numeracaoConcedida > 0 && (
+          {faixasProducao.length > 0 && (
             <button
               className="btn small primary"
-              title="Sempre antes de produzir é necessário que haja numeração"
+              title="Sempre antes de produzir é necessário que haja numeração concedida com saldo"
               onClick={() => {
-                setQtdProducao(String(producaoFabrica.numeracaoConcedida));
+                // Pré-seleciona a primeira faixa com saldo e pré-preenche o saldo dela —
+                // o operador ajusta a quantidade (≤ saldo restante da faixa escolhida)
+                setFaixaProducao(faixasProducao[0].faixa.start);
+                setQtdProducao(String(faixasProducao[0].saldo));
                 setProducaoAberta(true);
               }}
             >
@@ -15903,13 +16929,13 @@ function FactoryPage({
         <MiniBars
           rows={[
             {
-              label: "Prontos para envio (produzidos e numerados)",
-              value: producaoFabrica.pronto,
+              label: "Prontos para envio (produzidos e numerados — Σ segmentos)",
+              value: prontosParaEnvio,
               color: "#4BA044",
             },
             {
-              label: "Numeração concedida — disponível para produzir",
-              value: producaoFabrica.numeracaoConcedida,
+              label: "Numeração concedida — saldo restante para produzir",
+              value: saldoTotalProducao,
               color: "#3b648c",
             },
           ]}
@@ -16016,12 +17042,13 @@ function FactoryPage({
       {selected && selectedOrder && (
         <ModalShell
           title={`Declarar envio — pedido de ${selectedOrder.store}`}
-          subtitle="Envio por quantidade — sem formulário de caixas: os intervalos são registrados automaticamente no estado único."
+          subtitle="Envio por quantidade com SELEÇÃO MANUAL dos segmentos de origem (faixa concedida · intervalo · saldo) — os intervalos escolhidos são registrados no estado único."
           onClose={() => {
             setSelected(null);
             setFaixaTipoAjuste(null);
             setFaixaQtdAjuste("");
             setFaixaSolicitada(null);
+            setSegmentosEnvio([]);
           }}
         >
           <div className="modal-body atend-modal">
@@ -16066,6 +17093,110 @@ function FactoryPage({
                 <Icon name="alert" size={15} /> {erroEnvio}
               </p>
             )}
+            {erroSelecaoEnvio && (
+              <p className="form-error">
+                <Icon name="alert" size={15} /> {erroSelecaoEnvio}
+              </p>
+            )}
+            {/* Seleção manual de faixa/segmento (Fase 2 — D1): o operador escolhe de qual
+                segmento pronto sai o envio — agrupados pela faixa concedida de origem, com
+                intervalo canônico, tipo e saldo. Múltiplos segmentos podem ser combinados. */}
+            <div className="scan-input">
+              <span>SEGMENTOS DE ORIGEM DO ENVIO — SELEÇÃO MANUAL (D1)</span>
+            </div>
+            <div className="scope-targets" style={{ gridTemplateColumns: "1fr", marginTop: 5 }}>
+              <span className="scope-targets-title">
+                Segmentos prontos — {segmentosEnvio.length} selecionado(s) ·{" "}
+                {somaSelecionadaEnvio.toLocaleString("pt-BR")} brincos na seleção
+              </span>
+              {segmentosDisponiveisEnvio.length === 0 ? (
+                <span style={{ fontSize: 12.5, color: "#6b7280" }}>
+                  Nenhum segmento produzido — registre produção com a numeração concedida antes
+                  de enviar.
+                </span>
+              ) : (
+                <>
+                  {[
+                    ...new Map<string, SegmentoProduzido>(
+                      segmentosDisponiveisEnvio.map((s) => [s.faixaStart, s]),
+                    ).values(),
+                  ].map((g) => {
+                    const faixaOrigem = faixasDaFabrica.find((f) => f.start === g.faixaStart);
+                    return (
+                      <div key={g.faixaStart} style={{ display: "grid", gap: 6 }}>
+                        <span style={{ fontSize: 12.5, fontWeight: 700, color: "#374151" }}>
+                          Faixa concedida {formatarNumeroBrinco(g.tipo, g.faixaStart)}
+                          {faixaOrigem ? ` a ${formatarNumeroBrinco(g.tipo, faixaOrigem.end)}` : ""}
+                        </span>
+                        {segmentosDisponiveisEnvio
+                          .filter((s) => s.faixaStart === g.faixaStart)
+                          .map((s) => (
+                            <label key={s.id} className="scope-target">
+                              <input
+                                type="checkbox"
+                                checked={segmentosEnvio.includes(s.id)}
+                                onChange={(e) =>
+                                  setSegmentosEnvio((cur) =>
+                                    e.target.checked
+                                      ? [...cur, s.id]
+                                      : cur.filter((x) => x !== s.id),
+                                  )
+                                }
+                              />
+                              <span style={{ display: "grid", gap: 2 }}>
+                                <span>
+                                  {formatarNumeroBrinco(s.tipo, s.ini)} a{" "}
+                                  {formatarNumeroBrinco(s.tipo, s.fim)}
+                                </span>
+                                <span style={{ color: "#6b7280" }}>
+                                  {labelTipoBrinco(s.tipo)} · saldo{" "}
+                                  {s.qty.toLocaleString("pt-BR")} brincos · produzido em {s.data}
+                                  {selectedOrder && s.tipo !== selectedOrder.tipo
+                                    ? ` · tipo diferente do pedido (${labelTipoBrinco(selectedOrder.tipo)})`
+                                    : ""}
+                                </span>
+                              </span>
+                            </label>
+                          ))}
+                      </div>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    className="text-btn"
+                    disabled={!!erroQtdEnvio || !(qtdEnvioNum > 0)}
+                    onClick={() => sugerirSelecaoEnvio(qtdEnvioNum)}
+                  >
+                    Sugerir seleção (FIFO — do mais antigo)
+                  </button>
+                </>
+              )}
+            </div>
+            {composicaoEnvio &&
+              composicaoEnvio.falta === 0 &&
+              composicaoEnvio.pecas.length > 0 && (
+                <div className="allocation-note">
+                  <Icon name="transfer" />
+                  <div>
+                    <span>COMPOSIÇÃO DO ENVIO — TRECHO EXATO QUE O COMPRADOR RECEBERÁ</span>
+                    <strong>
+                      {composicaoEnvio.pecas
+                        .map(
+                          (p) =>
+                            `${p.qty.toLocaleString("pt-BR")} brincos: ${formatarNumeroBrinco(
+                              p.tipo,
+                              p.ini,
+                            )} a ${formatarNumeroBrinco(p.tipo, p.fim)}`,
+                        )
+                        .join(" · ")}
+                    </strong>
+                    <span>
+                      Corte parcial sai sempre do início do saldo do segmento selecionado — o
+                      segmento parcial segue com o ini avançado.
+                    </span>
+                  </div>
+                </div>
+              )}
             {deficitEnvio > 0 && (
               <div className="atend-warn">
                 <Icon name="alert" size={14} />
@@ -16075,20 +17206,37 @@ function FactoryPage({
                     · faltam <strong>{deficitEnvio.toLocaleString("pt-BR")}</strong> para este
                     pedido.
                   </span>
-                  {producaoFabrica.numeracaoConcedida >= deficitEnvio ? (
+                  {faixasProducao.some((s) => s.saldo >= deficitEnvio) ? (
                     <span>
                       A numeração concedida cobre o déficit (
-                      {producaoFabrica.numeracaoConcedida.toLocaleString("pt-BR")} disponíveis) —{" "}
+                      {faixasProducao
+                        .find((s) => s.saldo >= deficitEnvio)!
+                        .saldo.toLocaleString("pt-BR")}{" "}
+                      brincos de saldo na faixa{" "}
+                      {formatarNumeroBrinco(
+                        faixasProducao.find((s) => s.saldo >= deficitEnvio)!.faixa.tipo,
+                        faixasProducao.find((s) => s.saldo >= deficitEnvio)!.faixa.start,
+                      )}
+                      ) —{" "}
                       <button className="text-btn" onClick={produzirDeficit}>
                         Registrar produção
                       </button>{" "}
-                      converte a concedida em prontos agora; na sequência, declare o envio.
+                      produz agora pela faixa concedida (segmento com os números concretos); na
+                      sequência, declare o envio.
+                    </span>
+                  ) : saldoTotalProducao >= deficitEnvio ? (
+                    <span>
+                      O saldo concedido total (
+                      {saldoTotalProducao.toLocaleString("pt-BR")} brincos) cobre o déficit, mas
+                      disperso entre faixas — nenhuma faixa única cobre: produza faixa a faixa
+                      pela ação <strong>Registrar produção</strong> (painel Produção e numeração)
+                      e declare o envio na sequência.
                     </span>
                   ) : (
                     <>
                       <span>
                         A numeração concedida (
-                        {producaoFabrica.numeracaoConcedida.toLocaleString("pt-BR")}) não cobre o
+                        {saldoTotalProducao.toLocaleString("pt-BR")}) não cobre o
                         déficit — solicite a faixa aqui mesmo (a concessão é ato da SEAPI).
                       </span>
                       <div
@@ -16180,11 +17328,16 @@ function FactoryPage({
                 setFaixaTipoAjuste(null);
                 setFaixaQtdAjuste("");
                 setFaixaSolicitada(null);
+                setSegmentosEnvio([]);
               }}
             >
               Cancelar
             </button>
-            <button className="btn primary" disabled={!!erroEnvio} onClick={declararEnvio}>
+            <button
+              className="btn primary"
+              disabled={!!erroEnvio || !!erroSelecaoEnvio}
+              onClick={declararEnvio}
+            >
               Declarar envio
             </button>
           </div>
@@ -16234,27 +17387,56 @@ function FactoryPage({
       {producaoAberta && (
         <ModalShell
           title="Registrar produção"
-          subtitle="A produção consome a numeração concedida e credita os brincos prontos para envio."
+          subtitle="Produção por faixa — escolha a faixa concedida e declare a quantidade (até o saldo restante dela): os brincos nascem com os números concretos do segmento."
           onClose={() => setProducaoAberta(false)}
         >
           <div className="modal-body atend-modal">
             <div className="allocation-note">
               <Icon name="hash" />
               <div>
-                <span>NUMERAÇÃO CONCEDIDA DISPONÍVEL</span>
+                <span>NUMERAÇÃO CONCEDIDA — SALDO PARA PRODUZIR</span>
                 <strong>
-                  {producaoFabrica.numeracaoConcedida.toLocaleString("pt-BR")} brincos
+                  {saldoTotalProducao.toLocaleString("pt-BR")} brincos (
+                  {faixasProducao.length} {faixasProducao.length === 1 ? "faixa" : "faixas"} com
+                  saldo)
                 </strong>
               </div>
             </div>
             <label className="scan-input">
-              <span>QUANTIDADE A PRODUZIR</span>
+              <span>FAIXA CONCEDIDA — DE ONDE OS NÚMEROS SAEM</span>
+              <div className="chip-set" style={{ flexDirection: "column", alignItems: "stretch", gap: 6 }}>
+                {faixasProducao.map(({ faixa, saldo }) => (
+                  <button
+                    key={faixa.start}
+                    type="button"
+                    className={`chip ${faixaProducao === faixa.start ? "active" : ""}`}
+                    style={{ display: "grid", textAlign: "left", gap: 2 }}
+                    onClick={() => {
+                      setFaixaProducao(faixa.start);
+                      setQtdProducao(String(saldo));
+                    }}
+                  >
+                    <span>
+                      <TagNumeroBrinco tipo={faixa.tipo} valor={faixa.start} /> até{" "}
+                      <TagNumeroBrinco tipo={faixa.tipo} valor={faixa.end} />
+                    </span>
+                    <span style={{ opacity: 0.85 }}>
+                      {labelTipoBrinco(faixa.tipo)} · origem {faixa.origem} · saldo restante{" "}
+                      <strong>{saldo.toLocaleString("pt-BR")}</strong> de{" "}
+                      {faixa.qty.toLocaleString("pt-BR")} brincos
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </label>
+            <label className="scan-input">
+              <span>QUANTIDADE A PRODUZIR — ATÉ O SALDO RESTANTE DA FAIXA ESCOLHIDA</span>
               <div>
                 <input
                   type="number"
                   min={1}
                   step="1"
-                  max={producaoFabrica.numeracaoConcedida}
+                  max={saldoFaixaProducao}
                   value={qtdProducao}
                   onChange={(e) => setQtdProducao(e.target.value)}
                 />
@@ -16265,29 +17447,57 @@ function FactoryPage({
                 <Icon name="alert" size={15} /> {erroQtdProducao}
               </p>
             ) : (
-              Number(qtdProducao) > producaoFabrica.numeracaoConcedida && (
+              faixaProducaoSel &&
+              qtdProducaoValida &&
+              qtdProducaoNum > saldoFaixaProducao && (
                 <p className="form-error">
-                  <Icon name="alert" size={15} /> A quantidade excede a numeração concedida
-                  disponível ({producaoFabrica.numeracaoConcedida.toLocaleString("pt-BR")} brincos) —
-                  produza até esse limite ou solicite nova faixa à SEAPI.
+                  <Icon name="alert" size={15} /> A quantidade excede o saldo restante da faixa
+                  selecionada ({saldoFaixaProducao.toLocaleString("pt-BR")} brincos) — produza até
+                  esse limite, escolha outra faixa ou solicite nova faixa à SEAPI.
                 </p>
               )
             )}
+            {iniPreview && fimPreview && faixaProducaoSel && (
+              <div className="allocation-note">
+                <Icon name="box" />
+                <div>
+                  <span>SEGMENTO A CRIAR (PREVIEW)</span>
+                  <strong>
+                    <TagNumeroBrinco tipo={faixaProducaoSel.tipo} valor={iniPreview} /> até{" "}
+                    <TagNumeroBrinco tipo={faixaProducaoSel.tipo} valor={fimPreview} />
+                  </strong>
+                  <span>
+                    Do primeiro ponto não produzido da faixa — a faixa permanece "Distribuída" e
+                    o saldo restante cai para{" "}
+                    {(saldoFaixaProducao - qtdProducaoNum).toLocaleString("pt-BR")} brincos.
+                  </span>
+                </div>
+              </div>
+            )}
             <p className="modal-copy">
-              Sempre antes de produzir é necessário que haja numeração — produzir consome a
-              numeração concedida e credita os brincos prontos para envio.
+              Sempre antes de produzir é necessário que haja numeração — produzir por faixa
+              consome o saldo restante da faixa escolhida e cria um segmento pronto com os
+              números concretos; o envio consome os prontos.
             </p>
           </div>
           <div className="modal-actions">
-            <button className="btn secondary" onClick={() => setProducaoAberta(false)}>
+            <button
+              className="btn secondary"
+              onClick={() => {
+                setProducaoAberta(false);
+                setFaixaProducao(null);
+                setQtdProducao("");
+              }}
+            >
               Cancelar
             </button>
             <button
               className="btn primary"
               disabled={
-                !(Number(qtdProducao) > 0) ||
+                !faixaProducaoSel ||
+                !qtdProducaoValida ||
                 !!erroQtdProducao ||
-                Number(qtdProducao) > producaoFabrica.numeracaoConcedida
+                qtdProducaoNum > saldoFaixaProducao
               }
               onClick={() => registrarProducao()}
             >

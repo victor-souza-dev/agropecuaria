@@ -5792,6 +5792,53 @@ td {
   color: #89948c;
   font-size: 9px;
 }
+/* ===== Recebimento — forma de receber (Por faixa × Por unidade, RN-015/ADR-032) ===== */
+.receb-modo-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+.receb-modo-label {
+  color: #657169;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.35px;
+  text-transform: uppercase;
+}
+.receb-modo-toggle button {
+  font-size: 10px;
+  padding: 8px 16px;
+  white-space: nowrap;
+}
+/* Nota de regra do modo unidade — mesmo card da nota de caixa, paleta neutra */
+.unit-rule-note {
+  border-color: #d8dcea;
+  background: #f6f7fb;
+}
+.unit-rule-note > div {
+  color: #55617a;
+}
+.unit-rule-note strong {
+  color: #3d4358;
+}
+.unit-rule-note > span {
+  color: #8f95a6;
+}
+.unit-barcode-reader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 14px;
+}
+.unit-barcode-reader .scan-input {
+  margin-top: 0;
+}
+.unit-barcode-reader .scan-input > div {
+  height: 48px;
+}
+.unit-barcode-reader .scan-input input {
+  font-size: 12px;
+}
 .box-form-head > div {
   display: flex;
   flex-direction: column;
