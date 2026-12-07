@@ -1685,6 +1685,7 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
       </>
     ),
     chevron: <path d="m9 18 6-6-6-6" />,
+    activity: <path d="M22 12h-4l-3 9L9 3l-3 9H2" />,
     search: (
       <>
         <circle cx="11" cy="11" r="7" />
@@ -1972,7 +1973,8 @@ export default function Prototype() {
         pathSegments[2] === "regras" ||
         pathSegments[2] === "auditoria" ||
         pathSegments[2] === "estocador-auditoria" ||
-        pathSegments[2] === "adesao")) ||
+        pathSegments[2] === "adesao" ||
+        pathSegments[2] === "saude")) ||
       (pathSegments.length === 4 && pathSegments[2] === "estocador"));
   const isEstocadorDetalhePage =
     page === "habilitacao" && pathSegments.length === 4 && pathSegments[2] === "estocador";
@@ -2813,6 +2815,14 @@ export function ModulePage({ page }: { page: Page }) {
       const sub = window.location.pathname.split("/").pop();
       if (sub === "auditoria")
         return <AuditoriaRegrasPage role={context.role} auditoriaMatriz={context.auditoriaMatriz} />;
+      if (sub === "saude")
+        return (
+          <SaudeConfiguracaoPage
+            role={context.role}
+            regras={context.regras}
+            perfis={context.perfis}
+          />
+        );
       if (sub === "dashboard")
         return (
           <EstocadoresDashboard
@@ -10082,7 +10092,6 @@ function ProfilesPanel({
           </span>
         </div>
       </aside>
-      <PainelCoerenciaMatriz regras={regras} perfis={profiles} />
       {apagarAlvo && (
         <ModalShell
           title="Apagar perfil"
@@ -10485,7 +10494,7 @@ function PainelCoerenciaMatriz({
     I3: "I3 · Dependência",
   };
   return (
-    <section className="panel" style={{ gridColumn: "1 / -1" }}>
+    <section className="panel">
       <div className="panel-head">
         <div>
           <span className="eyebrow">SAÚDE DA CONFIGURAÇÃO</span>
@@ -10585,6 +10594,9 @@ function EstocadoresRegrasPage({
           <Link className="btn secondary voltar-pill" to={`/${role}/habilitacao/auditoria`}>
             <Icon name="history" size={15} /> Auditoria das regras
           </Link>
+          <Link className="btn secondary voltar-pill" to={`/${role}/habilitacao/saude`}>
+            <Icon name="activity" size={15} /> Saúde da configuração
+          </Link>
           <Link className="btn secondary voltar-pill" to={`/${role}/habilitacao`}>
             ← Voltar
           </Link>
@@ -10598,6 +10610,34 @@ function EstocadoresRegrasPage({
         setRegras={setRegras}
         registraAuditoria={registraAuditoria}
       />
+    </div>
+  );
+}
+
+// Página dedicada da saúde da configuração — o painel read-only de coerência da matriz sai
+// da aba Perfis e vira tela própria (mesmo padrão da AuditoriaRegrasPage: header próprio +
+// volta para a aba de regras). O painel segue read-only com avaliação ao vivo (efeito
+// prospectivo); a correção continua manual, pela SEAPI.
+function SaudeConfiguracaoPage({
+  role,
+  regras,
+  perfis,
+}: {
+  role: Role;
+  regras: Record<string, PerfilRegras>;
+  perfis: PerfilCatalogo[];
+}) {
+  return (
+    <div className="page-container">
+      <section className="header">
+        <h3>Saúde da configuração</h3>
+        <div className="header-actions">
+          <Link className="btn secondary voltar-pill" to={`/${role}/habilitacao/regras`}>
+            ← Voltar às regras
+          </Link>
+        </div>
+      </section>
+      <PainelCoerenciaMatriz regras={regras} perfis={perfis} />
     </div>
   );
 }
