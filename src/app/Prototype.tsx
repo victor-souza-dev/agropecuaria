@@ -36,7 +36,6 @@ type Page =
   | "meus-atendentes"
   | "pedidos"
   | "pedidos-sda"
-  | "aprovacoes"
   | "pedidos-sda-novo"
   | "numeracao-solicitada"
   | "numeracao-fabrica"
@@ -961,7 +960,6 @@ const nav: Record<Role, { id: Page; label: string; icon: string }[]> = {
     { id: "estoque", label: "Estoque", icon: "box" },
     { id: "historico", label: "Lançamentos", icon: "history" },
     { id: "pedidos-sda", label: "Pedidos", icon: "request" },
-    { id: "aprovacoes", label: "Aprovações", icon: "check" },
     { id: "habilitacao", label: "Gestão de estocadores", icon: "users" },
     { id: "fabricas", label: "Agropecuárias e Fábricas", icon: "factory" },
     { id: "numeracao", label: "Gestão de numeração", icon: "hash" },
@@ -1043,10 +1041,6 @@ const pageMeta: Record<Page, [string, string]> = {
   "pedidos-sda": [
     "Pedidos",
     "Pedidos de brincos ao estoque central e à fabricação — registre, atenda do estoque ou encaminhe à fabricação.",
-  ],
-  aprovacoes: [
-    "Aprovações",
-    "Fila unificada de decisões — lançamentos e pedidos aguardando a SEAPI, com a guarda de volume e os parâmetros de anomalia.",
   ],
   "pedidos-sda-novo": [
     "Novo pedido de brincos",
@@ -2930,18 +2924,6 @@ export function ModulePage({ page }: { page: Page }) {
           fabricas={context.fabricas}
         />
       );
-    case "aprovacoes":
-      return (
-        <AprovacoesPage
-          notify={context.notify}
-          pedidos={context.pedidosSda}
-          setPedidos={context.setPedidosSda}
-          guardaVolume={context.guardaVolume}
-          setGuardaVolume={context.setGuardaVolume}
-          anomaliasVolume={context.anomaliasVolume}
-        />
-      );
-    case "pedidos-sda-novo":
       return (
         <PedidoSdaFormPage
           notify={context.notify}
@@ -7039,15 +7021,81 @@ function HistoryPage({
   const deValido = validaMesAno(periodoDe);
   const ateValido = validaMesAno(periodoAte);
   const titular = titularPorRole[role];
-  // Abas da tela de Lançamentos — Movimentos × Pendências (a fila da fábrica voltou ao
-  // menu dedicado "Pedidos")
-  const [abaMov, setAbaMov] = useState<"movimentos" | "pendencias">("movimentos");
+  // Abas da tela de Lançamentos — Movimentos × Pendências para todos; a SEAPI ganha a
+  // terceira aba "Anomalias" (guarda de volume — exclusiva do papel, decisões de lançamento
+  // ficam na Pendências)
+  const [abaMov, setAbaMov] = useState<"movimentos" | "pendencias" | "anomalias">("movimentos");
   // Aba Pedidos (FÁBRICA) — a fila da FactoryPage lê as fatias pelo contexto do outlet
   // (mesmo props do antigo case "pedidos"), sem multiplicar props na HistoryPage
   const context = useOutletContext<PrototypeContext>();
   // Índice de leituras (aba Pendências — espécie "Aguarda leitura"): envios em trânsito a
   // caminho da custódia — a confirmação é do leitor, a aba só aponta
   const enviosEmTransito = context.enviosTransito;
+  // Pendências POR PAPEL: a SEAPI decide LANÇAMENTOS (fila movimentacao — conteúdo que era
+  // da tela Aprovações); os demais papéis decidem as pendências de aceite/aprovação próprias
+  // (RN-023/030)
+  const lancamentosPendentesSeapi = context.pedidosSda.filter(
+    (p) => p.fila === "movimentacao" && p.situacao === "SOLICITADO",
+  );
+  const [configAnomalia, setConfigAnomalia] = useState(false);
+  const [multTexto, setMultTexto] = useState(String(context.guardaVolume.multiplicador));
+  const [multErro, setMultErro] = useState("");
+  const [anomaliaFiltro, setAnomaliaFiltro] = useState<"Todos" | "COM_ANOMALIA" | "SEM_ANOMALIA">(
+    "Todos",
+  );
+  const [periodoAnomalia, setPeriodoAnomalia] = useState("");
+  // Recusa de lançamento (aba Pendências da SEAPI) — motivo obrigatório, padrão da casa
+  const [recusaLanc, setRecusaLanc] = useState<PedidoSda | null>(null);
+  const [motivoLanc, setMotivoLanc] = useState("");
+  function aprovarLancamentoSeapi(p: PedidoSda) {
+    context.setPedidosSda((prev) =>
+      prev.map((x) =>
+        x.id === p.id
+          ? { ...x, situacao: "CONCLUIDO", mov: `#LAN-2025-${1850 + x.id}` }
+          : x,
+      ),
+    );
+    notify("Transferência aprovada e executada — custódia movida para o destinatário.");
+  }
+  function confirmarRecusaLancamento() {
+    if (!recusaLanc || !motivoLanc.trim()) return;
+    context.setPedidosSda((prev) =>
+      prev.map((x) =>
+        x.id === recusaLanc.id
+          ? { ...x, situacao: "RECUSADO", motivo: motivoLanc.trim() }
+          : x,
+      ),
+    );
+    notify("Lançamento recusado com motivo registrado na trilha de auditoria.");
+    setRecusaLanc(null);
+    setMotivoLanc("");
+  }
+  // Fila de anomalias (VIEW da guarda): pedidos marcados (anomalia por ator + quantidade)
+  // com o recorte de filtro (chips) e de período (MM/yyyy da data do pedido)
+  const temAnomaliaFiltro = periodoAnomalia.trim();
+  const pedidosComAnomaliaFiltro = context.pedidosSda.filter((p) => {
+    if (p.fila !== "pedido") return false;
+    const temAnomalia = context.anomaliasVolume.some(
+      (a) => a.ator === p.ator && a.qty === p.qtd,
+    );
+    if (anomaliaFiltro === "COM_ANOMALIA" && !temAnomalia) return false;
+    if (anomaliaFiltro === "SEM_ANOMALIA" && temAnomalia) return false;
+    const per = periodoAnomalia.trim();
+    if (per && !p.data.includes(per)) return false;
+    return true;
+  });
+  function situacaoBadgeAnomalia(p: PedidoSda) {
+    if (p.situacao === "SOLICITADO") {
+      return p.origem === "SEAPI" ? (
+        <Badge tone="blue">Aguardando envio</Badge>
+      ) : (
+        <Badge tone="yellow">Solicitado</Badge>
+      );
+    }
+    if (p.situacao === "ENVIADO") return <Badge tone="blue">Enviado</Badge>;
+    if (p.situacao === "CONCLUIDO") return <Badge tone="green">Concluído</Badge>;
+    return <Badge tone="red">Recusado</Badge>;
+  }
   // RN-023/RN-030 — Central de Pendências por papel: o DECISOR vem da célula da matriz
   const atorLogado = atorPorRole[role];
   const souDecisor = (p: Pendencia) =>
@@ -7060,6 +7108,9 @@ function HistoryPage({
       p.destinatario === atorLogado ||
       (p.aprovador === "SEAPI" && role === "seapi"),
   );
+  // Contagem da aba Pendências POR PAPEL
+  const abaPendenciasCount =
+    role === "seapi" ? lancamentosPendentesSeapi.length : minhasPendencias.length;
   const [recusaPend, setRecusaPend] = useState<Pendencia | null>(null);
   const [motivoRecusa, setMotivoRecusa] = useState("");
   function decidirPendencia(id: number, aprovar: boolean, motivo?: string) {
@@ -7188,23 +7239,29 @@ function HistoryPage({
           </div>
         )}
       </section>
-      {role !== "seapi" && (
-        <div className="dash-tabs" style={{ marginBottom: 14 }}>
+      <div className="dash-tabs" style={{ marginBottom: 14 }}>
+        <button
+          className={`dash-tab ${abaMov === "movimentos" ? "active" : ""}`}
+          onClick={() => setAbaMov("movimentos")}
+        >
+          Lançamentos
+        </button>
+        <button
+          className={`dash-tab ${abaMov === "pendencias" ? "active" : ""}`}
+          onClick={() => setAbaMov("pendencias")}
+        >
+          Pendências{abaPendenciasCount > 0 ? ` (${abaPendenciasCount})` : ""}
+        </button>
+        {role === "seapi" && (
           <button
-            className={`dash-tab ${abaMov === "movimentos" ? "active" : ""}`}
-            onClick={() => setAbaMov("movimentos")}
+            className={`dash-tab ${abaMov === "anomalias" ? "active" : ""}`}
+            onClick={() => setAbaMov("anomalias")}
           >
-            Lançamentos
+            Anomalias{context.anomaliasVolume.length > 0 ? ` (${context.anomaliasVolume.length})` : ""}
           </button>
-          <button
-            className={`dash-tab ${abaMov === "pendencias" ? "active" : ""}`}
-            onClick={() => setAbaMov("pendencias")}
-          >
-            Pendências{minhasPendencias.length > 0 ? ` (${minhasPendencias.length})` : ""}
-          </button>
-        </div>
-      )}
-      {role !== "seapi" && abaMov === "pendencias" && (
+        )}
+      </div>
+      {abaMov === "pendencias" && (
         <>
         {/* Terceira espécie de linha do índice (decisão do operador — governança × custódia):
             envios em trânsito a caminho da custódia do logado — NÃO decidível aqui; a ação
@@ -7305,6 +7362,72 @@ function HistoryPage({
           </div>
         </section>
         )}
+        {role === "seapi" ? (
+          <section className="panel dash-mt" style={{ borderColor: "#eba539" }}>
+            <div className="panel-head">
+              <div>
+                <h2>Lançamentos pendentes de decisão</h2>
+                <p>Transferências e lançamentos sob aprovação da SEAPI — aprovar executa a custódia; recusar registra o motivo.</p>
+              </div>
+              <Badge tone="yellow">{lancamentosPendentesSeapi.length} pendências</Badge>
+            </div>
+            {lancamentosPendentesSeapi.length === 0 && (
+              <p className="aging-note" style={{ padding: "0 20px 14px" }}>
+                Nenhum lançamento aguardando decisão da SEAPI.
+              </p>
+            )}
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Lançamento</th>
+                    <th>Contraparte</th>
+                    <th>Qtd</th>
+                    <th>Data</th>
+                    <th>Situação</th>
+                    <th>Ações</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {lancamentosPendentesSeapi.map((p) => (
+                    <tr key={p.id}>
+                      <td>
+                        <strong>{p.tipo}</strong>
+                      </td>
+                      <td>
+                        {p.atendente ? `Para: ${p.ator}` : `Para: ${p.ator}`}
+                      </td>
+                      <td>{p.qtd}</td>
+                      <td>{p.data}</td>
+                      <td>
+                        <Badge tone="yellow">Você decide</Badge>
+                      </td>
+                      <td>
+                        <div className="action-cell">
+                          <button
+                            className="text-btn"
+                            onClick={() => aprovarLancamentoSeapi(p)}
+                          >
+                            Aprovar
+                          </button>
+                          <button className="text-btn danger-link" onClick={() => setRecusaLanc(p)}>
+                            Recusar
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="panel-foot">
+              <span>
+                Aprovar executa o lançamento e move a custódia para o destinatário; recusar
+                exige motivo e fica registrado na trilha de auditoria.
+              </span>
+            </div>
+          </section>
+        ) : (
         <section className="panel dash-mt" style={{ borderColor: "#eba539" }}>
           <div className="panel-head">
             <div>
@@ -7395,6 +7518,257 @@ function HistoryPage({
             </span>
           </div>
         </section>
+        )}
+        {recusaLanc && (
+          <ModalShell
+            title={`Recusar lançamento de ${recusaLanc.ator}`}
+            subtitle="O motivo é obrigatório e fica registrado na trilha de auditoria."
+            onClose={() => setRecusaLanc(null)}
+          >
+            <div className="modal-body">
+              <label className="scan-input">
+                <span>MOTIVO DA RECUSA</span>
+                <div className="textarea-box">
+                  <textarea
+                    value={motivoLanc}
+                    onChange={(e) => setMotivoLanc(e.target.value)}
+                    placeholder="Ex.: estoque central sem posição para o tipo solicitado"
+                  />
+                </div>
+              </label>
+            </div>
+            <div className="modal-actions">
+              <button className="btn secondary" onClick={() => setRecusaLanc(null)}>
+                Cancelar
+              </button>
+              <button className="btn primary" disabled={!motivoLanc.trim()} onClick={confirmarRecusaLancamento}>
+                Confirmar recusa
+              </button>
+            </div>
+          </ModalShell>
+        )}
+        </>
+      )}
+      {role === "seapi" && abaMov === "anomalias" && (
+        <>
+        <section className="panel dash-mt">
+          <div className="panel-head">
+            <div>
+              <h2>Guarda de volume</h2>
+              <p>Configuração da guarda e fila de pedidos marcados como anômalos na declaração.</p>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <Badge
+                tone={
+                  context.guardaVolume.modo === "BLOQUEAR"
+                    ? "red"
+                    : context.guardaVolume.modo === "DESABILITAR"
+                      ? "neutral"
+                      : "blue"
+                }
+              >
+                {context.guardaVolume.modo === "DESABILITAR"
+                  ? "Anomalias: Desabilitada"
+                  : `Anomalias: ${context.guardaVolume.modo === "BLOQUEAR" ? "Bloquear" : "Avisar"} · ×${context.guardaVolume.multiplicador}`}
+              </Badge>
+              <button className="btn secondary" onClick={() => setConfigAnomalia(true)}>
+                <Icon name="alert" size={15} /> Parâmetros de anomalia
+              </button>
+            </div>
+          </div>
+          <form className="filters-card" onSubmit={(e) => e.preventDefault()}>
+            <div className="filters-body">
+              <div className="filter-row">
+                <div className="filter-field">
+                  <span className="period-label">Anomalia</span>
+                  <div className="chip-set" style={{ flexWrap: "wrap" }}>
+                    {(["Todos", "COM_ANOMALIA", "SEM_ANOMALIA"] as const).map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        className={`chip ${anomaliaFiltro === f ? "active" : ""}`}
+                        onClick={() => setAnomaliaFiltro(f)}
+                      >
+                        {f === "Todos"
+                          ? "Todos os pedidos"
+                          : f === "COM_ANOMALIA"
+                            ? "Somente anômalos"
+                            : "Sem anomalia"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="filter-field">
+                  <span className="period-label">Período</span>
+                  <input
+                    type="text"
+                    maxLength={7}
+                    placeholder="MM/yyyy"
+                    aria-label="Filtrar anomalias por mês (MM/yyyy)"
+                    value={periodoAnomalia}
+                    onChange={(e) => setPeriodoAnomalia(e.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
+          </form>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Ator que está pedindo</th>
+                  <th>Município</th>
+                  <th>Quantidade</th>
+                  <th>Anomalia</th>
+                  <th>Situação do pedido</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pedidosComAnomaliaFiltro.length === 0 && (
+                  <tr>
+                    <td colSpan={5}>
+                      <div className="empty">
+                        <div>
+                          <Icon name="check" size={27} />
+                        </div>
+                        <strong>Nenhuma anomalia no recorte</strong>
+                        <span>
+                          Pedidos excederam a guarda de volume aparecem aqui com o badge roxo.
+                        </span>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+                {pedidosComAnomaliaFiltro.map((p) => {
+                  const anom = context.anomaliasVolume.find(
+                    (a) => a.ator === p.ator && a.qty === p.qtd,
+                  );
+                  return (
+                    <tr key={p.id}>
+                      <td className="ator-cell">
+                        <strong>{p.ator}</strong>
+                        <small>{p.tipo}</small>
+                      </td>
+                      <td>{p.municipio}</td>
+                      <td>
+                        <strong>{p.qtd.toLocaleString("pt-BR")}</strong>
+                      </td>
+                      <td>
+                        {anom && (
+                          <Badge tone="purple">
+                            Volume anômalo ×{anom.vezes.toLocaleString("pt-BR")} a média
+                          </Badge>
+                        )}
+                      </td>
+                      <td>{situacaoBadgeAnomalia(p)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="panel-foot">
+            <span>
+              A guarda de volume avalia a declaração contra a média móvel de 90 dias do ator
+              × multiplicador — o modo Bloquear recusa na hora e o modo Avisar marca a fila
+              (modos configurados em Parâmetros de anomalia).
+            </span>
+          </div>
+        </section>
+
+        {configAnomalia && (
+          <ModalShell
+            title="Parâmetros da guarda de volume"
+            subtitle="O que configura um pedido anômalo e como a fila o trata."
+            onClose={() => setConfigAnomalia(false)}
+          >
+            <div className="modal-body">
+              <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                <div>
+                  <span className="filter-label" style={{ display: "block", marginBottom: 8 }}>
+                    MODO DA GUARDA
+                  </span>
+                  <div className="chip-set">
+                    {(["BLOQUEAR", "AVISAR", "DESABILITAR"] as const).map((m) => (
+                      <button
+                        key={m}
+                        className={`chip ${context.guardaVolume.modo === m ? "active" : ""}`}
+                        onClick={() =>
+                          context.setGuardaVolume((g) => ({ ...g, modo: m }))
+                        }
+                      >
+                        {m === "BLOQUEAR"
+                          ? "Bloquear pedido anômalo"
+                          : m === "AVISAR"
+                            ? "Apenas avisar a SEAPI"
+                            : "Desabilitar a guarda"}
+                      </button>
+                    ))}
+                  </div>
+                  {context.guardaVolume.modo === "DESABILITAR" && (
+                    <p className="modal-copy" style={{ padding: "8px 0 0" }}>
+                      Guarda desabilitada — nenhuma avaliação de volume é feita na declaração: nada
+                      é marcado nem recusado. Anomalias já registradas permanecem como histórico.
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <span className="filter-label" style={{ display: "block", marginBottom: 8 }}>
+                    MULTIPLICADOR DO LIMITE (× A MÉDIA DO ATOR)
+                  </span>
+                  <input
+                    className="filter-field"
+                    type="number"
+                    min={1}
+                    max={999}
+                    step={1}
+                    value={multTexto}
+                    disabled={context.guardaVolume.modo === "DESABILITAR"}
+                    style={{ maxWidth: 180 }}
+                    onChange={(e) => {
+                      const texto = e.target.value;
+                      setMultTexto(texto);
+                      if (!/^\d+$/.test(texto)) {
+                        setMultErro("Informe um número inteiro — sem casas decimais e sem sinais.");
+                        return;
+                      }
+                      const n = Number(texto);
+                      if (n < 1 || n > 999) {
+                        setMultErro("O multiplicador deve estar entre 1 e 999.");
+                        return;
+                      }
+                      setMultErro("");
+                      context.setGuardaVolume((g) => ({ ...g, multiplicador: n }));
+                    }}
+                  />
+                  {multErro && (
+                    <span className="field-error" style={{ display: "block", marginTop: 6 }}>
+                      {multErro}
+                    </span>
+                  )}
+                  {context.guardaVolume.modo === "DESABILITAR" && (
+                    <p className="modal-copy" style={{ padding: "8px 0 0" }}>
+                      Sem efeito com a guarda desabilitada — o valor fica guardado e volta a valer
+                      quando a guarda for reativada.
+                    </p>
+                  )}
+                </div>
+              </div>
+              <p className="modal-copy">
+                Baseline: média móvel de 90 dias dos pedidos do próprio ator. No modo{" "}
+                <strong>Bloquear</strong>, a declaração é recusada na hora — o pedido não entra na
+                fila. No modo <strong>Avisar</strong>, o pedido entra normalmente com badge de
+                volume anômalo e a SEAPI decide aprovar ou recusar como qualquer outro. No modo{" "}
+                <strong>Desabilitar</strong>, nenhuma avaliação de volume é feita.
+              </p>
+            </div>
+            <div className="modal-actions">
+              <button className="btn primary" onClick={() => setConfigAnomalia(false)}>
+                Concluído
+              </button>
+            </div>
+          </ModalShell>
+        )}
         </>
       )}
       {abaMov === "movimentos" && (
@@ -16336,6 +16710,10 @@ function PedidosSdaPage({
   const [atendPnib, setAtendPnib] = useState<"existente" | "nova">("existente");
   const [atendDestino, setAtendDestino] = useState<"sede" | "direto">("direto");
   const [atendFabrica, setAtendFabrica] = useState("Identifica Brasil S.A. — Porto Alegre/RS");
+  // Recusa do pedido na casa da DEMANDA (decisão do operador): atender OU recusar aqui,
+  // sem depender de outra tela — motivo obrigatório, padrão atual dos estados
+  const [recusing, setRecusing] = useState<PedidoSda | null>(null);
+  const [reason, setReason] = useState("");
   // Demo do fluxo assíncrono PNIB (ADR-019): nenhum estoque de faixa PNIB disponível agora —
   // "usar faixa existente" bloqueia; "solicitar faixa nova" segue como PENDENTE_PNIB.
   const pnibFaixasDisponiveis = 0;
@@ -16411,6 +16789,19 @@ function PedidosSdaPage({
       );
     }
     setAtending(null);
+  }
+  function confirmarRecusa() {
+    if (!recusing || !reason.trim()) return;
+    setPedidos((current) =>
+      current.map((item) =>
+        item.id === recusing.id
+          ? { ...item, situacao: "RECUSADO", motivo: reason.trim() }
+          : item,
+      ),
+    );
+    notify("Pedido recusado com motivo registrado na trilha de auditoria.");
+    setRecusing(null);
+    setReason("");
   }
   return (
     <div className="page-container">
@@ -16525,9 +16916,17 @@ function PedidosSdaPage({
                   <td>
                     <div className="action-cell">
                       {p.situacao === "SOLICITADO" && (
-                        <button className="text-btn" onClick={() => abrirAtendimento(p)}>
-                          {p.origem === "SEAPI" ? "Enviar pedido" : "Atender pedido"}
-                        </button>
+                        <>
+                          <button className="text-btn" onClick={() => abrirAtendimento(p)}>
+                            {p.origem === "SEAPI" ? "Enviar pedido" : "Atender pedido"}
+                          </button>
+                          <button
+                            className="text-btn danger-link"
+                            onClick={() => setRecusing(p)}
+                          >
+                            Recusar
+                          </button>
+                        </>
                       )}
                       <Link className="icon-btn" to={`${p.id}`} title="Ver detalhes">
                         <Icon name="eye" size={16} />
@@ -16547,6 +16946,35 @@ function PedidosSdaPage({
           ficam na tela Aprovações.
         </span>
       </div>
+
+      {recusing && (
+        <ModalShell
+          title={`Recusar pedido de ${recusing.ator}`}
+          subtitle="O motivo é obrigatório e fica registrado na trilha de auditoria."
+          onClose={() => setRecusing(null)}
+        >
+          <div className="modal-body">
+            <label className="scan-input">
+              <span>MOTIVO DA RECUSA</span>
+              <div className="textarea-box">
+                <textarea
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder="Ex.: estoque central sem posição para o tipo solicitado"
+                />
+              </div>
+            </label>
+          </div>
+          <div className="modal-actions">
+            <button className="btn secondary" onClick={() => setRecusing(null)}>
+              Cancelar
+            </button>
+            <button className="btn primary" disabled={!reason.trim()} onClick={confirmarRecusa}>
+              Confirmar recusa
+            </button>
+          </div>
+        </ModalShell>
+      )}
 
       {atending && (
         <ModalShell
@@ -16715,397 +17143,6 @@ function PedidosSdaPage({
     </div>
   );
 }
-
-// Aprovações da SEAPI — a fila unificada de DECISÕES (spec §15): lançamentos sob aprovação
-// + pedidos aguardando decisão da SEAPI (recusa com motivo) + TODA a guarda de volume
-// (CR-037 — badge de configuração, parâmetros, filtro e badges de anomalia). A execução da
-// demanda (atendimento rota A/B) fica na tela Pedidos — as duas compartilham as mesmas
-// fatias pelo contexto, nada de estado duplicado.
-function AprovacoesPage({
-  notify,
-  pedidos,
-  setPedidos,
-  guardaVolume,
-  setGuardaVolume,
-  anomaliasVolume,
-}: {
-  notify: (m: string) => void;
-  pedidos: PedidoSda[];
-  setPedidos: React.Dispatch<React.SetStateAction<PedidoSda[]>>;
-  guardaVolume: { modo: "BLOQUEAR" | "AVISAR" | "DESABILITAR"; multiplicador: number };
-  setGuardaVolume: React.Dispatch<
-    React.SetStateAction<{ modo: "BLOQUEAR" | "AVISAR" | "DESABILITAR"; multiplicador: number }>
-  >;
-  anomaliasVolume: { quando: string; ator: string; qty: number; media: number; vezes: number; modo: "BLOQUEAR" | "AVISAR" }[];
-}) {
-  const [recusing, setRecusing] = useState<PedidoSda | null>(null);
-  const [configAnomalia, setConfigAnomalia] = useState(false);
-  const [reason, setReason] = useState("");
-  // Multiplicador da guarda — entrada numérica livre (inteiro ≥ 1, teto 999): o texto local
-  // é a fonte do input; só valores válidos commitam em guardaVolume (erro inline honesto).
-  const [multTexto, setMultTexto] = useState(String(guardaVolume.multiplicador));
-  const [multErro, setMultErro] = useState("");
-  const [buscaPedido, setBuscaPedido] = useState("");
-  const [situacaoFiltro, setSituacaoFiltro] = useState("Solicitado");
-  const [aprovadorFiltro, setAprovadorFiltro] = useState("Todos os aprovadores");
-  const [municipioFiltro, setMunicipioFiltro] = useState("Todos os municípios");
-  const [anomaliaFiltro, setAnomaliaFiltro] = useState("Todos");
-  const [filtersExpanded, setFiltersExpanded] = useState(true);
-
-  // Lente GOVERNANÇA: o que aguarda DECISÃO da SEAPI — pedidos + lançamentos em SOLICITADO
-  const decisoes = pedidos.filter((p) => p.situacao === "SOLICITADO");
-  const municipiosDistintos = [...new Set(decisoes.map((p) => p.municipio))];
-  const rows = decisoes.filter((p) => {
-    if (situacaoFiltro !== "Todas as situações" && p.situacao !== "SOLICITADO") return false;
-    if (aprovadorFiltro === "SEAPI" && p.aprovador !== "SEAPI") return false;
-    if (aprovadorFiltro === "Destinatário" && p.aprovador !== "DESTINO") return false;
-    if (municipioFiltro !== "Todos os municípios" && p.municipio !== municipioFiltro) return false;
-    // RN-031: recorte por guarda de volume — anomalia = ator + quantidade marcados na fila
-    const temAnomalia = anomaliasVolume.some((a) => a.ator === p.ator && a.qty === p.qtd);
-    if (anomaliaFiltro === "COM_ANOMALIA" && !temAnomalia) return false;
-    if (anomaliaFiltro === "SEM_ANOMALIA" && temAnomalia) return false;
-    const q = buscaPedido.trim().toLowerCase();
-    if (q && !`${p.ator} ${p.municipio} ${p.tipo}`.toLowerCase().includes(q)) return false;
-    return true;
-  });
-  const activeFilterCount = [
-    situacaoFiltro !== "Solicitado",
-    aprovadorFiltro !== "Todos os aprovadores",
-    municipioFiltro !== "Todos os municípios",
-    anomaliaFiltro !== "Todos",
-    buscaPedido.trim() !== "",
-  ].filter(Boolean).length;
-  function clearFilters() {
-    setBuscaPedido("");
-    setSituacaoFiltro("Solicitado");
-    setAprovadorFiltro("Todos os aprovadores");
-    setMunicipioFiltro("Todos os municípios");
-    setAnomaliaFiltro("Todos");
-  }
-  function aprovarLancamento(p: PedidoSda) {
-    setPedidos((prev) =>
-      prev.map((x) =>
-        x.id === p.id
-          ? { ...x, situacao: "CONCLUIDO", mov: `#LAN-2025-${1850 + p.id}` }
-          : x,
-      ),
-    );
-    notify("Transferência aprovada e executada — custódia movida para o destinatário.");
-  }
-  function confirmarRecusa() {
-    if (recusing && reason.trim()) {
-      setPedidos((current) =>
-        current.map((item) =>
-          item.id === recusing.id
-            ? { ...item, situacao: "RECUSADO", motivo: reason.trim() }
-            : item,
-        ),
-      );
-      notify("Pedido recusado com motivo registrado na trilha de auditoria.");
-      setRecusing(null);
-      setReason("");
-    }
-  }
-  return (
-    <div className="page-container">
-      <section className="header">
-        <h3>Aprovações</h3>
-        <div className="header-actions">
-          <Badge
-            tone={
-              guardaVolume.modo === "BLOQUEAR"
-                ? "red"
-                : guardaVolume.modo === "DESABILITAR"
-                  ? "neutral"
-                  : "blue"
-            }
-          >
-            {guardaVolume.modo === "DESABILITAR"
-              ? "Anomalias: Desabilitada"
-              : `Anomalias: ${guardaVolume.modo === "BLOQUEAR" ? "Bloquear" : "Avisar"} · ×${guardaVolume.multiplicador}`}
-          </Badge>
-          <button className="btn secondary" onClick={() => setConfigAnomalia(true)}>
-            <Icon name="alert" size={15} /> Parâmetros de anomalia
-          </button>
-        </div>
-      </section>
-      <div className="dash-note">
-        Decisões de fornecimento e governança — a lente de APROVAÇÃO: lançamentos e pedidos
-        aguardando decisão da SEAPI (aprovar executa; recusar registra o motivo). Os pedidos em
-        atendimento (rota do estoque central × fabricação) ficam na tela <strong>Pedidos</strong>.
-      </div>
-      <form className="filters-card" onSubmit={(e) => e.preventDefault()}>
-          <div className="filters-header">
-            <button type="button" className="filters-toggle" onClick={() => setFiltersExpanded((v) => !v)}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                <path d={filtersExpanded ? "M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z" : "M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"}/>
-              </svg>
-              <span className="filters-title">Filtros</span>
-              {activeFilterCount > 0 && <span className="filter-count-badge">{activeFilterCount}</span>}
-            </button>
-            <div className="filters-header-actions">
-              <button type="button" className="btn-search">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-                </svg>
-                Pesquisar
-              </button>
-              <button type="button" className="btn-clear" onClick={clearFilters}>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-                </svg>
-                Limpar
-              </button>
-            </div>
-          </div>
-          {filtersExpanded && (
-            <div className="filters-body">
-              <div className="filter-row filter-row--full">
-                <div className="search-field filter-field">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-                  </svg>
-                  <input
-                    placeholder="Buscar por ator, município ou tipo..."
-                    value={buscaPedido}
-                    onChange={(e) => setBuscaPedido(e.target.value)}
-                  />
-                </div>
-              </div>
-              <div className="filter-row">
-                <select className="filter-field" value={aprovadorFiltro} onChange={(e) => setAprovadorFiltro(e.target.value)}>
-                  <option>Todos os aprovadores</option>
-                  <option>SEAPI</option>
-                  <option>Destinatário</option>
-                </select>
-                <select className="filter-field" value={municipioFiltro} onChange={(e) => setMunicipioFiltro(e.target.value)}>
-                  <option>Todos os municípios</option>
-                  {municipiosDistintos.map((m) => (
-                    <option key={m}>{m}</option>
-                  ))}
-                </select>
-                <select className="filter-field" value={anomaliaFiltro} onChange={(e) => setAnomaliaFiltro(e.target.value)}>
-                  <option value="Todos">Todos os pedidos</option>
-                  <option value="COM_ANOMALIA">Somente anômalos</option>
-                  <option value="SEM_ANOMALIA">Sem anomalia</option>
-                </select>
-              </div>
-            </div>
-          )}
-        </form>
-
-      <div className="table-container">
-        <table className="data-table">
-          <thead>
-              <tr>
-                <th>Ator que está pedindo</th>
-                <th>Município</th>
-                <th>Quantidade</th>
-                <th>Situação</th>
-                <th>Data</th>
-                <th>Ações</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.length === 0 && (
-                <tr>
-                  <td colSpan={6}>
-                    <span className="aging-note" style={{ display: "block", padding: "12px 16px" }}>
-                      Nenhuma decisão pendente para o recorte selecionado — ajuste os filtros ou
-                      limpe a busca.
-                    </span>
-                  </td>
-                </tr>
-              )}
-              {rows.map((p) => {
-                const anom = anomaliasVolume.find((a) => a.ator === p.ator && a.qty === p.qtd);
-                return (
-                <tr key={p.id}>
-                  <td className="ator-cell">
-                    <strong>{p.ator}</strong>
-                    <small>{p.tipo}</small>
-                    {p.atendente && (
-                      <small className="atendente-linha">Solicitado pelo atendente: {p.atendente}</small>
-                    )}
-                    {anom && (
-                      <Badge tone="purple">
-                        Volume anômalo ×{anom.vezes.toLocaleString("pt-BR")} a média
-                      </Badge>
-                    )}
-                  </td>
-                  <td>{p.municipio}</td>
-                  <td>
-                    <strong>{p.qtd}</strong>
-                  </td>
-                  <td>{situacaoBadgeAprovacao(p)}</td>
-                  <td>{p.data}</td>
-                  <td>
-                    <div className="action-cell">
-                      {p.fila === "movimentacao" ? (
-                        <button className="text-btn" onClick={() => aprovarLancamento(p)}>
-                          Aprovar
-                        </button>
-                      ) : (
-                        <button className="text-btn" onClick={() => setRecusing(p)}>
-                          Recusar
-                        </button>
-                      )}
-                      <Link className="icon-btn" to={`${p.id}`} title="Ver detalhes">
-                        <Icon name="eye" size={16} />
-                      </Link>
-                    </div>
-                  </td>
-                </tr>
-                );
-              })}
-            </tbody>
-          </table>
-      </div>
-      <div className="panel-foot">
-        <span>
-          Fila unificada de decisões (RN-023/030) — o aprovador vem da célula da matriz
-          (SEAPI ou DESTINO; decisões de DESTINO ficam na Central de Pendências do destino).
-          Pedidos sinalizados em <strong>roxo</strong> excederam a guarda de volume (RN-031) —
-          aprovar executa, recusar registra o motivo.
-        </span>
-      </div>
-
-      {configAnomalia && (
-        <ModalShell
-          title="Parâmetros da guarda de volume"
-          subtitle="O que configura um pedido anômalo e como a fila o trata."
-          onClose={() => setConfigAnomalia(false)}
-        >
-          <div className="modal-body">
-            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-              <div>
-                <span className="filter-label" style={{ display: "block", marginBottom: 8 }}>
-                  MODO DA GUARDA
-                </span>
-                <div className="chip-set">
-                  {(["BLOQUEAR", "AVISAR", "DESABILITAR"] as const).map((m) => (
-                    <button
-                      key={m}
-                      className={`chip ${guardaVolume.modo === m ? "active" : ""}`}
-                      onClick={() => setGuardaVolume((g) => ({ ...g, modo: m }))}
-                    >
-                      {m === "BLOQUEAR"
-                        ? "Bloquear pedido anômalo"
-                        : m === "AVISAR"
-                          ? "Apenas avisar a SEAPI"
-                          : "Desabilitar a guarda"}
-                    </button>
-                  ))}
-                </div>
-                {guardaVolume.modo === "DESABILITAR" && (
-                  <p className="modal-copy" style={{ padding: "8px 0 0" }}>
-                    Guarda desabilitada — nenhuma avaliação de volume é feita na declaração: nada
-                    é marcado nem recusado. Anomalias já registradas permanecem como histórico.
-                  </p>
-                )}
-              </div>
-              <div>
-                <span className="filter-label" style={{ display: "block", marginBottom: 8 }}>
-                  MULTIPLICADOR DO LIMITE (× A MÉDIA DO ATOR)
-                </span>
-                <input
-                  className="filter-field"
-                  type="number"
-                  min={1}
-                  max={999}
-                  step={1}
-                  value={multTexto}
-                  disabled={guardaVolume.modo === "DESABILITAR"}
-                  style={{ maxWidth: 180 }}
-                  onChange={(e) => {
-                    const texto = e.target.value;
-                    setMultTexto(texto);
-                    if (!/^\d+$/.test(texto)) {
-                      setMultErro("Informe um número inteiro — sem casas decimais e sem sinais.");
-                      return;
-                    }
-                    const n = Number(texto);
-                    if (n < 1 || n > 999) {
-                      setMultErro("O multiplicador deve estar entre 1 e 999.");
-                      return;
-                    }
-                    setMultErro("");
-                    setGuardaVolume((g) => ({ ...g, multiplicador: n }));
-                  }}
-                />
-                {multErro && <span className="field-error" style={{ display: "block", marginTop: 6 }}>{multErro}</span>}
-                {guardaVolume.modo === "DESABILITAR" && (
-                  <p className="modal-copy" style={{ padding: "8px 0 0" }}>
-                    Sem efeito com a guarda desabilitada — o valor fica guardado e volta a valer
-                    quando a guarda for reativada.
-                  </p>
-                )}
-              </div>
-            </div>
-            <p className="modal-copy">
-              Baseline: média móvel de 90 dias dos pedidos do próprio ator. No modo{" "}
-              <strong>Bloquear</strong>, a declaração é recusada na hora — o pedido não entra na
-              fila. No modo <strong>Avisar</strong>, o pedido entra normalmente com badge de
-              volume anômalo e a SEAPI decide aprovar ou recusar como qualquer outro. No modo{" "}
-              <strong>Desabilitar</strong>, nenhuma avaliação de volume é feita.
-            </p>
-          </div>
-          <div className="modal-actions">
-            <button className="btn primary" onClick={() => setConfigAnomalia(false)}>
-              Concluído
-            </button>
-          </div>
-        </ModalShell>
-      )}
-      {recusing && (
-        <ModalShell
-          title={
-            recusing.fila === "movimentacao"
-              ? `Recusar lançamento de ${recusing.ator}`
-              : `Recusar pedido de ${recusing.ator}`
-          }
-          subtitle="O motivo é obrigatório e fica registrado na trilha de auditoria."
-          onClose={() => setRecusing(null)}
-        >
-          <div className="modal-body">
-            <label className="scan-input">
-              <span>MOTIVO DA RECUSA</span>
-              <div className="textarea-box">
-                <textarea
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  placeholder="Ex.: estoque central sem posição para o tipo solicitado"
-                />
-              </div>
-            </label>
-          </div>
-          <div className="modal-actions">
-            <button className="btn secondary" onClick={() => setRecusing(null)}>
-              Cancelar
-            </button>
-            <button
-              className="btn primary"
-              disabled={!reason.trim()}
-              onClick={confirmarRecusa}
-            >
-              Confirmar recusa
-            </button>
-          </div>
-        </ModalShell>
-      )}
-    </div>
-  );
-}
-
-// Badge de situação NA LENTE APROVAÇÕES (espécie decisão) — o que aguarda decisão da SEAPI
-function situacaoBadgeAprovacao(p: PedidoSda) {
-  return (
-    <Badge tone="yellow">
-      {p.fila === "movimentacao" ? "Lançamento aguardando aprovação" : "Solicitado"}
-    </Badge>
-  );
-}
-
 // Criação de solicitação de numeração à SEAPI — MESMO caminho/estado compartilhado pela
 // página "Solicitar faixa de numeração" (Nova solicitação) e pelo atalho inline da
 // insuficiência no modal de envio da fábrica (CR-018): nasce AGUARDANDO — a concessão é
