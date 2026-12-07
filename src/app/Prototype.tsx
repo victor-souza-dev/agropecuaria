@@ -36,6 +36,7 @@ type Page =
   | "meus-atendentes"
   | "pedidos"
   | "pedidos-sda"
+  | "aprovacoes"
   | "pedidos-sda-novo"
   | "numeracao-solicitada"
   | "numeracao-fabrica"
@@ -960,8 +961,9 @@ const nav: Record<Role, { id: Page; label: string; icon: string }[]> = {
     { id: "estoque", label: "Estoque", icon: "box" },
     { id: "historico", label: "Lançamentos", icon: "history" },
     { id: "pedidos-sda", label: "Pedidos", icon: "request" },
+    { id: "aprovacoes", label: "Aprovações", icon: "check" },
     { id: "habilitacao", label: "Gestão de estocadores", icon: "users" },
-    { id: "fabricas", label: "Cadastro de fábricas", icon: "factory" },
+    { id: "fabricas", label: "Agropecuárias e Fábricas", icon: "factory" },
     { id: "numeracao", label: "Gestão de numeração", icon: "hash" },
     { id: "numeracao-fabrica", label: "Numeração da fábrica", icon: "factory" },
     { id: "automacoes", label: "Automações de geração", icon: "document" },
@@ -979,10 +981,12 @@ const nav: Record<Role, { id: Page; label: string; icon: string }[]> = {
   ],
   prefeitura: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
+    { id: "solicitar", label: "Pedidos", icon: "request" },
     { id: "historico", label: "Lançamentos", icon: "history" },
   ],
   cooperativa: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
+    { id: "solicitar", label: "Pedidos", icon: "request" },
     { id: "historico", label: "Lançamentos", icon: "history" },
   ],
   ida: [
@@ -1029,8 +1033,8 @@ const pageMeta: Record<Page, [string, string]> = {
     "Habilite pessoas físicas e jurídicas como estocadores, gerencie atendentes e os perfis com suas regras de fluxo.",
   ],
   fabricas: [
-    "Cadastro de fábricas",
-    "Cadastre as fábricas de brincos (pessoas jurídicas) e gerencie os atendentes habilitados por CPF.",
+    "Agropecuárias e Fábricas",
+    "Cadastre as pessoas jurídicas do subsistema — agropecuárias (lojas) e fábricas de brincos — e gerencie os atendentes habilitados por CPF.",
   ],
   "meus-atendentes": [
     "Meus atendentes",
@@ -1038,7 +1042,11 @@ const pageMeta: Record<Page, [string, string]> = {
   ],
   "pedidos-sda": [
     "Pedidos",
-    "Pedidos de brincos e lançamentos com aprovação aguardando decisão — aprovar executa o lançamento; recusar registra o motivo.",
+    "Pedidos de brincos ao estoque central e à fabricação — registre, atenda do estoque ou encaminhe à fabricação.",
+  ],
+  aprovacoes: [
+    "Aprovações",
+    "Fila unificada de decisões — lançamentos e pedidos aguardando a SEAPI, com a guarda de volume e os parâmetros de anomalia.",
   ],
   "pedidos-sda-novo": [
     "Novo pedido de brincos",
@@ -2894,6 +2902,7 @@ export function ModulePage({ page }: { page: Page }) {
           fabricas={context.fabricas}
           setFabricas={context.setFabricas}
           atendentesFabrica={context.atendentesFabrica}
+          atendentes={context.atendentes}
           estocadores={context.estocadores}
           setEstocadores={context.setEstocadores}
         />
@@ -2916,12 +2925,20 @@ export function ModulePage({ page }: { page: Page }) {
           notify={context.notify}
           pedidos={context.pedidosSda}
           setPedidos={context.setPedidosSda}
+          pedidosFabrica={context.pedidosFabrica}
+          setPedidosFabrica={context.setPedidosFabrica}
+          fabricas={context.fabricas}
+        />
+      );
+    case "aprovacoes":
+      return (
+        <AprovacoesPage
+          notify={context.notify}
+          pedidos={context.pedidosSda}
+          setPedidos={context.setPedidosSda}
           guardaVolume={context.guardaVolume}
           setGuardaVolume={context.setGuardaVolume}
           anomaliasVolume={context.anomaliasVolume}
-          setPedidosFabrica={context.setPedidosFabrica}
-          pedidosFabrica={context.pedidosFabrica}
-          fabricas={context.fabricas}
         />
       );
     case "pedidos-sda-novo":
@@ -2997,7 +3014,7 @@ export function ModulePage({ page }: { page: Page }) {
       );
     case "solicitar":
       return (
-        <RequestPage
+        <PedidosSolicitantePage
           role={context.role}
           requests={context.requests}
           onCreate={context.createRequest}
@@ -11597,6 +11614,7 @@ function FabricasPage({
   fabricas,
   setFabricas,
   atendentesFabrica,
+  atendentes,
   estocadores,
   setEstocadores,
 }: {
@@ -11605,12 +11623,16 @@ function FabricasPage({
   fabricas: Fabrica[];
   setFabricas: React.Dispatch<React.SetStateAction<Fabrica[]>>;
   atendentesFabrica: Record<string, Atendente[]>;
+  atendentes: Record<string, Atendente[]>;
   estocadores: Estocador[];
   setEstocadores: React.Dispatch<React.SetStateAction<Estocador[]>>;
 }) {
   const navigate = useNavigate();
   const [busca, setBusca] = useState("");
   const [filtroSituacao, setFiltroSituacao] = useState("Todas as situações");
+  // Filtro de TIPO (chips Todos × Fábricas × Agropecuárias) — a tabela lista as DUAS espécies
+  // de PJ do subsistema (vocabulário do legado: menu "Agropecuária" geria a PJ + atendentes)
+  const [filtroTipo, setFiltroTipo] = useState<"Todos" | "FABRICA" | "AGROPECUARIA">("Todos");
   const [filtersExpanded, setFiltersExpanded] = useState(true);
   const [cadastroAberto, setCadastroAberto] = useState(false);
   // Modal de criação com DESTINO: Fábrica (tabela desta tela) × Agropecuária (nasce como
@@ -11622,23 +11644,48 @@ function FabricasPage({
   const [usuarioSel, setUsuarioSel] = useState<{ usuario: string; nome: string } | null>(null);
   const [usuarioListaAberta, setUsuarioListaAberta] = useState(false);
   const [erroCadastro, setErroCadastro] = useState("");
-  const rows = fabricas.filter((f) => {
-    if (filtroSituacao === "Ativas" && !f.active) return false;
-    if (filtroSituacao === "Inativas" && f.active) return false;
+  // Tabela UNIFICADA das PJ do subsistema (semântica do legado: o menu "Agropecuária" geria
+  // TODAS as agropecuárias-PJ, não só as recém-criadas — aqui entram as LOJA_AGROPECUARIA
+  // do cadastro de estocadores (seeds + habilitadas) + as fábricas da fatia própria)
+  const agropecuarias = estocadores.filter((e) => e.perfil === "LOJA_AGROPECUARIA");
+  const linhas = [
+    ...fabricas.map((f) => ({
+      tipo: "FABRICA" as const,
+      nome: f.razaoSocial,
+      doc: f.cnpj || "CNPJ não informado",
+      usuario: f.usuario ?? null,
+      active: f.active,
+      nAtendentes: (atendentesFabrica[f.razaoSocial] ?? []).filter((a) => a.situacao === "ATIVO")
+        .length,
+      dest: `/${role}/fabricas/${encodeURIComponent(f.razaoSocial)}`,
+    })),
+    ...agropecuarias.map((e) => ({
+      tipo: "AGROPECUARIA" as const,
+      nome: e.name,
+      doc: e.doc,
+      usuario: null,
+      active: e.active,
+      nAtendentes: (atendentes[e.name] ?? []).filter((a) => a.situacao === "ATIVO").length,
+      dest: `/${role}/habilitacao/estocador/${encodeURIComponent(e.name)}`,
+    })),
+  ];
+  const rows = linhas.filter((l) => {
+    if (filtroTipo !== "Todos" && l.tipo !== filtroTipo) return false;
+    if (filtroSituacao === "Ativas" && !l.active) return false;
+    if (filtroSituacao === "Inativas" && l.active) return false;
     const q = busca.trim().toLowerCase();
-    if (q && !`${f.razaoSocial} ${f.cnpj} ${f.cidade}`.toLowerCase().includes(q)) return false;
+    if (q && !`${l.nome} ${l.doc}`.toLowerCase().includes(q)) return false;
     return true;
   });
   const activeFilterCount = [
+    filtroTipo !== "Todos",
     filtroSituacao !== "Todas as situações",
     busca.trim() !== "",
   ].filter(Boolean).length;
   function clearFilters() {
     setBusca("");
+    setFiltroTipo("Todos");
     setFiltroSituacao("Todas as situações");
-  }
-  function contagemAtivos(f: Fabrica) {
-    return (atendentesFabrica[f.razaoSocial] ?? []).filter((a) => a.situacao === "ATIVO").length;
   }
   function abrirCadastro() {
     setTipoCadastro("FABRICA");
@@ -11711,10 +11758,10 @@ function FabricasPage({
   return (
     <div className="page-container">
       <section className="header">
-        <h3>Fábricas cadastradas</h3>
+        <h3>Agropecuárias e Fábricas</h3>
         <div className="header-actions">
           <button className="btn primary" onClick={abrirCadastro}>
-            <Icon name="plus" /> Cadastrar fábrica
+            <Icon name="plus" /> Cadastrar PJ
           </button>
         </div>
       </section>
@@ -11758,6 +11805,21 @@ function FabricasPage({
               </div>
             </div>
             <div className="filter-row">
+              <div className="filter-field">
+                <span className="period-label">Tipo de PJ</span>
+                <div className="chip-set" style={{ flexWrap: "wrap" }}>
+                  {(["Todos", "FABRICA", "AGROPECUARIA"] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      className={`chip ${filtroTipo === t ? "active" : ""}`}
+                      onClick={() => setFiltroTipo(t)}
+                    >
+                      {t === "Todos" ? "Todos" : t === "FABRICA" ? "Fábricas" : "Agropecuárias"}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <select className="filter-field" value={filtroSituacao} onChange={(e) => setFiltroSituacao(e.target.value)}>
                 <option>Todas as situações</option>
                 <option>Ativas</option>
@@ -11772,7 +11834,8 @@ function FabricasPage({
         <table className="data-table">
           <thead>
             <tr>
-              <th>Fábrica</th>
+              <th>Pessoa jurídica</th>
+              <th>Tipo</th>
               <th>Usuária do sistema</th>
               <th>Situação</th>
               <th>Atendentes</th>
@@ -11780,23 +11843,25 @@ function FabricasPage({
             </tr>
           </thead>
           <tbody>
-            {rows.map((f) => (
-              <tr key={f.razaoSocial}>
+            {rows.map((l) => (
+              <tr key={`${l.tipo}-${l.nome}`}>
                 <td className="range-cell">
-                  <strong>{f.razaoSocial}</strong>
-                  <span>{f.cnpj || "CNPJ não informado"}</span>
+                  <strong>{l.nome}</strong>
+                  <span>{l.doc}</span>
                 </td>
-                <td>{f.usuario ?? "—"}</td>
                 <td>
-                  <Badge tone={f.active ? "green" : "neutral"}>{f.active ? "Ativa" : "Inativa"}</Badge>
+                  <Badge tone={l.tipo === "FABRICA" ? "blue" : "green"}>
+                    {l.tipo === "FABRICA" ? "Fábrica" : "Agropecuária"}
+                  </Badge>
                 </td>
-                <td>{contagemAtivos(f)}</td>
+                <td>{l.usuario ?? "—"}</td>
+                <td>
+                  <Badge tone={l.active ? "green" : "neutral"}>{l.active ? "Ativa" : "Inativa"}</Badge>
+                </td>
+                <td>{l.nAtendentes}</td>
                 <td className="td-actions">
                   <div className="action-cell">
-                    <button
-                      className="text-btn"
-                      onClick={() => navigate(`/${role}/fabricas/${encodeURIComponent(f.razaoSocial)}`)}
-                    >
+                    <button className="text-btn" onClick={() => navigate(l.dest)}>
                       Detalhes
                     </button>
                   </div>
@@ -11805,13 +11870,13 @@ function FabricasPage({
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={5}>
+                <td colSpan={6}>
                   <div className="empty">
                     <div>
                       <Icon name="factory" size={27} />
                     </div>
-                    <strong>Nenhuma fábrica cadastrada</strong>
-                    <span>Ajuste os filtros ou cadastre a primeira fábrica de brincos.</span>
+                    <strong>Nenhuma PJ neste filtro</strong>
+                    <span>Ajuste os filtros ou cadastre a primeira fábrica/agropecuária.</span>
                   </div>
                 </td>
               </tr>
@@ -11820,7 +11885,7 @@ function FabricasPage({
         </table>
       </div>
       <div className="panel-foot">
-        <span>Exibindo {rows.length} de {fabricas.length} fábricas</span>
+        <span>Exibindo {rows.length} de {linhas.length} pessoas jurídicas</span>
       </div>
 
       {cadastroAberto && (
@@ -16225,9 +16290,6 @@ function PedidosSdaPage({
   notify,
   pedidos,
   setPedidos,
-  guardaVolume,
-  setGuardaVolume,
-  anomaliasVolume,
   pedidosFabrica,
   setPedidosFabrica,
   fabricas,
@@ -16235,65 +16297,38 @@ function PedidosSdaPage({
   notify: (m: string) => void;
   pedidos: PedidoSda[];
   setPedidos: React.Dispatch<React.SetStateAction<PedidoSda[]>>;
-  guardaVolume: { modo: "BLOQUEAR" | "AVISAR" | "DESABILITAR"; multiplicador: number };
-  setGuardaVolume: React.Dispatch<
-    React.SetStateAction<{ modo: "BLOQUEAR" | "AVISAR" | "DESABILITAR"; multiplicador: number }>
-  >;
-  anomaliasVolume: { quando: string; ator: string; qty: number; media: number; vezes: number; modo: "BLOQUEAR" | "AVISAR" }[];
   pedidosFabrica: PedidoFabrica[];
   setPedidosFabrica: React.Dispatch<React.SetStateAction<PedidoFabrica[]>>;
   fabricas: Fabrica[];
 }) {
-  const [recusing, setRecusing] = useState<PedidoSda | null>(null);
-  const [configAnomalia, setConfigAnomalia] = useState(false);
-  // Multiplicador da guarda — entrada numérica livre (inteiro ≥ 1, teto 999): o texto local
-  // é a fonte do input; só valores válidos commitam em guardaVolume (erro inline honesto).
-  const [multTexto, setMultTexto] = useState(String(guardaVolume.multiplicador));
-  const [multErro, setMultErro] = useState("");
   const [buscaPedido, setBuscaPedido] = useState("");
   const [situacaoFiltro, setSituacaoFiltro] = useState("Todas as situações");
-  const [filaFiltro, setFilaFiltro] = useState("Todas as filas");
-  const [aprovadorFiltro, setAprovadorFiltro] = useState("Todos os aprovadores");
   const [municipioFiltro, setMunicipioFiltro] = useState("Todos os municípios");
-  const [anomaliaFiltro, setAnomaliaFiltro] = useState("Todos");
   const [filtersExpanded, setFiltersExpanded] = useState(true);
 
   const municipiosDistintos = [...new Set(pedidos.map((p) => p.municipio))];
+  // Lente DEMANDA: só a fila de pedidos (lançamentos sob aprovação moram na Aprovações)
   const rows = pedidos.filter((p) => {
+    if (p.fila !== "pedido") return false;
     if (situacaoFiltro === "Solicitado" && p.situacao !== "SOLICITADO") return false;
     if (situacaoFiltro === "Enviado" && p.situacao !== "ENVIADO") return false;
     if (situacaoFiltro === "Concluído" && p.situacao !== "CONCLUIDO") return false;
     if (situacaoFiltro === "Recusado" && p.situacao !== "RECUSADO") return false;
-    if (filaFiltro === "Pedidos de brincos" && p.fila !== "pedido") return false;
-    if (filaFiltro === "Lançamentos" && p.fila !== "movimentacao") return false;
-    if (aprovadorFiltro === "SEAPI" && p.aprovador !== "SEAPI") return false;
-    if (aprovadorFiltro === "Destinatário" && p.aprovador !== "DESTINO") return false;
     if (municipioFiltro !== "Todos os municípios" && p.municipio !== municipioFiltro) return false;
-    // RN-031: recorte por guarda de volume — anomalia = ator + quantidade marcados na fila
-    const temAnomalia = anomaliasVolume.some((a) => a.ator === p.ator && a.qty === p.qtd);
-    if (anomaliaFiltro === "COM_ANOMALIA" && !temAnomalia) return false;
-    if (anomaliaFiltro === "SEM_ANOMALIA" && temAnomalia) return false;
     const q = buscaPedido.trim().toLowerCase();
     if (q && !`${p.ator} ${p.municipio} ${p.tipo}`.toLowerCase().includes(q)) return false;
     return true;
   });
   const activeFilterCount = [
     situacaoFiltro !== "Todas as situações",
-    filaFiltro !== "Todas as filas",
-    aprovadorFiltro !== "Todos os aprovadores",
     municipioFiltro !== "Todos os municípios",
-    anomaliaFiltro !== "Todos",
     buscaPedido.trim() !== "",
   ].filter(Boolean).length;
   function clearFilters() {
     setBuscaPedido("");
     setSituacaoFiltro("Todas as situações");
-    setFilaFiltro("Todas as filas");
-    setAprovadorFiltro("Todos os aprovadores");
     setMunicipioFiltro("Todos os municípios");
-    setAnomaliaFiltro("Todos");
   }
-  const [reason, setReason] = useState("");
   const [atending, setAtending] = useState<PedidoSda | null>(null);
   const [atendMode, setAtendMode] = useState<"estoque" | "fabricar">("estoque");
   const [atendBrincoTipo, setAtendBrincoTipo] = useState<string>("INTERNACIONAL");
@@ -16377,46 +16412,21 @@ function PedidosSdaPage({
     }
     setAtending(null);
   }
-  function confirmarRecusa() {
-    if (recusing && reason.trim()) {
-      setPedidos((current) =>
-        current.map((item) =>
-          item.id === recusing.id
-            ? { ...item, situacao: "RECUSADO", motivo: reason.trim() }
-            : item,
-        ),
-      );
-      notify("Pedido recusado com motivo registrado na trilha de auditoria.");
-      setRecusing(null);
-      setReason("");
-    }
-  }
   return (
     <div className="page-container">
       <section className="header">
-        <h3>Fila de aprovações</h3>
+        <h3>Pedidos</h3>
         <div className="header-actions">
-          <Badge
-            tone={
-              guardaVolume.modo === "BLOQUEAR"
-                ? "red"
-                : guardaVolume.modo === "DESABILITAR"
-                  ? "neutral"
-                  : "blue"
-            }
-          >
-            {guardaVolume.modo === "DESABILITAR"
-              ? "Anomalias: Desabilitada"
-              : `Anomalias: ${guardaVolume.modo === "BLOQUEAR" ? "Bloquear" : "Avisar"} · ×${guardaVolume.multiplicador}`}
-          </Badge>
-          <button className="btn secondary" onClick={() => setConfigAnomalia(true)}>
-            <Icon name="alert" size={15} /> Parâmetros de anomalia
-          </button>
           <Link to="novo" className="btn primary">
             <Icon name="plus" /> Novo pedido
           </Link>
         </div>
       </section>
+      <div className="dash-note">
+        Pedidos ao estoque central e à fabricação — a lente de DEMANDA: registre pedidos de
+        atores, atenda do estoque central ou encaminhe à fabricação com faixa dedicada.
+        Decisões de fornecimento e governança ficam na tela <strong>Aprovações</strong>.
+      </div>
       <form className="filters-card" onSubmit={(e) => e.preventDefault()}>
           <div className="filters-header">
             <button type="button" className="filters-toggle" onClick={() => setFiltersExpanded((v) => !v)}>
@@ -16463,26 +16473,11 @@ function PedidosSdaPage({
                   <option>Concluído</option>
                   <option>Recusado</option>
                 </select>
-                <select className="filter-field" value={filaFiltro} onChange={(e) => setFilaFiltro(e.target.value)}>
-                  <option>Todas as filas</option>
-                  <option>Pedidos de brincos</option>
-                  <option>Lançamentos</option>
-                </select>
-                <select className="filter-field" value={aprovadorFiltro} onChange={(e) => setAprovadorFiltro(e.target.value)}>
-                  <option>Todos os aprovadores</option>
-                  <option>SEAPI</option>
-                  <option>Destinatário</option>
-                </select>
                 <select className="filter-field" value={municipioFiltro} onChange={(e) => setMunicipioFiltro(e.target.value)}>
                   <option>Todos os municípios</option>
                   {municipiosDistintos.map((m) => (
                     <option key={m}>{m}</option>
                   ))}
-                </select>
-                <select className="filter-field" value={anomaliaFiltro} onChange={(e) => setAnomaliaFiltro(e.target.value)}>
-                  <option value="Todos">Todos os pedidos</option>
-                  <option value="COM_ANOMALIA">Somente anômalos</option>
-                  <option value="SEM_ANOMALIA">Sem anomalia</option>
                 </select>
               </div>
             </div>
@@ -16512,7 +16507,6 @@ function PedidosSdaPage({
                 </tr>
               )}
               {rows.map((p) => {
-                const anom = anomaliasVolume.find((a) => a.ator === p.ator && a.qty === p.qtd);
                 return (
                 <tr key={p.id}>
                   <td className="ator-cell">
@@ -16520,11 +16514,6 @@ function PedidosSdaPage({
                     <small>{p.tipo}</small>
                     {p.atendente && (
                       <small className="atendente-linha">Solicitado pelo atendente: {p.atendente}</small>
-                    )}
-                    {anom && (
-                      <Badge tone="purple">
-                        Volume anômalo ×{anom.vezes.toLocaleString("pt-BR")} a média
-                      </Badge>
                     )}
                   </td>
                   <td>{p.municipio}</td>
@@ -16536,35 +16525,9 @@ function PedidosSdaPage({
                   <td>
                     <div className="action-cell">
                       {p.situacao === "SOLICITADO" && (
-                        <>
-                          {p.fila === "movimentacao" ? (
-                            <button
-                              className="text-btn"
-                              onClick={() => {
-                                setPedidos((prev) =>
-                                  prev.map((x) =>
-                                    x.id === p.id
-                                      ? { ...x, situacao: "CONCLUIDO", mov: `#LAN-2025-${1850 + p.id}` }
-                                      : x,
-                                  ),
-                                );
-                                notify("Transferência aprovada e executada — custódia movida para o destinatário.");
-                              }}
-                            >
-                              Aprovar
-                            </button>
-                          ) : (
-                            <button className="text-btn" onClick={() => abrirAtendimento(p)}>
-                              {p.origem === "SEAPI" ? "Enviar pedido" : "Aprovar e enviar"}
-                            </button>
-                          )}
-                          <button
-                            className="text-btn danger-link"
-                            onClick={() => setRecusing(p)}
-                          >
-                            Recusar
-                          </button>
-                        </>
+                        <button className="text-btn" onClick={() => abrirAtendimento(p)}>
+                          {p.origem === "SEAPI" ? "Enviar pedido" : "Atender pedido"}
+                        </button>
                       )}
                       <Link className="icon-btn" to={`${p.id}`} title="Ver detalhes">
                         <Icon name="eye" size={16} />
@@ -16579,99 +16542,12 @@ function PedidosSdaPage({
       </div>
       <div className="panel-foot">
         <span>
-          Exibindo {rows.length} de {pedidos.length} registros · estoque central como origem
-          única. Pedidos sinalizados em <strong>roxo</strong> excederam a guarda de volume
-          (RN-031) — a decisão é a mesma da fila: aprovar envia, recusar registra o motivo.
+          Exibindo {rows.length} de {pedidos.length} pedidos — a lente de demanda: atender do
+          estoque central ou encaminhar à fabricação; decisões de fornecimento e governança
+          ficam na tela Aprovações.
         </span>
       </div>
 
-      {configAnomalia && (
-        <ModalShell
-          title="Parâmetros da guarda de volume"
-          subtitle="O que configura um pedido anômalo e como a fila o trata."
-          onClose={() => setConfigAnomalia(false)}
-        >
-          <div className="modal-body">
-            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-              <div>
-                <span className="filter-label" style={{ display: "block", marginBottom: 8 }}>
-                  MODO DA GUARDA
-                </span>
-                <div className="chip-set">
-                  {(["BLOQUEAR", "AVISAR", "DESABILITAR"] as const).map((m) => (
-                    <button
-                      key={m}
-                      className={`chip ${guardaVolume.modo === m ? "active" : ""}`}
-                      onClick={() => setGuardaVolume((g) => ({ ...g, modo: m }))}
-                    >
-                      {m === "BLOQUEAR"
-                        ? "Bloquear pedido anômalo"
-                        : m === "AVISAR"
-                          ? "Apenas avisar a SEAPI"
-                          : "Desabilitar a guarda"}
-                    </button>
-                  ))}
-                </div>
-                {guardaVolume.modo === "DESABILITAR" && (
-                  <p className="modal-copy" style={{ padding: "8px 0 0" }}>
-                    Guarda desabilitada — nenhuma avaliação de volume é feita na declaração: nada
-                    é marcado nem recusado. Anomalias já registradas permanecem como histórico.
-                  </p>
-                )}
-              </div>
-              <div>
-                <span className="filter-label" style={{ display: "block", marginBottom: 8 }}>
-                  MULTIPLICADOR DO LIMITE (× A MÉDIA DO ATOR)
-                </span>
-                <input
-                  className="filter-field"
-                  type="number"
-                  min={1}
-                  max={999}
-                  step={1}
-                  value={multTexto}
-                  disabled={guardaVolume.modo === "DESABILITAR"}
-                  style={{ maxWidth: 180 }}
-                  onChange={(e) => {
-                    const texto = e.target.value;
-                    setMultTexto(texto);
-                    if (!/^\d+$/.test(texto)) {
-                      setMultErro("Informe um número inteiro — sem casas decimais e sem sinais.");
-                      return;
-                    }
-                    const n = Number(texto);
-                    if (n < 1 || n > 999) {
-                      setMultErro("O multiplicador deve estar entre 1 e 999.");
-                      return;
-                    }
-                    setMultErro("");
-                    setGuardaVolume((g) => ({ ...g, multiplicador: n }));
-                  }}
-                />
-                {multErro && <span className="field-error" style={{ display: "block", marginTop: 6 }}>{multErro}</span>}
-                {guardaVolume.modo === "DESABILITAR" && (
-                  <p className="modal-copy" style={{ padding: "8px 0 0" }}>
-                    Sem efeito com a guarda desabilitada — o valor fica guardado e volta a valer
-                    quando a guarda for reativada.
-                  </p>
-                )}
-              </div>
-            </div>
-            <p className="modal-copy">
-              Baseline: média móvel de 90 dias dos pedidos do próprio ator. No modo{" "}
-              <strong>Bloquear</strong>, a declaração é recusada na hora — o pedido não entra na
-              fila. No modo <strong>Avisar</strong>, o pedido entra normalmente com badge de
-              volume anômalo e a SEAPI decide aprovar ou recusar como qualquer outro. No modo{" "}
-              <strong>Desabilitar</strong>, nenhuma avaliação de volume é feita.
-            </p>
-          </div>
-          <div className="modal-actions">
-            <button className="btn primary" onClick={() => setConfigAnomalia(false)}>
-              Concluído
-            </button>
-          </div>
-        </ModalShell>
-      )}
       {atending && (
         <ModalShell
           title={`Atender pedido de ${atending.ator}`}
@@ -16836,6 +16712,351 @@ function PedidosSdaPage({
           </div>
         </ModalShell>
       )}
+    </div>
+  );
+}
+
+// Aprovações da SEAPI — a fila unificada de DECISÕES (spec §15): lançamentos sob aprovação
+// + pedidos aguardando decisão da SEAPI (recusa com motivo) + TODA a guarda de volume
+// (CR-037 — badge de configuração, parâmetros, filtro e badges de anomalia). A execução da
+// demanda (atendimento rota A/B) fica na tela Pedidos — as duas compartilham as mesmas
+// fatias pelo contexto, nada de estado duplicado.
+function AprovacoesPage({
+  notify,
+  pedidos,
+  setPedidos,
+  guardaVolume,
+  setGuardaVolume,
+  anomaliasVolume,
+}: {
+  notify: (m: string) => void;
+  pedidos: PedidoSda[];
+  setPedidos: React.Dispatch<React.SetStateAction<PedidoSda[]>>;
+  guardaVolume: { modo: "BLOQUEAR" | "AVISAR" | "DESABILITAR"; multiplicador: number };
+  setGuardaVolume: React.Dispatch<
+    React.SetStateAction<{ modo: "BLOQUEAR" | "AVISAR" | "DESABILITAR"; multiplicador: number }>
+  >;
+  anomaliasVolume: { quando: string; ator: string; qty: number; media: number; vezes: number; modo: "BLOQUEAR" | "AVISAR" }[];
+}) {
+  const [recusing, setRecusing] = useState<PedidoSda | null>(null);
+  const [configAnomalia, setConfigAnomalia] = useState(false);
+  const [reason, setReason] = useState("");
+  // Multiplicador da guarda — entrada numérica livre (inteiro ≥ 1, teto 999): o texto local
+  // é a fonte do input; só valores válidos commitam em guardaVolume (erro inline honesto).
+  const [multTexto, setMultTexto] = useState(String(guardaVolume.multiplicador));
+  const [multErro, setMultErro] = useState("");
+  const [buscaPedido, setBuscaPedido] = useState("");
+  const [situacaoFiltro, setSituacaoFiltro] = useState("Solicitado");
+  const [aprovadorFiltro, setAprovadorFiltro] = useState("Todos os aprovadores");
+  const [municipioFiltro, setMunicipioFiltro] = useState("Todos os municípios");
+  const [anomaliaFiltro, setAnomaliaFiltro] = useState("Todos");
+  const [filtersExpanded, setFiltersExpanded] = useState(true);
+
+  // Lente GOVERNANÇA: o que aguarda DECISÃO da SEAPI — pedidos + lançamentos em SOLICITADO
+  const decisoes = pedidos.filter((p) => p.situacao === "SOLICITADO");
+  const municipiosDistintos = [...new Set(decisoes.map((p) => p.municipio))];
+  const rows = decisoes.filter((p) => {
+    if (situacaoFiltro !== "Todas as situações" && p.situacao !== "SOLICITADO") return false;
+    if (aprovadorFiltro === "SEAPI" && p.aprovador !== "SEAPI") return false;
+    if (aprovadorFiltro === "Destinatário" && p.aprovador !== "DESTINO") return false;
+    if (municipioFiltro !== "Todos os municípios" && p.municipio !== municipioFiltro) return false;
+    // RN-031: recorte por guarda de volume — anomalia = ator + quantidade marcados na fila
+    const temAnomalia = anomaliasVolume.some((a) => a.ator === p.ator && a.qty === p.qtd);
+    if (anomaliaFiltro === "COM_ANOMALIA" && !temAnomalia) return false;
+    if (anomaliaFiltro === "SEM_ANOMALIA" && temAnomalia) return false;
+    const q = buscaPedido.trim().toLowerCase();
+    if (q && !`${p.ator} ${p.municipio} ${p.tipo}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const activeFilterCount = [
+    situacaoFiltro !== "Solicitado",
+    aprovadorFiltro !== "Todos os aprovadores",
+    municipioFiltro !== "Todos os municípios",
+    anomaliaFiltro !== "Todos",
+    buscaPedido.trim() !== "",
+  ].filter(Boolean).length;
+  function clearFilters() {
+    setBuscaPedido("");
+    setSituacaoFiltro("Solicitado");
+    setAprovadorFiltro("Todos os aprovadores");
+    setMunicipioFiltro("Todos os municípios");
+    setAnomaliaFiltro("Todos");
+  }
+  function aprovarLancamento(p: PedidoSda) {
+    setPedidos((prev) =>
+      prev.map((x) =>
+        x.id === p.id
+          ? { ...x, situacao: "CONCLUIDO", mov: `#LAN-2025-${1850 + p.id}` }
+          : x,
+      ),
+    );
+    notify("Transferência aprovada e executada — custódia movida para o destinatário.");
+  }
+  function confirmarRecusa() {
+    if (recusing && reason.trim()) {
+      setPedidos((current) =>
+        current.map((item) =>
+          item.id === recusing.id
+            ? { ...item, situacao: "RECUSADO", motivo: reason.trim() }
+            : item,
+        ),
+      );
+      notify("Pedido recusado com motivo registrado na trilha de auditoria.");
+      setRecusing(null);
+      setReason("");
+    }
+  }
+  return (
+    <div className="page-container">
+      <section className="header">
+        <h3>Aprovações</h3>
+        <div className="header-actions">
+          <Badge
+            tone={
+              guardaVolume.modo === "BLOQUEAR"
+                ? "red"
+                : guardaVolume.modo === "DESABILITAR"
+                  ? "neutral"
+                  : "blue"
+            }
+          >
+            {guardaVolume.modo === "DESABILITAR"
+              ? "Anomalias: Desabilitada"
+              : `Anomalias: ${guardaVolume.modo === "BLOQUEAR" ? "Bloquear" : "Avisar"} · ×${guardaVolume.multiplicador}`}
+          </Badge>
+          <button className="btn secondary" onClick={() => setConfigAnomalia(true)}>
+            <Icon name="alert" size={15} /> Parâmetros de anomalia
+          </button>
+        </div>
+      </section>
+      <div className="dash-note">
+        Decisões de fornecimento e governança — a lente de APROVAÇÃO: lançamentos e pedidos
+        aguardando decisão da SEAPI (aprovar executa; recusar registra o motivo). Os pedidos em
+        atendimento (rota do estoque central × fabricação) ficam na tela <strong>Pedidos</strong>.
+      </div>
+      <form className="filters-card" onSubmit={(e) => e.preventDefault()}>
+          <div className="filters-header">
+            <button type="button" className="filters-toggle" onClick={() => setFiltersExpanded((v) => !v)}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                <path d={filtersExpanded ? "M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z" : "M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"}/>
+              </svg>
+              <span className="filters-title">Filtros</span>
+              {activeFilterCount > 0 && <span className="filter-count-badge">{activeFilterCount}</span>}
+            </button>
+            <div className="filters-header-actions">
+              <button type="button" className="btn-search">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                </svg>
+                Pesquisar
+              </button>
+              <button type="button" className="btn-clear" onClick={clearFilters}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                </svg>
+                Limpar
+              </button>
+            </div>
+          </div>
+          {filtersExpanded && (
+            <div className="filters-body">
+              <div className="filter-row filter-row--full">
+                <div className="search-field filter-field">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                  </svg>
+                  <input
+                    placeholder="Buscar por ator, município ou tipo..."
+                    value={buscaPedido}
+                    onChange={(e) => setBuscaPedido(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="filter-row">
+                <select className="filter-field" value={aprovadorFiltro} onChange={(e) => setAprovadorFiltro(e.target.value)}>
+                  <option>Todos os aprovadores</option>
+                  <option>SEAPI</option>
+                  <option>Destinatário</option>
+                </select>
+                <select className="filter-field" value={municipioFiltro} onChange={(e) => setMunicipioFiltro(e.target.value)}>
+                  <option>Todos os municípios</option>
+                  {municipiosDistintos.map((m) => (
+                    <option key={m}>{m}</option>
+                  ))}
+                </select>
+                <select className="filter-field" value={anomaliaFiltro} onChange={(e) => setAnomaliaFiltro(e.target.value)}>
+                  <option value="Todos">Todos os pedidos</option>
+                  <option value="COM_ANOMALIA">Somente anômalos</option>
+                  <option value="SEM_ANOMALIA">Sem anomalia</option>
+                </select>
+              </div>
+            </div>
+          )}
+        </form>
+
+      <div className="table-container">
+        <table className="data-table">
+          <thead>
+              <tr>
+                <th>Ator que está pedindo</th>
+                <th>Município</th>
+                <th>Quantidade</th>
+                <th>Situação</th>
+                <th>Data</th>
+                <th>Ações</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.length === 0 && (
+                <tr>
+                  <td colSpan={6}>
+                    <span className="aging-note" style={{ display: "block", padding: "12px 16px" }}>
+                      Nenhuma decisão pendente para o recorte selecionado — ajuste os filtros ou
+                      limpe a busca.
+                    </span>
+                  </td>
+                </tr>
+              )}
+              {rows.map((p) => {
+                const anom = anomaliasVolume.find((a) => a.ator === p.ator && a.qty === p.qtd);
+                return (
+                <tr key={p.id}>
+                  <td className="ator-cell">
+                    <strong>{p.ator}</strong>
+                    <small>{p.tipo}</small>
+                    {p.atendente && (
+                      <small className="atendente-linha">Solicitado pelo atendente: {p.atendente}</small>
+                    )}
+                    {anom && (
+                      <Badge tone="purple">
+                        Volume anômalo ×{anom.vezes.toLocaleString("pt-BR")} a média
+                      </Badge>
+                    )}
+                  </td>
+                  <td>{p.municipio}</td>
+                  <td>
+                    <strong>{p.qtd}</strong>
+                  </td>
+                  <td>{situacaoBadgeAprovacao(p)}</td>
+                  <td>{p.data}</td>
+                  <td>
+                    <div className="action-cell">
+                      {p.fila === "movimentacao" ? (
+                        <button className="text-btn" onClick={() => aprovarLancamento(p)}>
+                          Aprovar
+                        </button>
+                      ) : (
+                        <button className="text-btn" onClick={() => setRecusing(p)}>
+                          Recusar
+                        </button>
+                      )}
+                      <Link className="icon-btn" to={`${p.id}`} title="Ver detalhes">
+                        <Icon name="eye" size={16} />
+                      </Link>
+                    </div>
+                  </td>
+                </tr>
+                );
+              })}
+            </tbody>
+          </table>
+      </div>
+      <div className="panel-foot">
+        <span>
+          Fila unificada de decisões (RN-023/030) — o aprovador vem da célula da matriz
+          (SEAPI ou DESTINO; decisões de DESTINO ficam na Central de Pendências do destino).
+          Pedidos sinalizados em <strong>roxo</strong> excederam a guarda de volume (RN-031) —
+          aprovar executa, recusar registra o motivo.
+        </span>
+      </div>
+
+      {configAnomalia && (
+        <ModalShell
+          title="Parâmetros da guarda de volume"
+          subtitle="O que configura um pedido anômalo e como a fila o trata."
+          onClose={() => setConfigAnomalia(false)}
+        >
+          <div className="modal-body">
+            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+              <div>
+                <span className="filter-label" style={{ display: "block", marginBottom: 8 }}>
+                  MODO DA GUARDA
+                </span>
+                <div className="chip-set">
+                  {(["BLOQUEAR", "AVISAR", "DESABILITAR"] as const).map((m) => (
+                    <button
+                      key={m}
+                      className={`chip ${guardaVolume.modo === m ? "active" : ""}`}
+                      onClick={() => setGuardaVolume((g) => ({ ...g, modo: m }))}
+                    >
+                      {m === "BLOQUEAR"
+                        ? "Bloquear pedido anômalo"
+                        : m === "AVISAR"
+                          ? "Apenas avisar a SEAPI"
+                          : "Desabilitar a guarda"}
+                    </button>
+                  ))}
+                </div>
+                {guardaVolume.modo === "DESABILITAR" && (
+                  <p className="modal-copy" style={{ padding: "8px 0 0" }}>
+                    Guarda desabilitada — nenhuma avaliação de volume é feita na declaração: nada
+                    é marcado nem recusado. Anomalias já registradas permanecem como histórico.
+                  </p>
+                )}
+              </div>
+              <div>
+                <span className="filter-label" style={{ display: "block", marginBottom: 8 }}>
+                  MULTIPLICADOR DO LIMITE (× A MÉDIA DO ATOR)
+                </span>
+                <input
+                  className="filter-field"
+                  type="number"
+                  min={1}
+                  max={999}
+                  step={1}
+                  value={multTexto}
+                  disabled={guardaVolume.modo === "DESABILITAR"}
+                  style={{ maxWidth: 180 }}
+                  onChange={(e) => {
+                    const texto = e.target.value;
+                    setMultTexto(texto);
+                    if (!/^\d+$/.test(texto)) {
+                      setMultErro("Informe um número inteiro — sem casas decimais e sem sinais.");
+                      return;
+                    }
+                    const n = Number(texto);
+                    if (n < 1 || n > 999) {
+                      setMultErro("O multiplicador deve estar entre 1 e 999.");
+                      return;
+                    }
+                    setMultErro("");
+                    setGuardaVolume((g) => ({ ...g, multiplicador: n }));
+                  }}
+                />
+                {multErro && <span className="field-error" style={{ display: "block", marginTop: 6 }}>{multErro}</span>}
+                {guardaVolume.modo === "DESABILITAR" && (
+                  <p className="modal-copy" style={{ padding: "8px 0 0" }}>
+                    Sem efeito com a guarda desabilitada — o valor fica guardado e volta a valer
+                    quando a guarda for reativada.
+                  </p>
+                )}
+              </div>
+            </div>
+            <p className="modal-copy">
+              Baseline: média móvel de 90 dias dos pedidos do próprio ator. No modo{" "}
+              <strong>Bloquear</strong>, a declaração é recusada na hora — o pedido não entra na
+              fila. No modo <strong>Avisar</strong>, o pedido entra normalmente com badge de
+              volume anômalo e a SEAPI decide aprovar ou recusar como qualquer outro. No modo{" "}
+              <strong>Desabilitar</strong>, nenhuma avaliação de volume é feita.
+            </p>
+          </div>
+          <div className="modal-actions">
+            <button className="btn primary" onClick={() => setConfigAnomalia(false)}>
+              Concluído
+            </button>
+          </div>
+        </ModalShell>
+      )}
       {recusing && (
         <ModalShell
           title={
@@ -16873,6 +17094,15 @@ function PedidosSdaPage({
         </ModalShell>
       )}
     </div>
+  );
+}
+
+// Badge de situação NA LENTE APROVAÇÕES (espécie decisão) — o que aguarda decisão da SEAPI
+function situacaoBadgeAprovacao(p: PedidoSda) {
+  return (
+    <Badge tone="yellow">
+      {p.fila === "movimentacao" ? "Lançamento aguardando aprovação" : "Solicitado"}
+    </Badge>
   );
 }
 
@@ -19247,7 +19477,10 @@ export function RequestDetailPage() {
   );
 }
 
-function RequestPage({
+// Tela "Pedidos" do SOLICITANTE — COMPARTILHADA pelos papéis que pedem brincos (loja,
+// prefeitura, cooperativa): "Meus pedidos" em primeiro plano + "Novo pedido" em modal.
+// O titular/papel vem do contexto — cada ator vê os SEUS pedidos pela própria lente.
+function PedidosSolicitantePage({
   role,
   requests,
   onCreate,
