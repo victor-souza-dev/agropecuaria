@@ -2900,6 +2900,8 @@ export function ModulePage({ page }: { page: Page }) {
           fabricas={context.fabricas}
           setFabricas={context.setFabricas}
           atendentesFabrica={context.atendentesFabrica}
+          estocadores={context.estocadores}
+          setEstocadores={context.setEstocadores}
         />
       );
     }
@@ -11699,6 +11701,14 @@ function AtendenteVinculoPage({
   );
 }
 
+// CNPJ de demonstração para a agropecuária criada no ato (mock formatado no padrão dos
+// seeds da Habilitação — "CNPJ 92.841.760/0001-08"); sem validade real de dígito
+function gerarCnpjMock(): string {
+  const d = () => String(Math.floor(Math.random() * 10));
+  const bloco = (n: number) => Array.from({ length: n }, d).join("");
+  return `CNPJ ${bloco(2)}.${bloco(3)}.${bloco(3)}/0001-${bloco(2)}`;
+}
+
 // ==== Cadastro de Fábricas (SEAPI) ====
 // A fábrica é PJ com atendentes na MESMA estrutura das lojas agropecuárias: listagem +
 // modal de cadastro (razão social obrigatória — ERR-002 — e usuária do sistema opcional) e
@@ -11710,18 +11720,26 @@ function FabricasPage({
   fabricas,
   setFabricas,
   atendentesFabrica,
+  estocadores,
+  setEstocadores,
 }: {
   notify: (m: string) => void;
   role: Role;
   fabricas: Fabrica[];
   setFabricas: React.Dispatch<React.SetStateAction<Fabrica[]>>;
   atendentesFabrica: Record<string, Atendente[]>;
+  estocadores: Estocador[];
+  setEstocadores: React.Dispatch<React.SetStateAction<Estocador[]>>;
 }) {
   const navigate = useNavigate();
   const [busca, setBusca] = useState("");
   const [filtroSituacao, setFiltroSituacao] = useState("Todas as situações");
   const [filtersExpanded, setFiltersExpanded] = useState(true);
   const [cadastroAberto, setCadastroAberto] = useState(false);
+  // Modal de criação com DESTINO: Fábrica (tabela desta tela) × Agropecuária (nasce como
+  // estocador PJ habilitado — habilitação constitutiva no mesmo ato; aparece na Gestão de
+  // estocadores, onde o painel de atendentes já funciona para qualquer PJ)
+  const [tipoCadastro, setTipoCadastro] = useState<"FABRICA" | "AGROPECUARIA">("FABRICA");
   const [razaoSocial, setRazaoSocial] = useState("");
   const [usuarioBusca, setUsuarioBusca] = useState("");
   const [usuarioSel, setUsuarioSel] = useState<{ usuario: string; nome: string } | null>(null);
@@ -11746,6 +11764,7 @@ function FabricasPage({
     return (atendentesFabrica[f.razaoSocial] ?? []).filter((a) => a.situacao === "ATIVO").length;
   }
   function abrirCadastro() {
+    setTipoCadastro("FABRICA");
     setRazaoSocial("");
     setUsuarioBusca("");
     setUsuarioSel(null);
@@ -11753,15 +11772,47 @@ function FabricasPage({
     setErroCadastro("");
     setCadastroAberto(true);
   }
-  function salvarFabrica() {
+  function salvarCadastro() {
     const nome = razaoSocial.trim();
     // ERR-002 — razão social obrigatória (mensagem inline do catálogo)
     if (!nome) {
       setErroCadastro("Campo obrigatório: razão social.");
       return;
     }
-    if (fabricas.some((f) => f.razaoSocial.toLowerCase() === nome.toLowerCase())) {
+    // Duplicata AMPLIADA (uma razão social não pode nascer nos dois papéis): checa contra
+    // as fábricas DESTE cadastro E contra os estocadores da Habilitação (PJ × PF)
+    const existenteFabrica = fabricas.some((f) => f.razaoSocial.toLowerCase() === nome.toLowerCase());
+    const existenteEstocador = estocadores.some((e) => e.name.toLowerCase() === nome.toLowerCase());
+    if (existenteFabrica) {
       setErroCadastro("Já existe uma fábrica cadastrada com esta razão social.");
+      return;
+    }
+    if (existenteEstocador) {
+      setErroCadastro("Já existe um estocador habilitado com esta razão social.");
+      return;
+    }
+    if (tipoCadastro === "AGROPECUARIA") {
+      // Habilitação constitutiva no mesmo ato (RN-001): a agropecuária é ator puro — nasce
+      // direto como estocador PJ (perfil Loja agropecuária, ligado no novo) e NÃO entra na
+      // fatia de fábricas; atendentes ficam a cargo do painel padrão da Habilitação
+      const hoje = new Date().toLocaleDateString("pt-BR");
+      setEstocadores((prev) => [
+        {
+          name: nome,
+          doc: gerarCnpjMock(),
+          city: "—",
+          type: "PJ",
+          active: true,
+          canal: "NOVO",
+          perfil: "LOJA_AGROPECUARIA",
+          origem: `Habilitado pela SEAPI em ${hoje}`,
+          ligadoEm: hoje,
+          atendentes: 0,
+        },
+        ...prev,
+      ]);
+      notify(`Agropecuária habilitada — ${nome} aparece na Gestão de estocadores.`);
+      setCadastroAberto(false);
       return;
     }
     setFabricas((prev) => [
@@ -11897,16 +11948,44 @@ function FabricasPage({
 
       {cadastroAberto && (
         <ModalShell
-          title="Cadastrar fábrica"
-          subtitle="A fábrica é pessoa jurídica e usuária do sistema — depois do cadastro, habilite os atendentes por CPF na ficha dela"
+          title={tipoCadastro === "FABRICA" ? "Cadastrar fábrica" : "Habilitar agropecuária"}
+          subtitle={
+            tipoCadastro === "FABRICA"
+              ? "A fábrica é pessoa jurídica e usuária do sistema — depois do cadastro, habilite os atendentes por CPF na ficha dela"
+              : "A agropecuária nasce habilitada como estocador PJ (ligado no novo) — atendentes ficam a cargo do painel da Gestão de estocadores"
+          }
           onClose={() => setCadastroAberto(false)}
         >
           <div className="modal-body form-grid">
+            <div className="wide">
+              <span className="filter-label" style={{ display: "block", marginBottom: 8 }}>
+                TIPO DE PESSOA JURÍDICA
+              </span>
+              <div className="chip-set">
+                {(["FABRICA", "AGROPECUARIA"] as const).map((t) => (
+                  <button
+                    key={t}
+                    className={`chip ${tipoCadastro === t ? "active" : ""}`}
+                    onClick={() => {
+                      setTipoCadastro(t);
+                      setErroCadastro("");
+                    }}
+                  >
+                    {t === "FABRICA" ? "Fábrica" : "Agropecuária"}
+                  </button>
+                ))}
+              </div>
+              <p className="modal-copy" style={{ padding: "8px 0 0" }}>
+                {tipoCadastro === "FABRICA"
+                  ? "Entra na tabela desta tela e vale para a distribuição de faixas e os pedidos."
+                  : "Não entra nesta tabela — nasce como estocador habilitado e aparece na Gestão de estocadores."}
+              </p>
+            </div>
             <label className="wide">
               <span>RAZÃO SOCIAL *</span>
               <input
                 value={razaoSocial}
-                placeholder="Razão social da pessoa jurídica..."
+                placeholder={tipoCadastro === "FABRICA" ? "Razão social da pessoa jurídica..." : "Razão social da agropecuária..."}
                 onChange={(e) => {
                   setRazaoSocial(e.target.value);
                   setErroCadastro("");
@@ -11965,8 +12044,8 @@ function FabricasPage({
             <button className="btn secondary" onClick={() => setCadastroAberto(false)}>
               Cancelar
             </button>
-            <button className="btn primary" onClick={salvarFabrica}>
-              Cadastrar fábrica
+            <button className="btn primary" onClick={salvarCadastro}>
+              {tipoCadastro === "FABRICA" ? "Cadastrar fábrica" : "Habilitar agropecuária"}
             </button>
           </div>
         </ModalShell>
