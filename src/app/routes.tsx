@@ -101,10 +101,6 @@ export const router = createBrowserRouter([
         element: <ModulePage page="habilitacao" />,
       },
       {
-        path: "habilitacao/adesao",
-        element: <ModulePage page="habilitacao" />,
-      },
-      {
         path: "fabricas",
         element: <ModulePage page="fabricas" />,
       },
@@ -115,6 +111,10 @@ export const router = createBrowserRouter([
       {
         path: "fabricas/:nome",
         element: <ModulePage page="fabricas" />,
+      },
+      {
+        path: "meus-atendentes",
+        element: <ModulePage page="meus-atendentes" />,
       },
       {
         path: "pedidos-sda",
@@ -162,7 +162,8 @@ export const router = createBrowserRouter([
       },
       {
         path: "pedidos",
-        element: <ModulePage page="pedidos" />,
+        // Fila de pedidos virou ABA dentro de Lançamentos — deep link legado redireciona
+        element: <Navigate to="/fabrica/historico" replace />,
       },
       {
         path: "solicitar",

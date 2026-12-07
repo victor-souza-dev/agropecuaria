@@ -4462,7 +4462,7 @@ td {
 /* FONTE do nível TÍTULO DE PÁGINA — unificada no padrão do header do estoque (modelo):
    Inter global (herdada do :root), 1.2rem, 700, verde #4BA044, sem letter-spacing.
    Cobre o header próprio (.header h3), o título da casca (.page-heading h1) e os heros
-   de detalhe (Brinco, Faixa, Lançamento, Ficha do estocador, Adesão, Habilitar,
+   de detalhe (Brinco, Faixa, Lançamento, Ficha do estocador, Habilitar,
    Aprovação, Solicitação #PED). NÃO achata a hierarquia: cabeças de painel
    (.panel-head, .summary-head etc.) e modais mantêm seus tamanhos menores.
    Nenhuma regra abaixo deve redeclarar fonte/tamanho/peso/cor para esses seletores. */
@@ -7817,9 +7817,6 @@ button.filter-select .chev {
   display: flex;
   flex-direction: column;
   gap: 14px;
-}
-.receb-tabs {
-  margin-bottom: 0;
 }
 .receb-progress-list {
   display: flex;

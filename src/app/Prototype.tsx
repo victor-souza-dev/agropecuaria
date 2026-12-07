@@ -33,13 +33,13 @@ type Page =
   | "historico"
   | "habilitacao"
   | "fabricas"
+  | "meus-atendentes"
   | "pedidos-sda"
   | "pedidos-sda-novo"
   | "numeracao-solicitada"
   | "numeracao-fabrica"
   | "numeracao"
   | "automacoes"
-  | "pedidos"
   | "solicitar";
 type Modal = null | {
   type: "transferir" | "perda" | "venda" | "devolver" | "estornar" | "reset-demo";
@@ -968,6 +968,7 @@ const nav: Record<Role, { id: Page; label: string; icon: string }[]> = {
   loja: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
     { id: "venda", label: "Venda de Brincos", icon: "sale" },
+    { id: "meus-atendentes", label: "Meus atendentes", icon: "users" },
     { id: "historico", label: "Lançamentos", icon: "history" },
     { id: "solicitar", label: "Solicitar brincos", icon: "request" },
   ],
@@ -993,7 +994,6 @@ const nav: Record<Role, { id: Page; label: string; icon: string }[]> = {
   ],
   fabrica: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
-    { id: "pedidos", label: "Fila de pedidos", icon: "factory" },
     { id: "numeracao-solicitada", label: "Solicitar faixa de numeração", icon: "hash" },
     { id: "historico", label: "Lançamentos", icon: "history" },
   ],
@@ -1030,6 +1030,10 @@ const pageMeta: Record<Page, [string, string]> = {
     "Cadastro de fábricas",
     "Cadastre as fábricas de brincos (pessoas jurídicas) e gerencie os atendentes habilitados por CPF.",
   ],
+  "meus-atendentes": [
+    "Meus atendentes",
+    "Habilite os atendentes da sua loja por CPF — cada atendente opera em nome da PJ.",
+  ],
   "pedidos-sda": [
     "Aprovações da SEAPI",
     "Pedidos de brincos e lançamentos com aprovação aguardando decisão — aprovar executa o lançamento; recusar registra o motivo.",
@@ -1051,7 +1055,6 @@ const pageMeta: Record<Page, [string, string]> = {
     "Automações de geração",
     "Configure quando e como o sistema gera faixas automaticamente — origem PNIB ou interna, tipo e atores atendidos.",
   ],
-  pedidos: ["Fila de pedidos da fábrica", "Pedidos aguardando produção e declaração de envio."],
   solicitar: ["Solicitar brincos", "Solicite novos brincos a uma fábrica habilitada."],
   enviar: [
     "Enviar brincos",
@@ -1928,8 +1931,12 @@ export default function Prototype() {
     pathSegments.length === 3 &&
     pathSegments[1] === "pedidos-sda" &&
     /^\d+$/.test(pathSegments[2] ?? "");
-  const routePage = isPedidoSdaFormPage ? "pedidos-sda-novo" : pathSegments[1];
+  // Deep link legado /fabrica/pedidos — a fila virou ABA dos Lançamentos: a rota legada
+  // mapeia para o histórico (o redirect canônico leva ao destino certo, sem cair no
+  // fallback do papel)
+  const routePageBruta = isPedidoSdaFormPage ? "pedidos-sda-novo" : pathSegments[1];
   const role: Role = roles.some((item) => item.id === routeRole) ? (routeRole as Role) : "loja";
+  const routePage = routePageBruta === "pedidos" && role === "fabrica" ? "historico" : routePageBruta;
   const [regras, setRegras] = useState(perfilRulesSeed);
   const navDoPapel = nav[role];
   // "enviar" não está no menu (acesso via botão "Novo lançamento" na tela de Lançamentos —
@@ -1973,15 +1980,12 @@ export default function Prototype() {
         pathSegments[2] === "regras" ||
         pathSegments[2] === "auditoria" ||
         pathSegments[2] === "estocador-auditoria" ||
-        pathSegments[2] === "adesao" ||
         pathSegments[2] === "saude")) ||
       (pathSegments.length === 4 && pathSegments[2] === "estocador"));
   const isEstocadorDetalhePage =
     page === "habilitacao" && pathSegments.length === 4 && pathSegments[2] === "estocador";
   const isHabilitacaoNovoPage =
     page === "habilitacao" && pathSegments.length === 3 && pathSegments[2] === "novo";
-  const isHabilitacaoAdesaoPage =
-    page === "habilitacao" && pathSegments.length === 3 && pathSegments[2] === "adesao";
   // Ficha da fábrica (/fabricas/:nome) e vínculo de atendente (/fabricas/vinculo) — subpáginas
   // com herói próprio, no padrão das fichas da Habilitação (a casca não repete o título).
   const isFabricaSubPage =
@@ -2003,9 +2007,9 @@ export default function Prototype() {
   // Padrão Vacinação: UM título por página, no header da própria tela (título ⟷ actions,
   // extremidades opostas). A casca renderiza título APENAS onde a página não tem o dela —
   // detalhes sem header próprio (Itens do lançamento) e fluxos sem título próprio
-  // (recebimento, venda, solicitar, fila de pedidos, novo pedido SDA). Páginas de listagem
+  // (recebimento, venda, solicitar, novo pedido SDA). Páginas de listagem
   // e detalhes COM header próprio (estoque, historico, habilitacao, fabricas, pedidos-sda,
-  // numeracao, numeracao-fabrica, automacoes, numeracao-solicitada, enviar, pedir/fila,
+  // numeracao, numeracao-fabrica, automacoes, numeracao-solicitada, enviar,
   // auditorias, detalhes com h1/h2 hero) não repetem o título na casca. Subtítulo
   // institucional saiu de todas as páginas.
   const exibeTituloCasca =
@@ -2013,8 +2017,7 @@ export default function Prototype() {
     isPedidoSdaFormPage ||
     (page === "solicitar" && !isRequestDetailPage) ||
     page === "recebimento" ||
-    page === "venda" ||
-    page === "pedidos";
+    page === "venda";
   const headingTitle = isMovementItemsPage ? "Itens do lançamento" : pageTitle(role, page);
   const [modal, setModal] = useState<Modal>(null);
   const [toast, setToast] = useState("");
@@ -2459,7 +2462,6 @@ export default function Prototype() {
           !isPedidoSdaDetailPage &&
           !isEstocadorDetalhePage &&
           !isHabilitacaoNovoPage &&
-          !isHabilitacaoAdesaoPage &&
           !isFabricaSubPage && (
           <div className="page-heading">
             <div>
@@ -2863,14 +2865,6 @@ export function ModulePage({ page }: { page: Page }) {
             auditoriaEstocadores={context.auditoriaEstocadores}
           />
         );
-      if (sub === "adesao")
-        return (
-          <AdesaoTransicaoPage
-            role={context.role}
-            estocadores={context.estocadores}
-            trilhaTransicao={context.trilhaTransicao}
-          />
-        );
       // Página de detalhe dedicada: /habilitacao/estocador/<nome> (4 segmentos)
       if (ehHabilitacaoEstocador) return <EstocadorDetalhePage />;
       return (
@@ -2905,6 +2899,8 @@ export function ModulePage({ page }: { page: Page }) {
         />
       );
     }
+    case "meus-atendentes":
+      return <MeusAtendentesPage />;
     case "numeracao-fabrica":
       return (
         <NumeracaoFabricaPage
@@ -2975,20 +2971,6 @@ export function ModulePage({ page }: { page: Page }) {
         />
       );
     }
-    case "pedidos":
-      return (
-        <FactoryPage
-          notify={context.notify}
-          role={context.role}
-          pedidosFabrica={context.pedidosFabrica}
-          setPedidosFabrica={context.setPedidosFabrica}
-          numSolicitacoes={context.numSolicitacoes}
-          setNumSolicitacoes={context.setNumSolicitacoes}
-          faixas={context.faixas}
-          segmentosProduzidos={context.segmentosProduzidos}
-          setSegmentosProduzidos={context.setSegmentosProduzidos}
-        />
-      );
     case "numeracao-solicitada":
       return (
         <NumeracoesSolicitadasPage
@@ -5634,10 +5616,6 @@ function ReceivingPage({
     0,
   );
 
-  // Abas da tela: fluxo de leitura (Recebimento) × lista de pedidos pendentes — a lista que
-  // vivia nos cards da direita vira seção de largura plena na segunda aba.
-  const [aba, setAba] = useState<"recebimento" | "pendentes">("recebimento");
-
   // Forma de receber (decisão do operador): POR FAIXA (padrão — 2 códigos da caixa) × POR
   // UNIDADE (brinco a brinco — RN-015/ADR-032: faixa fracionada não permite leitura por faixa,
   // ERR-057; o modo unitário também resolve caixa com unidades de pedidos diferentes). As duas
@@ -5943,22 +5921,6 @@ function ReceivingPage({
 
   return (
     <div className="receb-wrap">
-      <div className="dash-tabs receb-tabs">
-        <button
-          className={`dash-tab ${aba === "recebimento" ? "active" : ""}`}
-          onClick={() => setAba("recebimento")}
-        >
-          Recebimento
-        </button>
-        <button
-          className={`dash-tab ${aba === "pendentes" ? "active" : ""}`}
-          onClick={() => setAba("pendentes")}
-        >
-          Pedidos pendentes{envios.length > 0 ? ` (${envios.length})` : ""}
-        </button>
-      </div>
-      {aba === "recebimento" ? (
-        <>
         <section className="panel scanner-panel">
           <div className="scanner-title">
             <div className="scanner-icon">
@@ -6341,87 +6303,6 @@ function ReceivingPage({
             </button>
           </div>
         </section>
-        </>
-      ) : (
-        <section className="panel receb-pendentes">
-          <div className="panel-head">
-            <div>
-              <h2>Pedidos pendentes de chegada</h2>
-              <p>
-                Envios a caminho da sua custódia — a leitura das caixas identifica o pedido de
-                origem automaticamente pela numeração, antes mesmo da confirmação.
-              </p>
-            </div>
-            <Badge tone="yellow">{envios.length}</Badge>
-          </div>
-          {envios.length === 0 ? (
-            <div className="empty">
-              <div>
-                <Icon name="check" size={27} />
-              </div>
-              <strong>Nenhum pedido pendente</strong>
-              <span>Tudo o que estava a caminho já foi recebido e creditado no estoque.</span>
-            </div>
-          ) : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Envio</th>
-                    <th>Origem (solicitante)</th>
-                    <th>Enviado em</th>
-                    <th>Quantidade</th>
-                    <th>Faixa esperada</th>
-                    <th>Situação</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {envios.map((env) => {
-                    const p = progressoEnvios.find((x) => x.env.id === env.id);
-                    const emConferencia = p?.recebidos ?? 0;
-                    return (
-                      <tr key={env.id}>
-                        <td>
-                          <span className="receb-chip">#{env.id}</span>{" "}
-                          <Badge tone={env.tipo === "abastecimento" ? "yellow" : "blue"}>
-                            {env.tipo === "abastecimento" ? "Abastecimento" : "Transferência"}
-                          </Badge>
-                        </td>
-                        <td>
-                          <strong>{env.origem}</strong>
-                        </td>
-                        <td>{env.dataEnvio}</td>
-                        <td>
-                          <strong>{env.quantidade}</strong> brincos
-                        </td>
-                        <td className="tag-number">
-                          {formatarCodigoRecebimento(env.inicio)}
-                          <small style={{ color: "#84909e" }}> até </small>
-                          {formatarCodigoRecebimento(env.fim)}
-                        </td>
-                        <td>
-                          {emConferencia > 0 ? (
-                            <Badge tone={p && p.pct >= 100 ? "green" : "blue"}>
-                              Em conferência — {emConferencia}/{env.quantidade} brincos (
-                              {p?.pct ?? 0}%)
-                            </Badge>
-                          ) : (
-                            <Badge tone="yellow">Aguardando chegada</Badge>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-          <p className="info-note" style={{ margin: "14px 20px 16px" }}>
-            <Icon name="alert" /> A faixa esperada de cada pedido serve de conferência: caixas fora
-            do intervalo aparecem como divergência na aba Recebimento.
-          </p>
-        </section>
-      )}
     </div>
   );
 }
@@ -7127,7 +7008,18 @@ function HistoryPage({
   const deValido = validaMesAno(periodoDe);
   const ateValido = validaMesAno(periodoAte);
   const titular = titularPorRole[role];
-  const [abaMov, setAbaMov] = useState<"movimentos" | "pendencias">("movimentos");
+  // Abas da tela de Lançamentos — a FÁBRICA tem a terceira aba "Pedidos" (a fila de pedidos
+  // da fábrica saiu do menu e virou aba aqui): Movimentos × Pedidos × Pendências
+  const [abaMov, setAbaMov] = useState<"movimentos" | "pedidos" | "pendencias">("movimentos");
+  // Aba Pedidos (FÁBRICA) — a fila da FactoryPage lê as fatias pelo contexto do outlet
+  // (mesmo props do antigo case "pedidos"), sem multiplicar props na HistoryPage
+  const context = useOutletContext<PrototypeContext>();
+  const pedidosPendentesFabrica = context.pedidosFabrica.filter(
+    (o) => o.situacao === "PENDENTE",
+  ).length;
+  // Índice de leituras (aba Pendências — espécie "Aguarda leitura"): envios em trânsito a
+  // caminho da custódia — a confirmação é do leitor, a aba só aponta
+  const enviosEmTransito = context.enviosTransito;
   // RN-023/RN-030 — Central de Pendências por papel: o DECISOR vem da célula da matriz
   const atorLogado = atorPorRole[role];
   const souDecisor = (p: Pendencia) =>
@@ -7276,6 +7168,14 @@ function HistoryPage({
           >
             Lançamentos
           </button>
+          {role === "fabrica" && (
+            <button
+              className={`dash-tab ${abaMov === "pedidos" ? "active" : ""}`}
+              onClick={() => setAbaMov("pedidos")}
+            >
+              Pedidos{pedidosPendentesFabrica > 0 ? ` (${pedidosPendentesFabrica})` : ""}
+            </button>
+          )}
           <button
             className={`dash-tab ${abaMov === "pendencias" ? "active" : ""}`}
             onClick={() => setAbaMov("pendencias")}
@@ -7284,7 +7184,120 @@ function HistoryPage({
           </button>
         </div>
       )}
+      {role === "fabrica" && abaMov === "pedidos" && (
+        <FactoryPage
+          notify={notify}
+          role={role}
+          pedidosFabrica={context.pedidosFabrica}
+          setPedidosFabrica={context.setPedidosFabrica}
+          numSolicitacoes={context.numSolicitacoes}
+          setNumSolicitacoes={context.setNumSolicitacoes}
+          faixas={context.faixas}
+          segmentosProduzidos={context.segmentosProduzidos}
+          setSegmentosProduzidos={context.setSegmentosProduzidos}
+        />
+      )}
       {role !== "seapi" && abaMov === "pendencias" && (
+        <>
+        {/* Terceira espécie de linha do índice (decisão do operador — governança × custódia):
+            envios em trânsito a caminho da custódia do logado — NÃO decidível aqui; a ação
+            única é ir ao leitor (a confirmação acontece pela leitura dos códigos) */}
+        {temRecebimentoPapel(role) && (
+        <section className="panel dash-mt">
+          <div className="panel-head">
+            <div>
+              <h2>Recebimentos aguardando leitura</h2>
+              <p>
+                Envios a caminho da sua custódia — a numeração lida identifica o pedido de
+                origem automaticamente no leitor.
+              </p>
+            </div>
+            <Badge tone="purple">{enviosEmTransito.length} aguardando leitura</Badge>
+          </div>
+          {enviosEmTransito.length === 0 ? (
+            <div className="empty" style={{ padding: "10px 20px 22px" }}>
+              <div>
+                <Icon name="check" size={27} />
+              </div>
+              <strong>Nenhum envio a caminho</strong>
+              <span>
+                Quando alguém enviar brincos para você, ele aparece aqui — e a leitura dos
+                códigos confirma a chegada.
+              </span>
+            </div>
+          ) : (
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Envio</th>
+                    <th>Origem (enviador)</th>
+                    <th>Enviado em</th>
+                    <th>Quantidade</th>
+                    <th>Faixa esperada</th>
+                    <th>Situação</th>
+                    <th>Ações</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {enviosEmTransito.map((env) => {
+                    const recebidos = context.conferenciaRecebimento
+                      .filter((b) => b.envioId === env.id)
+                      .reduce((n, b) => n + b.quantity, 0);
+                    const emConferencia = recebidos > 0;
+                    return (
+                      <tr key={env.id}>
+                        <td>
+                          <span className="receb-chip">#{env.id}</span>{" "}
+                          <Badge tone={env.tipo === "abastecimento" ? "yellow" : "blue"}>
+                            {env.tipo === "abastecimento" ? "Abastecimento" : "Transferência"}
+                          </Badge>
+                        </td>
+                        <td>
+                          <strong>{env.origem}</strong>
+                        </td>
+                        <td>{env.dataEnvio}</td>
+                        <td>
+                          <strong>{env.quantidade.toLocaleString("pt-BR")}</strong> brincos
+                        </td>
+                        <td className="tag-number">
+                          {formatarCodigoRecebimento(env.inicio)}
+                          <small style={{ color: "#84909e" }}> até </small>
+                          {formatarCodigoRecebimento(env.fim)}
+                        </td>
+                        <td>
+                          {emConferencia ? (
+                            <Badge tone="blue">
+                              Em conferência — {recebidos}/{env.quantidade} brincos (
+                              {Math.min(100, Math.round((recebidos / env.quantidade) * 100))}%)
+                            </Badge>
+                          ) : (
+                            <Badge tone="purple">Aguarda leitura</Badge>
+                          )}
+                        </td>
+                        <td>
+                          <Link
+                            className="text-btn"
+                            to={`/${role}/recebimento`}
+                          >
+                            Ir para o leitor
+                          </Link>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <div className="panel-foot">
+            <span>
+              A confirmação acontece pela leitura dos códigos na tela de Recebimento — esta aba
+              só aponta e não executa.
+            </span>
+          </div>
+        </section>
+        )}
         <section className="panel dash-mt" style={{ borderColor: "#eba539" }}>
           <div className="panel-head">
             <div>
@@ -7375,6 +7388,7 @@ function HistoryPage({
             </span>
           </div>
         </section>
+        </>
       )}
       {abaMov === "movimentos" && (
       <>
@@ -8147,6 +8161,174 @@ function InfoTip({ texto }: { texto: string }) {
   );
 }
 
+// Painel de atendentes da PJ — COMPARTILHADO por três consumidores: a ficha da Habilitação
+// (SEAPI gerencia em nome da PJ), a ficha da fábrica (Cadastro de Fábricas) e a tela
+// "Meus atendentes" da loja logada (ela mesma gerencia — RN-001). Cards com badge de
+// situação + desativação lógica com chips de confirmação; o vínculo fica por conta do
+// chamador (página dedicada na Habilitação/fábrica; busca inline na loja).
+function PainelAtendentes({
+  lista,
+  desativando,
+  setDesativando,
+  onDesativar,
+  onHabilitar,
+  idAncora = "painel-atendentes",
+  textoVazio = "Nenhum atendente habilitado — habilite o primeiro vínculo por CPF.",
+}: {
+  lista: Atendente[];
+  desativando: string | null;
+  setDesativando: (cpf: string | null) => void;
+  onDesativar: (cpf: string) => void;
+  onHabilitar: () => void;
+  idAncora?: string;
+  textoVazio?: string;
+}) {
+  return (
+    <section className="panel tag-info-panel atendentes-painel" id={idAncora}>
+      <div className="panel-head">
+        <div>
+          <h2>Atendentes</h2>
+          <span>Usuários autorizados a operar em nome da PJ</span>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <div className="stat-icon green">
+            <Icon name="users" size={18} />
+          </div>
+          <button className="btn secondary" onClick={onHabilitar}>
+            <Icon name="plus" /> Habilitar atendente
+          </button>
+        </div>
+      </div>
+      {lista.length === 0 ? (
+        <p className="modal-copy" style={{ padding: "0 20px 14px" }}>
+          {textoVazio}
+        </p>
+      ) : (
+        <div className="attendants">
+          {lista.map((a) => (
+            <article key={a.cpf}>
+              <div className="initials">{iniciaisNome(a.nome)}</div>
+              <div>
+                <strong>{a.nome}</strong>
+                <span>CPF {a.cpf}</span>
+                <small>{a.usuario}</small>
+              </div>
+              {a.situacao === "ATIVO" ? (
+                desativando === a.cpf ? (
+                  <div className="chip-set">
+                    <button className="chip active" onClick={() => onDesativar(a.cpf)}>
+                      Confirmar
+                    </button>
+                    <button className="chip" onClick={() => setDesativando(null)}>
+                      Cancelar
+                    </button>
+                  </div>
+                ) : (
+                  <button className="text-btn danger-link" onClick={() => setDesativando(a.cpf)}>
+                    Desativar
+                  </button>
+                )
+              ) : null}
+              <Badge tone={a.situacao === "ATIVO" ? "green" : "neutral"}>
+                {a.situacao === "ATIVO" ? "Ativo" : "Desativado"}
+              </Badge>
+            </article>
+          ))}
+        </div>
+      )}
+      <p className="modal-copy" style={{ padding: "0 20px 18px" }}>
+        A desativação é lógica — a pessoa permanece no cadastro; para vincular, use
+        Habilitar atendente.
+      </p>
+    </section>
+  );
+}
+
+// Tela "Meus atendentes" da LOJA logada — a PJ gerencia os PRÓPRIOS atendentes por CPF
+// (RN-001 — o titular é fixo pelo login: sem seleção de PJ e sem painel de terceiros).
+// Mesma superfície da Habilitação: painel compartilhado + busca de PF na base legado
+// inline (BaseBuscaAtendente) com as mesmas validações (CPF obrigatório/na base — ERR-001;
+// CPF já vinculado a ESTA PJ — ERR-021; exclusão lógica com confirmação). A loja é sempre
+// PJ — o painel é direto, sem o oculto-para-PF da SEAPI.
+function MeusAtendentesPage() {
+  const context = useOutletContext<PrototypeContext>();
+  const { role, notify, atendentes, setAtendentes } = context;
+  const atorLogado = atorPorRole[role];
+  const lista = atendentes[atorLogado] ?? [];
+  const [vinculando, setVinculando] = useState(false);
+  const [desativando, setDesativando] = useState<string | null>(null);
+  function desativarAtendente(cpf: string) {
+    setAtendentes((prev) => ({
+      ...prev,
+      [atorLogado]: (prev[atorLogado] ?? []).map((a) =>
+        a.cpf === cpf ? { ...a, situacao: "DESATIVADO" } : a,
+      ),
+    }));
+    const nome = (atendentes[atorLogado] ?? []).find((a) => a.cpf === cpf)?.nome ?? "";
+    notify(`Atendente desativado — exclusão lógica; ${nome} permanece no cadastro.`);
+    setDesativando(null);
+  }
+  function vincular(
+    escolhido: { cpf: string; nome: string; usuario: string },
+    reativando: boolean,
+  ) {
+    if (reativando) {
+      setAtendentes((prev) => ({
+        ...prev,
+        [atorLogado]: (prev[atorLogado] ?? []).map((a) =>
+          a.cpf === escolhido.cpf ? { ...a, situacao: "ATIVO" } : a,
+        ),
+      }));
+      notify(`Atendente reativado — opera em nome da ${atorLogado}`);
+    } else {
+      setAtendentes((prev) => ({
+        ...prev,
+        [atorLogado]: [
+          ...(prev[atorLogado] ?? []),
+          {
+            cpf: escolhido.cpf,
+            nome: escolhido.nome,
+            usuario: escolhido.usuario,
+            situacao: "ATIVO",
+          },
+        ],
+      }));
+      notify(`Atendente habilitado — opera em nome da ${atorLogado}`);
+    }
+    setVinculando(false);
+  }
+  return (
+    <div className="page-container">
+      <section className="header">
+        <h3>Meus atendentes</h3>
+        <div className="header-actions">
+          {!vinculando && (
+            <button className="btn primary" onClick={() => setVinculando(true)}>
+              <Icon name="plus" /> Habilitar atendente
+            </button>
+          )}
+        </div>
+      </section>
+      <PainelAtendentes
+        lista={lista}
+        desativando={desativando}
+        setDesativando={setDesativando}
+        onDesativar={desativarAtendente}
+        onHabilitar={() => setVinculando(true)}
+        textoVazio="Nenhum atendente habilitado — use o botão acima."
+      />
+      {vinculando && (
+        <BaseBuscaAtendente
+          existentes={lista}
+          notify={notify}
+          onVincular={vincular}
+          onCancelar={() => setVinculando(false)}
+        />
+      )}
+    </div>
+  );
+}
+
 // Ficha do estocador como PÁGINA dedicada (padrão RangeDetailPage) — rota
 // habilitacao/estocador/:nome; deep link pós-habilitação (?secao=atendentes) rola ao painel
 export function EstocadorDetalhePage() {
@@ -8312,70 +8494,17 @@ export function EstocadorDetalhePage() {
         </section>
 
         {est.type === "PJ" && est.canal === "NOVO" && (
-          <section className="panel tag-info-panel atendentes-painel" id="painel-atendentes">
-            <div className="panel-head">
-              <div>
-                <h2>Atendentes</h2>
-                <span>Usuários autorizados a operar em nome da PJ</span>
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                <div className="stat-icon green">
-                  <Icon name="users" size={18} />
-                </div>
-                <button
-                  className="btn secondary"
-                  onClick={() =>
-                    navigate(
-                      `/${role}/habilitacao/novo?modo=ATENDENTE&estocador=${encodeURIComponent(est.name)}`,
-                    )
-                  }
-                >
-                  <Icon name="plus" /> Habilitar atendente
-                </button>
-              </div>
-            </div>
-            {listaAtendentes.length === 0 ? (
-              <p className="modal-copy" style={{ padding: "0 20px 14px" }}>
-                Nenhum atendente habilitado — habilite o primeiro vínculo por CPF.
-              </p>
-            ) : (
-              <div className="attendants">
-                {listaAtendentes.map((a) => (
-                  <article key={a.cpf}>
-                    <div className="initials">{iniciaisNome(a.nome)}</div>
-                    <div>
-                      <strong>{a.nome}</strong>
-                      <span>CPF {a.cpf}</span>
-                      <small>{a.usuario}</small>
-                    </div>
-                    {a.situacao === "ATIVO" ? (
-                      desativando === a.cpf ? (
-                        <div className="chip-set">
-                          <button className="chip active" onClick={() => desativarAtendente(a.cpf)}>
-                            Confirmar
-                          </button>
-                          <button className="chip" onClick={() => setDesativando(null)}>
-                            Cancelar
-                          </button>
-                        </div>
-                      ) : (
-                        <button className="text-btn danger-link" onClick={() => setDesativando(a.cpf)}>
-                          Desativar
-                        </button>
-                      )
-                    ) : null}
-                    <Badge tone={a.situacao === "ATIVO" ? "green" : "neutral"}>
-                      {a.situacao === "ATIVO" ? "Ativo" : "Desativado"}
-                    </Badge>
-                  </article>
-                ))}
-              </div>
-            )}
-            <p className="modal-copy" style={{ padding: "0 20px 18px" }}>
-              A desativação é lógica — a pessoa permanece no cadastro; para vincular, use
-              Habilitar atendente.
-            </p>
-          </section>
+          <PainelAtendentes
+            lista={listaAtendentes}
+            desativando={desativando}
+            setDesativando={setDesativando}
+            onDesativar={desativarAtendente}
+            onHabilitar={() =>
+              navigate(
+                `/${role}/habilitacao/novo?modo=ATENDENTE&estocador=${encodeURIComponent(est.name)}`,
+              )
+            }
+          />
         )}
       </div>
 
@@ -8556,12 +8685,6 @@ function EstocadoresPage({
       <section className="header">
         <h3>Estocadores habilitados</h3>
         <div className="header-actions">
-          <Link className="text-btn muted-action chart-btn" to={`/${role}/habilitacao/adesao`}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
-            </svg>
-            Acompanhamento da Adesão
-          </Link>
           <Link className="text-btn muted-action chart-btn" to={`/${role}/habilitacao/dashboard`}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/>
@@ -8958,276 +9081,6 @@ function EstocadoresPage({
   );
 }
 
-// RN-013/RN-032-6 (ADR-038): painel de acompanhamento da adesão — censo por perfil e
-// natureza, progresso com condição de fim e trilha append-only com filtros
-function AdesaoTransicaoPage({
-  role,
-  estocadores,
-  trilhaTransicao,
-}: {
-  role: Role;
-  estocadores: Estocador[];
-  trilhaTransicao: EventoTransicao[];
-}) {
-  const [filtroAtor, setFiltroAtor] = useState("");
-  const [filtroEvento, setFiltroEvento] = useState<"TODOS" | EventoTransicao["evento"]>("TODOS");
-  const total = estocadores.length;
-  const ligados = estocadores.filter((e) => e.canal === "NOVO").length;
-  const noAntigo = total - ligados;
-  const pct = total > 0 ? Math.round((ligados / total) * 100) : 0;
-  const todosLigados = total > 0 && ligados === total;
-  const reversoes = trilhaTransicao.filter((ev) => ev.evento === "Reversão").length;
-  const censos = Object.entries(
-    estocadores.reduce<Record<string, { ligados: number; total: number }>>((acc, est) => {
-      const chave = labelPerfil(est.perfil);
-      acc[chave] ??= { ligados: 0, total: 0 };
-      acc[chave].total += 1;
-      if (est.canal === "NOVO") acc[chave].ligados += 1;
-      return acc;
-    }, {}),
-  );
-  const censoNatureza = (nat: "PJ" | "PF") => {
-    const lista = estocadores.filter((e) => e.type === nat);
-    return { total: lista.length, ligados: lista.filter((e) => e.canal === "NOVO").length };
-  };
-  const eventosFiltrados = trilhaTransicao.filter(
-    (ev) =>
-      (filtroEvento === "TODOS" || ev.evento === filtroEvento) &&
-      ev.ator.toLowerCase().includes(filtroAtor.trim().toLowerCase()),
-  );
-  const eventoTone: Record<EventoTransicao["evento"], string> = {
-    Agendamento: "neutral",
-    "Inventário pré": "neutral",
-    Ligação: "blue",
-    Verificação: "green",
-    Reversão: "red",
-  };
-  const eventoChips: Array<{ v: "TODOS" | EventoTransicao["evento"]; label: string }> = [
-    { v: "TODOS", label: "Todos" },
-    { v: "Agendamento", label: "Agendamento" },
-    { v: "Inventário pré", label: "Inventário pré" },
-    { v: "Ligação", label: "Ligação" },
-    { v: "Verificação", label: "Verificação" },
-    { v: "Reversão", label: "Reversão" },
-  ];
-  return (
-    <div className="page-container">
-      <div className="tag-detail-actions tag-detail-hero">
-        <Link className="tag-back-link" to={`/${role}/habilitacao`} aria-label="Voltar aos estocadores">
-          ←
-        </Link>
-        <div className="tag-detail-hero-copy">
-          <div>
-            <h1>Acompanhamento da Adesão</h1>
-          </div>
-          <p>
-            Adoção gradual por ligação de ator sobre o estado único — o estoque é o mesmo, nada
-            migra; o bloqueio do Portal Antigo é por leitura da situação do ator (RN-013/RN-032).
-          </p>
-        </div>
-      </div>
-      <div className="dash-grid">
-        <article className="proj-card">
-          <div className="proj-head">
-            <h2>Progresso da adoção</h2>
-            <span className="proj-pill">{pct}% ligados</span>
-          </div>
-          <div className="proj-value">
-            {ligados} <small>de {total}</small>
-          </div>
-          <div className="proj-sub">
-            estocadores ligados no novo — censo consolidado dos cadastros habilitados.
-          </div>
-          <div className="proj-track">
-            <span className="proj-fill" style={{ width: `${Math.max(2, pct)}%` }} />
-          </div>
-          <div className="proj-meta">
-            <strong>{noAntigo}</strong> {noAntigo === 1 ? "ator opera" : "atores operam"} pelo
-            Portal Antigo · <strong>{reversoes}</strong>{" "}
-            {reversoes === 1 ? "reversão registrada" : "reversões registradas"} na trilha.
-          </div>
-          {todosLigados ? (
-            <div className="atend-warn" style={{ marginTop: 12, borderColor: "#4BA044" }}>
-              <Icon name="check" size={14} />
-              <span>
-                <strong>Condição de fim atingida</strong> — todos os atores estão ligados: o módulo
-                de brincos do Portal Antigo pode ser desativado (RN-013 F3).
-              </span>
-            </div>
-          ) : (
-            <div className="proj-meta">
-              Fase de convivência — os atores não ligados continuam operando pelo Portal Antigo.
-            </div>
-          )}
-        </article>
-        <section className="panel">
-          <div className="panel-head">
-            <div>
-              <h2>Censo por perfil de estocador</h2>
-              <p>Ligados no novo × não ligados, por perfil (RN-032-6)</p>
-            </div>
-            <span className="head-badge">{total} estocadores</span>
-          </div>
-          <div className="hbar-list">
-            {censos.map(([perfil, c]) => {
-              const p = c.total > 0 ? Math.round((c.ligados / c.total) * 100) : 0;
-              return (
-                <div className="hbar-row creator" key={perfil}>
-                  <span className="hbar-name" title={perfil}>
-                    {perfil}
-                    <small>
-                      {c.ligados}/{c.total} ligados ·{" "}
-                      {c.ligados === c.total ? "Operando pelo novo" : "há atores no Portal Antigo"}
-                    </small>
-                  </span>
-                  <div className="hbar-track">
-                    <span
-                      className="hbar-fill"
-                      style={{ width: `${Math.max(2, p)}%`, background: p === 100 ? "#4BA044" : "#1565c0" }}
-                    />
-                  </div>
-                  <span className="hbar-value">{p}%</span>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      </div>
-      <section className="panel dash-mt">
-        <div className="panel-head">
-          <div>
-            <h2>Censo por natureza do titular</h2>
-            <p>Segunda dimensão do censo (RN-032-6) — pessoas físicas × jurídicas</p>
-          </div>
-        </div>
-        <div className="hbar-list">
-          {(["PJ", "PF"] as const).map((nat) => {
-            const c = censoNatureza(nat);
-            const p = c.total > 0 ? Math.round((c.ligados / c.total) * 100) : 0;
-            return (
-              <div className="hbar-row creator" key={nat}>
-                <span className="hbar-name">
-                  {nat === "PJ" ? "Pessoa jurídica" : "Pessoa física"}
-                  <small>
-                    {c.ligados}/{c.total} ligados
-                  </small>
-                </span>
-                <div className="hbar-track">
-                  <span
-                    className="hbar-fill"
-                    style={{ width: `${Math.max(2, p)}%`, background: p === 100 ? "#4BA044" : "#1565c0" }}
-                  />
-                </div>
-                <span className="hbar-value">{p}%</span>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-      <section className="panel dash-mt">
-        <div className="panel-head">
-          <div>
-            <h2>Trilha de eventos da transição</h2>
-            <p>
-              Registro imutável (append-only) do ciclo por ator — agendamento, inventário pré,
-              ligação, verificação e reversão (RN-032-5)
-            </p>
-          </div>
-          <span className="head-badge">{trilhaTransicao.length} eventos</span>
-        </div>
-        <div className="modal-body" style={{ paddingBottom: 0 }}>
-          <label className="scan-input compact">
-            <span>FILTRAR POR ATOR</span>
-            <div>
-              <Icon name="search" />
-              <input
-                placeholder="Digite o nome do estocador..."
-                value={filtroAtor}
-                onChange={(e) => setFiltroAtor(e.target.value)}
-              />
-            </div>
-          </label>
-          <div className="segmented atend-mode-toggle" style={{ marginTop: 10 }}>
-            {eventoChips.map((c) => (
-              <button
-                key={c.v}
-                className={filtroEvento === c.v ? "selected" : ""}
-                onClick={() => setFiltroEvento(c.v)}
-              >
-                {c.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Ator</th>
-                <th>Situação atual</th>
-                <th>Evento</th>
-                <th>Executor</th>
-                <th>Contagens</th>
-                <th>Data</th>
-              </tr>
-            </thead>
-            <tbody>
-              {eventosFiltrados.map((ev) => {
-                const est = estocadores.find((e) => e.name === ev.ator);
-                const ligado = est ? est.canal === "NOVO" : true;
-                return (
-                  <tr key={ev.id}>
-                    <td>
-                      <Link
-                        className="text-btn"
-                        to={`/${role}/habilitacao/estocador/${encodeURIComponent(ev.ator)}`}
-                      >
-                        {ev.ator}
-                      </Link>
-                    </td>
-                    <td>
-                      <Badge tone={ligado ? "blue" : "yellow"}>
-                        {ligado ? "Operando pelo novo" : "Opera pelo Portal Antigo"}
-                      </Badge>
-                    </td>
-                    <td>
-                      <Badge tone={eventoTone[ev.evento]}>{ev.evento}</Badge>
-                      {ev.motivo && (
-                        <span className="aging-note" style={{ display: "block" }}>
-                          Motivo: {ev.motivo}
-                        </span>
-                      )}
-                    </td>
-                    <td>{ev.executor}</td>
-                    <td>{ev.contagens}</td>
-                    <td>{ev.data}</td>
-                  </tr>
-                );
-              })}
-              {eventosFiltrados.length === 0 && (
-                <tr>
-                  <td colSpan={6}>
-                    <span className="busca-vazia">Nenhum evento para os filtros aplicados.</span>
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-        <div className="panel-foot">
-          <span>
-            A trilha é append-only (RN-032-5) — cada evento do ciclo de ligação fica registrado
-            com executor, contagens e motivo de reversão quando houver. Clique no ator para abrir
-            a ficha.
-          </span>
-        </div>
-      </section>
-    </div>
-  );
-}
-
-
-// ─────────────────────────────────────────────────────────────────────────────
 // IMPACTO DA MUDANÇA — preview ao vivo no editor de célula (candidato (i) da análise
 // support/MATRIZ-IMPLICACOES-CRUZADAS.md §8 — "aviso no editor", aqui ANTES de salvar).
 // Helpers PURAMENTE DERIVADOS: o avaliador de verdade segue sendo avaliarCoerenciaMatriz
@@ -12203,70 +12056,18 @@ function FabricaDetalhePage() {
           </div>
         </section>
 
-        <section className="panel tag-info-panel atendentes-painel" id="painel-atendentes">
-          <div className="panel-head">
-            <div>
-              <h2>Atendentes</h2>
-              <span>Usuários autorizados a operar em nome da PJ</span>
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-              <div className="stat-icon green">
-                <Icon name="users" size={18} />
-              </div>
-              <button
-                className="btn secondary"
-                onClick={() =>
-                  navigate(
-                    `/${role}/fabricas/vinculo?fabrica=${encodeURIComponent(fab.razaoSocial)}`,
-                  )
-                }
-              >
-                <Icon name="plus" /> Habilitar atendente
-              </button>
-            </div>
-          </div>
-          {listaAtendentes.length === 0 ? (
-            <p className="modal-copy" style={{ padding: "0 20px 14px" }}>
-              Nenhum atendente vinculado — habilite pelo botão acima.
-            </p>
-          ) : (
-            <div className="attendants">
-              {listaAtendentes.map((a) => (
-                <article key={a.cpf}>
-                  <div className="initials">{iniciaisNome(a.nome)}</div>
-                  <div>
-                    <strong>{a.nome}</strong>
-                    <span>CPF {a.cpf}</span>
-                    <small>{a.usuario}</small>
-                  </div>
-                  {a.situacao === "ATIVO" ? (
-                    desativando === a.cpf ? (
-                      <div className="chip-set">
-                        <button className="chip active" onClick={() => desativarAtendente(a.cpf)}>
-                          Confirmar
-                        </button>
-                        <button className="chip" onClick={() => setDesativando(null)}>
-                          Cancelar
-                        </button>
-                      </div>
-                    ) : (
-                      <button className="text-btn danger-link" onClick={() => setDesativando(a.cpf)}>
-                        Desativar
-                      </button>
-                    )
-                  ) : null}
-                  <Badge tone={a.situacao === "ATIVO" ? "green" : "neutral"}>
-                    {a.situacao === "ATIVO" ? "Ativo" : "Desativado"}
-                  </Badge>
-                </article>
-              ))}
-            </div>
-          )}
-          <p className="modal-copy" style={{ padding: "0 20px 18px" }}>
-            A desativação é lógica — a pessoa permanece no cadastro; para vincular, use
-            Habilitar atendente.
-          </p>
-        </section>
+        <PainelAtendentes
+          lista={listaAtendentes}
+          desativando={desativando}
+          setDesativando={setDesativando}
+          onDesativar={desativarAtendente}
+          onHabilitar={() =>
+            navigate(
+              `/${role}/fabricas/vinculo?fabrica=${encodeURIComponent(fab.razaoSocial)}`,
+            )
+          }
+          textoVazio="Nenhum atendente vinculado — habilite pelo botão acima."
+        />
       </div>
     </>
   );
@@ -17950,7 +17751,7 @@ function situacaoFabricaBadge(s: PedidoFabrica["situacao"]) {
 // com concessão à fábrica (situacao "Distribuída" + destino = titular da fábrica — mesmo
 // recorte escrito pela concessão na NumeracaoFabricaPage) com o SALDO RESTANTE por faixa
 // (qty − Σ segmentos produzidos dela). Read-only: concessão é ato da SEAPI — nada é
-// editado aqui; produção acontece pela Fila de pedidos (FactoryPage).
+// editado aqui; produção acontece pela aba Pedidos nos Lançamentos (FactoryPage).
 function FabricaEstoquePage({
   role,
   faixas,
@@ -18045,8 +17846,8 @@ function FabricaEstoquePage({
                     <span className="aging-note" style={{ display: "block", padding: "12px 16px" }}>
                       Nenhum segmento produzido ainda — a fábrica já tem numeração concedida (
                       {saldoTotalProducao.toLocaleString("pt-BR")} brincos de saldo para produzir,
-                      na lista abaixo): registre produção pela Fila de pedidos e o segmento
-                      criado aparece aqui, com o intervalo concreto da faixa de origem.
+                      na lista abaixo): registre produção pela aba Pedidos nos Lançamentos e o
+                      segmento criado aparece aqui, com o intervalo concreto da faixa de origem.
                     </span>
                   </td>
                 </tr>
@@ -18128,8 +17929,8 @@ function FabricaEstoquePage({
                 <tr>
                   <td colSpan={8}>
                     <span className="aging-note" style={{ display: "block", padding: "12px 16px" }}>
-                      Nenhuma numeração concedida ainda — solicite pela fila de pedidos: quando um
-                      pedido exigir produção, peça a faixa na página{" "}
+                      Nenhuma numeração concedida ainda — os pedidos chegam pela aba Pedidos nos
+                      Lançamentos: quando um pedido exigir produção, peça a faixa na página{" "}
                       <Link to={`/${role}/numeracao-solicitada`} className="text-btn">
                         Solicitar faixa de numeração
                       </Link>{" "}
