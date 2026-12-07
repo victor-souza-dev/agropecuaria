@@ -34,6 +34,7 @@ type Page =
   | "habilitacao"
   | "fabricas"
   | "meus-atendentes"
+  | "pedidos"
   | "pedidos-sda"
   | "pedidos-sda-novo"
   | "numeracao-solicitada"
@@ -958,7 +959,7 @@ const nav: Record<Role, { id: Page; label: string; icon: string }[]> = {
   seapi: [
     { id: "estoque", label: "Estoque", icon: "box" },
     { id: "historico", label: "Lançamentos", icon: "history" },
-    { id: "pedidos-sda", label: "Aprovações", icon: "request" },
+    { id: "pedidos-sda", label: "Pedidos", icon: "request" },
     { id: "habilitacao", label: "Gestão de estocadores", icon: "users" },
     { id: "fabricas", label: "Cadastro de fábricas", icon: "factory" },
     { id: "numeracao", label: "Gestão de numeração", icon: "hash" },
@@ -970,7 +971,7 @@ const nav: Record<Role, { id: Page; label: string; icon: string }[]> = {
     { id: "venda", label: "Venda de Brincos", icon: "sale" },
     { id: "meus-atendentes", label: "Meus atendentes", icon: "users" },
     { id: "historico", label: "Lançamentos", icon: "history" },
-    { id: "solicitar", label: "Solicitar brincos", icon: "request" },
+    { id: "solicitar", label: "Pedidos", icon: "request" },
   ],
   pf: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
@@ -994,6 +995,7 @@ const nav: Record<Role, { id: Page; label: string; icon: string }[]> = {
   ],
   fabrica: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
+    { id: "pedidos", label: "Pedidos", icon: "request" },
     { id: "numeracao-solicitada", label: "Solicitar faixa de numeração", icon: "hash" },
     { id: "historico", label: "Lançamentos", icon: "history" },
   ],
@@ -1035,7 +1037,7 @@ const pageMeta: Record<Page, [string, string]> = {
     "Habilite os atendentes da sua loja por CPF — cada atendente opera em nome da PJ.",
   ],
   "pedidos-sda": [
-    "Aprovações da SEAPI",
+    "Pedidos",
     "Pedidos de brincos e lançamentos com aprovação aguardando decisão — aprovar executa o lançamento; recusar registra o motivo.",
   ],
   "pedidos-sda-novo": [
@@ -1055,7 +1057,8 @@ const pageMeta: Record<Page, [string, string]> = {
     "Automações de geração",
     "Configure quando e como o sistema gera faixas automaticamente — origem PNIB ou interna, tipo e atores atendidos.",
   ],
-  solicitar: ["Solicitar brincos", "Solicite novos brincos a uma fábrica habilitada."],
+  pedidos: ["Pedidos", "Pedidos aguardando produção e declaração de envio."],
+  solicitar: ["Pedidos", "Seus pedidos de brincos à fábrica ou à SEAPI — acompanhe o atendimento."],
   enviar: [
     "Enviar brincos",
     "Declare os lançamentos de saída da sua custódia — os tipos disponíveis derivam da matriz de perfis do seu papel (RN-033).",
@@ -1931,12 +1934,8 @@ export default function Prototype() {
     pathSegments.length === 3 &&
     pathSegments[1] === "pedidos-sda" &&
     /^\d+$/.test(pathSegments[2] ?? "");
-  // Deep link legado /fabrica/pedidos — a fila virou ABA dos Lançamentos: a rota legada
-  // mapeia para o histórico (o redirect canônico leva ao destino certo, sem cair no
-  // fallback do papel)
-  const routePageBruta = isPedidoSdaFormPage ? "pedidos-sda-novo" : pathSegments[1];
+  const routePage = isPedidoSdaFormPage ? "pedidos-sda-novo" : pathSegments[1];
   const role: Role = roles.some((item) => item.id === routeRole) ? (routeRole as Role) : "loja";
-  const routePage = routePageBruta === "pedidos" && role === "fabrica" ? "historico" : routePageBruta;
   const [regras, setRegras] = useState(perfilRulesSeed);
   const navDoPapel = nav[role];
   // "enviar" não está no menu (acesso via botão "Novo lançamento" na tela de Lançamentos —
@@ -2007,7 +2006,7 @@ export default function Prototype() {
   // Padrão Vacinação: UM título por página, no header da própria tela (título ⟷ actions,
   // extremidades opostas). A casca renderiza título APENAS onde a página não tem o dela —
   // detalhes sem header próprio (Itens do lançamento) e fluxos sem título próprio
-  // (recebimento, venda, solicitar, novo pedido SDA). Páginas de listagem
+  // (recebimento, venda, solicitar, pedidos, novo pedido SDA). Páginas de listagem
   // e detalhes COM header próprio (estoque, historico, habilitacao, fabricas, pedidos-sda,
   // numeracao, numeracao-fabrica, automacoes, numeracao-solicitada, enviar,
   // auditorias, detalhes com h1/h2 hero) não repetem o título na casca. Subtítulo
@@ -2017,7 +2016,8 @@ export default function Prototype() {
     isPedidoSdaFormPage ||
     (page === "solicitar" && !isRequestDetailPage) ||
     page === "recebimento" ||
-    page === "venda";
+    page === "venda" ||
+    page === "pedidos";
   const headingTitle = isMovementItemsPage ? "Itens do lançamento" : pageTitle(role, page);
   const [modal, setModal] = useState<Modal>(null);
   const [toast, setToast] = useState("");
@@ -2971,6 +2971,20 @@ export function ModulePage({ page }: { page: Page }) {
         />
       );
     }
+    case "pedidos":
+      return (
+        <FactoryPage
+          notify={context.notify}
+          role={context.role}
+          pedidosFabrica={context.pedidosFabrica}
+          setPedidosFabrica={context.setPedidosFabrica}
+          numSolicitacoes={context.numSolicitacoes}
+          setNumSolicitacoes={context.setNumSolicitacoes}
+          faixas={context.faixas}
+          segmentosProduzidos={context.segmentosProduzidos}
+          setSegmentosProduzidos={context.setSegmentosProduzidos}
+        />
+      );
     case "numeracao-solicitada":
       return (
         <NumeracoesSolicitadasPage
@@ -7008,15 +7022,12 @@ function HistoryPage({
   const deValido = validaMesAno(periodoDe);
   const ateValido = validaMesAno(periodoAte);
   const titular = titularPorRole[role];
-  // Abas da tela de Lançamentos — a FÁBRICA tem a terceira aba "Pedidos" (a fila de pedidos
-  // da fábrica saiu do menu e virou aba aqui): Movimentos × Pedidos × Pendências
-  const [abaMov, setAbaMov] = useState<"movimentos" | "pedidos" | "pendencias">("movimentos");
+  // Abas da tela de Lançamentos — Movimentos × Pendências (a fila da fábrica voltou ao
+  // menu dedicado "Pedidos")
+  const [abaMov, setAbaMov] = useState<"movimentos" | "pendencias">("movimentos");
   // Aba Pedidos (FÁBRICA) — a fila da FactoryPage lê as fatias pelo contexto do outlet
   // (mesmo props do antigo case "pedidos"), sem multiplicar props na HistoryPage
   const context = useOutletContext<PrototypeContext>();
-  const pedidosPendentesFabrica = context.pedidosFabrica.filter(
-    (o) => o.situacao === "PENDENTE",
-  ).length;
   // Índice de leituras (aba Pendências — espécie "Aguarda leitura"): envios em trânsito a
   // caminho da custódia — a confirmação é do leitor, a aba só aponta
   const enviosEmTransito = context.enviosTransito;
@@ -7168,14 +7179,6 @@ function HistoryPage({
           >
             Lançamentos
           </button>
-          {role === "fabrica" && (
-            <button
-              className={`dash-tab ${abaMov === "pedidos" ? "active" : ""}`}
-              onClick={() => setAbaMov("pedidos")}
-            >
-              Pedidos{pedidosPendentesFabrica > 0 ? ` (${pedidosPendentesFabrica})` : ""}
-            </button>
-          )}
           <button
             className={`dash-tab ${abaMov === "pendencias" ? "active" : ""}`}
             onClick={() => setAbaMov("pendencias")}
@@ -7183,19 +7186,6 @@ function HistoryPage({
             Pendências{minhasPendencias.length > 0 ? ` (${minhasPendencias.length})` : ""}
           </button>
         </div>
-      )}
-      {role === "fabrica" && abaMov === "pedidos" && (
-        <FactoryPage
-          notify={notify}
-          role={role}
-          pedidosFabrica={context.pedidosFabrica}
-          setPedidosFabrica={context.setPedidosFabrica}
-          numSolicitacoes={context.numSolicitacoes}
-          setNumSolicitacoes={context.setNumSolicitacoes}
-          faixas={context.faixas}
-          segmentosProduzidos={context.segmentosProduzidos}
-          setSegmentosProduzidos={context.setSegmentosProduzidos}
-        />
       )}
       {role !== "seapi" && abaMov === "pendencias" && (
         <>
@@ -17751,7 +17741,7 @@ function situacaoFabricaBadge(s: PedidoFabrica["situacao"]) {
 // com concessão à fábrica (situacao "Distribuída" + destino = titular da fábrica — mesmo
 // recorte escrito pela concessão na NumeracaoFabricaPage) com o SALDO RESTANTE por faixa
 // (qty − Σ segmentos produzidos dela). Read-only: concessão é ato da SEAPI — nada é
-// editado aqui; produção acontece pela aba Pedidos nos Lançamentos (FactoryPage).
+// editado aqui; produção acontece pela tela Pedidos (FactoryPage).
 function FabricaEstoquePage({
   role,
   faixas,
@@ -17846,8 +17836,8 @@ function FabricaEstoquePage({
                     <span className="aging-note" style={{ display: "block", padding: "12px 16px" }}>
                       Nenhum segmento produzido ainda — a fábrica já tem numeração concedida (
                       {saldoTotalProducao.toLocaleString("pt-BR")} brincos de saldo para produzir,
-                      na lista abaixo): registre produção pela aba Pedidos nos Lançamentos e o
-                      segmento criado aparece aqui, com o intervalo concreto da faixa de origem.
+                      na lista abaixo): registre produção na tela Pedidos e o segmento
+                      criado aparece aqui, com o intervalo concreto da faixa de origem.
                     </span>
                   </td>
                 </tr>
@@ -17929,8 +17919,8 @@ function FabricaEstoquePage({
                 <tr>
                   <td colSpan={8}>
                     <span className="aging-note" style={{ display: "block", padding: "12px 16px" }}>
-                      Nenhuma numeração concedida ainda — os pedidos chegam pela aba Pedidos nos
-                      Lançamentos: quando um pedido exigir produção, peça a faixa na página{" "}
+                      Nenhuma numeração concedida ainda — os pedidos chegam pela tela Pedidos:
+                      quando um pedido exigir produção, peça a faixa na página{" "}
                       <Link to={`/${role}/numeracao-solicitada`} className="text-btn">
                         Solicitar faixa de numeração
                       </Link>{" "}
@@ -19269,95 +19259,28 @@ function RequestPage({
   const [qty, setQty] = useState(240);
   const [novoTipo, setNovoTipo] = useState<string>("INTERNACIONAL");
   const [destination, setDestination] = useState("Identifica Brasil S.A. — Porto Alegre/RS");
+  const [novaAberta, setNovaAberta] = useState(false);
   const isSeapi = destination === SEAPI_LABEL;
+  function enviar() {
+    if (isSeapi) onCreate(qty, destination);
+    else onCreate(qty, destination, novoTipo);
+    setNovaAberta(false);
+  }
   return (
-    <div className="request-layout">
-      <section className="panel request-form">
-        <div className="panel-head">
-          <div>
-            <h2>Nova solicitação</h2>
-            <p>
-              {isSeapi
-                ? "Informe a quantidade necessária — a SEAPI fabricará com faixa dedicada."
-                : "Informe a fábrica e a quantidade necessária."}
-            </p>
-          </div>
-        </div>
-        <div className="modal-body form-grid">
-          <label className="wide">
-            <span>{isSeapi ? "Solicitar diretamente à SEAPI" : "Fábrica habilitada"}</span>
-            <select value={destination} onChange={(e) => setDestination(e.target.value)}>
-              <option>Identifica Brasil S.A. — Porto Alegre/RS</option>
-              <option>Brinco Sul Indústria Ltda. — Caxias do Sul/RS</option>
-              <option>{SEAPI_LABEL}</option>
-            </select>
-          </label>
-          {!isSeapi && (
-            <label className="wide">
-              <span>TIPO DO BRINCO</span>
-              <div>
-                <select value={novoTipo} onChange={(e) => setNovoTipo(e.target.value)}>
-                  {TIPOS_BRINCO
-                    .map((e) => (
-                      <option key={e.codigo} value={e.codigo}>
-                        {e.descricao}
-                      </option>
-                    ))}
-                </select>
-              </div>
-            </label>
-          )}
-          <label className="wide">
-            <span>Quantidade de brincos</span>
-            <input
-              type="number"
-              min="1"
-              value={qty}
-              onChange={(e) => setQty(Number(e.target.value))}
-            />
-            {qty <= 0 && (
-              <small className="field-error">Informe uma quantidade maior que zero.</small>
-            )}
-          </label>
-          <label className="wide">
-            <span>Observação</span>
-            <textarea placeholder="Opcional" />
-          </label>
-          {isSeapi && (
-            <div className="seapi-flow-note">
-              <Icon name="factory" size={15} />
-              <p>
-                <strong>
-                  Você pode pedir brincos diretamente à SEAPI.</strong> Ao atender,
-                  a SEAPI decide o tipo de brinco, escolhe a fábrica e o sistema gera
-                  automaticamente uma <strong>faixa dedicada ao seu pedido</strong> — os
-                  brincos fabricados chegam direto ao seu estoque, com confirmação pela
-                  leitura do código de barras.
-              </p>
-            </div>
-          )}
-        </div>
-        <div className="request-submit">
-          <p>
-            <Icon name="alert" />
-            {isSeapi
-              ? " A SEAPI receberá a solicitação imediatamente."
-              : " A fábrica receberá a solicitação imediatamente."}
-          </p>
-          <button
-            className="btn primary"
-            disabled={qty <= 0}
-            onClick={() => (isSeapi ? onCreate(qty, destination) : onCreate(qty, destination, novoTipo))}
-          >
-            Enviar solicitação
+    <div className="page-container">
+      <section className="header">
+        <h3>Pedidos</h3>
+        <div className="header-actions">
+          <button className="btn primary" onClick={() => setNovaAberta(true)}>
+            <Icon name="plus" /> Novo pedido
           </button>
         </div>
       </section>
       <section className="panel">
         <div className="panel-head">
           <div>
-            <h2>Minhas solicitações</h2>
-            <p>Acompanhe o atendimento dos pedidos.</p>
+            <h2>Meus pedidos</h2>
+            <p>Seus pedidos de brincos à fábrica ou à SEAPI — acompanhe o atendimento.</p>
           </div>
         </div>
         <div className="request-list">
@@ -19400,6 +19323,84 @@ function RequestPage({
           ))}
         </div>
       </section>
+
+      {novaAberta && (
+        <ModalShell
+          title="Novo pedido"
+          subtitle={
+            isSeapi
+              ? "Informe a quantidade necessária — a SEAPI fabricará com faixa dedicada."
+              : "Informe a fábrica e a quantidade necessária."
+          }
+          onClose={() => setNovaAberta(false)}
+        >
+          <div className="modal-body form-grid">
+            <label className="wide">
+              <span>{isSeapi ? "Solicitar diretamente à SEAPI" : "Fábrica habilitada"}</span>
+              <select value={destination} onChange={(e) => setDestination(e.target.value)}>
+                <option>Identifica Brasil S.A. — Porto Alegre/RS</option>
+                <option>Brinco Sul Indústria Ltda. — Caxias do Sul/RS</option>
+                <option>{SEAPI_LABEL}</option>
+              </select>
+            </label>
+            {!isSeapi && (
+              <label className="wide">
+                <span>TIPO DO BRINCO</span>
+                <div>
+                  <select value={novoTipo} onChange={(e) => setNovoTipo(e.target.value)}>
+                    {TIPOS_BRINCO
+                      .map((e) => (
+                        <option key={e.codigo} value={e.codigo}>
+                          {e.descricao}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </label>
+            )}
+            <label className="wide">
+              <span>Quantidade de brincos</span>
+              <input
+                type="number"
+                min="1"
+                value={qty}
+                onChange={(e) => setQty(Number(e.target.value))}
+              />
+              {qty <= 0 && (
+                <small className="field-error">Informe uma quantidade maior que zero.</small>
+              )}
+            </label>
+            <label className="wide">
+              <span>Observação</span>
+              <textarea placeholder="Opcional" />
+            </label>
+            {isSeapi && (
+              <div className="seapi-flow-note">
+                <Icon name="factory" size={15} />
+                <p>
+                  <strong>
+                    Você pode pedir brincos diretamente à SEAPI.</strong> Ao atender,
+                  a SEAPI decide o tipo de brinco, escolhe a fábrica e o sistema gera
+                  automaticamente uma <strong>faixa dedicada ao seu pedido</strong> — os
+                  brincos fabricados chegam direto ao seu estoque, com confirmação pela
+                  leitura do código de barras.
+                </p>
+              </div>
+            )}
+          </div>
+          <div className="request-submit">
+            <p>
+              <Icon name="alert" />
+              {isSeapi
+                ? " A SEAPI receberá a solicitação imediatamente."
+                : " A fábrica receberá a solicitação imediatamente."}
+            </p>
+            <button className="btn primary" disabled={qty <= 0} onClick={enviar}>
+              Enviar pedido
+            </button>
+          </div>
+        </ModalShell>
+      )}
     </div>
   );
 }

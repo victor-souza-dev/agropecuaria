@@ -162,8 +162,7 @@ export const router = createBrowserRouter([
       },
       {
         path: "pedidos",
-        // Fila de pedidos virou ABA dentro de Lançamentos — deep link legado redireciona
-        element: <Navigate to="/fabrica/historico" replace />,
+        element: <ModulePage page="pedidos" />,
       },
       {
         path: "solicitar",
