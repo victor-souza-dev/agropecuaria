@@ -224,9 +224,11 @@ type PrototypeContext = {
   registraEventoEstocador: (nome: string, evento: string, detalhe?: string) => void;
   pedidosSda: PedidoSda[];
   setPedidosSda: React.Dispatch<React.SetStateAction<PedidoSda[]>>;
-  guardaVolume: { modo: "BLOQUEAR" | "AVISAR"; multiplicador: number };
+  // RN-031 — guarda de volume: DESABILITAR = guarda inativa (nenhuma avaliação de volume na
+  // declaração; anomalias já registradas permanecem como histórico)
+  guardaVolume: { modo: "BLOQUEAR" | "AVISAR" | "DESABILITAR"; multiplicador: number };
   setGuardaVolume: React.Dispatch<
-    React.SetStateAction<{ modo: "BLOQUEAR" | "AVISAR"; multiplicador: number }>
+    React.SetStateAction<{ modo: "BLOQUEAR" | "AVISAR" | "DESABILITAR"; multiplicador: number }>
   >;
   anomaliasVolume: { quando: string; ator: string; qty: number; media: number; vezes: number; modo: "BLOQUEAR" | "AVISAR" }[];
   pendencias: Pendencia[];
@@ -242,6 +244,9 @@ type PrototypeContext = {
   mediaPedidosAtor: Record<string, number>;
   numSolicitacoes: NumSolicitacao[];
   setNumSolicitacoes: React.Dispatch<React.SetStateAction<NumSolicitacao[]>>;
+  // Solicitações AO PNIB (CR-036) — entidade própria, distinta de NumSolicitacao (fábrica→SEAPI)
+  solicitacoesPnib: SolicitacaoPnib[];
+  setSolicitacoesPnib: React.Dispatch<React.SetStateAction<SolicitacaoPnib[]>>;
   segmentosProduzidos: SegmentoProduzido[];
   setSegmentosProduzidos: React.Dispatch<React.SetStateAction<SegmentoProduzido[]>>;
   estocadores: Estocador[];
@@ -293,6 +298,57 @@ type NumSolicitacao = {
   // quando uma existente é destinada
   origem?: "PNIB" | "Interna";
 };
+
+// Solicitação de faixas AO PNIB (CR-036 — integração externa assíncrona): ENTIDADE PRÓPRIA,
+// distinta da solicitação da fábrica à SEAPI (NumSolicitacao — §4.6). Toda solicitação nasce
+// PENDENTE (a resposta do PNIB é externa e demora — nunca cria faixas na declaração) e evolui
+// para ATENDIDA quando o retorno cria as faixas. A faixa atendida é única por solicitação
+// (um lote de compra = um intervalo contíguo do padrão Internacional — o PNIB só fornece 076).
+type SolicitacaoPnib = {
+  id: number;
+  lote: string;
+  qty: number;
+  status: "PENDENTE" | "ATENDIDA";
+  dataSolicitacao: string;
+  dataAtendimento?: string;
+  faixaInicio?: string;
+  faixaFim?: string;
+};
+
+// Seeds atrelados às faixas PNIB que já existem na régua de demonstração (criadoPor
+// "Autorização PNIB nº 038/074" — o lote explica a proveniência da faixa) + 1 pendente
+// para o estado inicial honesto da integração.
+function solicitacoesPnibSeed(): SolicitacaoPnib[] {
+  return [
+    {
+      id: 3,
+      lote: "PNIB-2025-081",
+      qty: 5000,
+      status: "PENDENTE",
+      dataSolicitacao: "19/06/2025",
+    },
+    {
+      id: 2,
+      lote: "PNIB-2025-074",
+      qty: 2000,
+      status: "ATENDIDA",
+      dataSolicitacao: "21/04/2025",
+      dataAtendimento: "28/04/2025",
+      faixaInicio: "076210077234001",
+      faixaFim: "076210077236000",
+    },
+    {
+      id: 1,
+      lote: "PNIB-2025-038",
+      qty: 2000,
+      status: "ATENDIDA",
+      dataSolicitacao: "12/02/2025",
+      dataAtendimento: "15/02/2025",
+      faixaInicio: "076210077210001",
+      faixaFim: "076210077212000",
+    },
+  ];
+}
 
 // Produção POR FAIXA (redesign 04/12/2026 — D2/D3): produção sempre a partir de uma faixa
 // concedida — cada registro é um SEGMENTO produzido dela (faixa × ini–fim com os números
@@ -539,6 +595,69 @@ const TIPOS_BRINCO: TipoBrinco[] = [
 // (076/15 → 076999999999999 · 105/14 → 10599999999999)
 function tetoDe(tipo: Pick<TipoBrinco, "prefixo" | "digitos">): string {
   return tipo.prefixo + "9".repeat(Math.max(0, tipo.digitos - tipo.prefixo.length));
+}
+
+// Próximo intervalo do tipo na régua vigente — alocação PURA no módulo, consumida pela
+// geração interna (NumberingPage) e pelo retorno do PNIB (CR-036): incrementa a sequência
+// do maior fim atual do tipo (comparação lexicográfica, soma por BigInt — sem aritmética de
+// Number sobre o número completo) e valida contra o teto teórico do tipo (PEND-003).
+// Retorna { inicio, fim } ou { erro } com a mensagem honesta para exibição inline.
+function alocarProximaFaixaDoTipo(
+  codigoTipo: string,
+  qty: number,
+  ranges: { tipo: string; start: string; end: string }[],
+): { inicio: string; fim: string; numeroProjetado: string } | { erro: string } {
+  const tipo = TIPOS_BRINCO.find((e) => e.codigo === codigoTipo);
+  if (!tipo) return { erro: "Tipo de brinco inválido." };
+  // Prefixo de tamanho variável: estabelecimento (7) entra quando couber (ADR-037 emendado).
+  // Total de dígitos pode exceder 15 (padrões futuros) → TODO o cálculo é manipulação de
+  // string; a comparação com o teto é normalizada por padStart.
+  const temEstabelecimento = tipo.prefixo.length + 7 <= tipo.digitos;
+  const estabelecimento =
+    !temEstabelecimento
+      ? ""
+      : tipo.codigo === "SISBOV"
+        ? "4300570"
+        : tipo.codigo === "INTERNACIONAL"
+          ? "2100772"
+          : "0000000";
+  const seqLen = Math.max(
+    1,
+    tipo.digitos - tipo.prefixo.length - (temEstabelecimento ? 7 : 0),
+  );
+  const base = tipo.prefixo + estabelecimento;
+  const montar = (seqStr: string) => base + seqStr.padStart(seqLen, "0");
+  const doTipo = ranges.filter((r) => r.tipo === codigoTipo);
+  // Maior fim atual da régua do tipo — comparação lexicográfica (strings de mesmo comprimento)
+  const maxEnd = doTipo.reduce((m, r) => (r.end.length > m.length || r.end > m ? r.end : m), "");
+  const seqAtual = doTipo.length > 0 ? maxEnd.slice(-seqLen) : "0".repeat(seqLen - 1) + "1";
+  // Incrementa a sequência como string (sem conversão para Number)
+  const incrementarSeq = (seq: string): string => {
+    const digitos = seq.split("").reverse();
+    let i = 0;
+    while (i < digitos.length && digitos[i] === "9") {
+      digitos[i] = "0";
+      i += 1;
+    }
+    if (i < digitos.length) digitos[i] = String(Number(digitos[i]) + 1);
+    else digitos.push("1");
+    return digitos.reverse().join("");
+  };
+  const inicioFaixa = incrementarSeq(seqAtual);
+  // FIM potencial = sequência atual + quantidade (soma exata por BigInt sobre a sequência)
+  const somarSeq = (seq: string, delta: number): string =>
+    String(BigInt(seq.replace(/^0+(?=\d)/, "")) + BigInt(delta)).padStart(seq.length, "0");
+  const fimPotencial = somarSeq(seqAtual, qty);
+  const teto = tetoDe(tipo);
+  const excedeTeto =
+    fimPotencial.length > tipo.digitos ||
+    fimPotencial.padStart(tipo.digitos, "0") > teto.padStart(tipo.digitos, "0");
+  if (excedeTeto) {
+    return {
+      erro: `A faixa excede o teto do tipo ${tipo.descricao} (teto ${formatarNumeroBrinco(codigoTipo, teto)}) — o número projetado (${formatarNumeroBrinco(codigoTipo, montar(fimPotencial))}) vai além do espaço disponível.`,
+    };
+  }
+  return { inicio: montar(inicioFaixa), fim: montar(fimPotencial), numeroProjetado: montar(fimPotencial) };
 }
 
 // Rótulo do tipo do brinco pelo catálogo fixo de tipos — códigos legados
@@ -1912,7 +2031,13 @@ export default function Prototype() {
   const [requests, setRequests] = useState<RequestRecord[]>(initialRequests);
   const [pedidosSda, setPedidosSda] = useState<PedidoSda[]>(pedidosSdaSeed);
   const [numSolicitacoes, setNumSolicitacoes] = useState<NumSolicitacao[]>(numSolicitacoesSeed);
-  const [guardaVolume, setGuardaVolume] = useState<{ modo: "BLOQUEAR" | "AVISAR"; multiplicador: number }>({
+  // Solicitações AO PNIB (CR-036) — fatia de mundo persistida: nasce PENDENTE e o "processar
+  // retorno" (simulação da integração) cria as faixas e move para ATENDIDA
+  const [solicitacoesPnib, setSolicitacoesPnib] = useState<SolicitacaoPnib[]>(solicitacoesPnibSeed);
+  const [guardaVolume, setGuardaVolume] = useState<{
+    modo: "BLOQUEAR" | "AVISAR" | "DESABILITAR";
+    multiplicador: number;
+  }>({
     modo: "BLOQUEAR",
     multiplicador: 3,
   });
@@ -1998,6 +2123,7 @@ export default function Prototype() {
       requests,
       pedidosSda,
       numSolicitacoes,
+      solicitacoesPnib,
       guardaVolume,
       anomaliasVolume,
       segmentosProduzidos,
@@ -2042,9 +2168,14 @@ export default function Prototype() {
     if (estado.pedidosSda) setPedidosSda(estado.pedidosSda as PedidoSda[]);
     if (estado.numSolicitacoes)
       setNumSolicitacoes(estado.numSolicitacoes as NumSolicitacao[]);
+    if (estado.solicitacoesPnib)
+      setSolicitacoesPnib(estado.solicitacoesPnib as SolicitacaoPnib[]);
     if (estado.guardaVolume)
       setGuardaVolume(
-        estado.guardaVolume as { modo: "BLOQUEAR" | "AVISAR"; multiplicador: number },
+        estado.guardaVolume as {
+          modo: "BLOQUEAR" | "AVISAR" | "DESABILITAR";
+          multiplicador: number;
+        },
       );
     if (estado.anomaliasVolume)
       setAnomaliasVolume(
@@ -2144,6 +2275,7 @@ export default function Prototype() {
     faixas,
     conferenciaRecebimento,
     enviosTransito,
+    solicitacoesPnib,
   ]);
   useEffect(() => {
     const intervalo = window.setInterval(() => {
@@ -2406,6 +2538,8 @@ export default function Prototype() {
               mediaPedidosAtor,
               numSolicitacoes,
               setNumSolicitacoes,
+              solicitacoesPnib,
+              setSolicitacoesPnib,
               segmentosProduzidos,
               setSegmentosProduzidos,
               estocadores,
@@ -2789,6 +2923,9 @@ export function ModulePage({ page }: { page: Page }) {
           role={context.role}
           pedidos={context.pedidosSda}
           setPedidos={context.setPedidosSda}
+          guardaVolume={context.guardaVolume}
+          mediaPedidosAtor={context.mediaPedidosAtor}
+          registraAnomaliaVolume={context.registraAnomaliaVolume}
         />
       );
     case "numeracao":
@@ -2802,6 +2939,8 @@ export function ModulePage({ page }: { page: Page }) {
           ranges={context.faixas}
           setRanges={context.setFaixas}
           fabricas={context.fabricas}
+          solicitacoesPnib={context.solicitacoesPnib}
+          setSolicitacoesPnib={context.setSolicitacoesPnib}
         />
       );
     case "automacoes": {
@@ -13396,15 +13535,24 @@ function NumberingPage({
   ranges,
   setRanges,
   fabricas,
+  solicitacoesPnib,
+  setSolicitacoesPnib,
 }: {
   notify: (m: string) => void;
   role: Role;
   ranges: typeof numberingRanges;
   setRanges: React.Dispatch<React.SetStateAction<typeof numberingRanges>>;
   fabricas: Fabrica[];
+  solicitacoesPnib: SolicitacaoPnib[];
+  setSolicitacoesPnib: React.Dispatch<React.SetStateAction<SolicitacaoPnib[]>>;
 }) {
   const [dialog, setDialog] = useState<"pnib" | "interna" | "distribute" | null>(null);
   const [internaErro, setInternaErro] = useState("");
+  // Solicitação ao PNIB (CR-036): lote + quantidade → registro PENDENTE (a faixa só nasce
+  // no retorno da integração — simulado pela ação "Processar retorno do PNIB" na listagem)
+  const [pnibLote, setPnibLote] = useState("");
+  const [pnibQtd, setPnibQtd] = useState("");
+  const [pnibErro, setPnibErro] = useState("");
   const [distribuir, setDistribuir] = useState<(typeof numberingRanges)[number] | null>(null);
   const [distQty, setDistQty] = useState("");
   const [distErro, setDistErro] = useState("");
@@ -13458,69 +13606,22 @@ function NumberingPage({
 
   function gerarFaixaInterna() {
     // CR-030: o tipo do brinco vem do catálogo fixo (sem dicionário de estilos)
-    const tipo = TIPOS_BRINCO.find((e) => e.codigo === internaTipo);
-    if (!tipo) {
+    if (!TIPOS_BRINCO.some((e) => e.codigo === internaTipo)) {
       setInternaErro("Selecione um tipo de brinco válido.");
       return;
     }
-    // Guarda de teto (PEND-003): o FIM potencial da faixa nova (próximo número do
-    // tipo + quantidade) não pode ser maior que o teto teórico do tipo.
-    // Prefixo de tamanho variável: estabelecimento (7) entra quando couber (ADR-037 emendado).
-    // Total de dígitos pode exceder 15 (padrões futuros) → TODO o cálculo é manipulação de
-    // string (sequência incrementada como string, comparação lexicográfica com o teto
-    // normalizado por padStart) — sem aritmética de Number sobre o número completo.
-    const temEstabelecimento = tipo.prefixo.length + 7 <= tipo.digitos;
-    const estabelecimento =
-      !temEstabelecimento
-        ? ""
-        : tipo.codigo === "SISBOV"
-          ? "4300570"
-          : tipo.codigo === "INTERNACIONAL"
-            ? "2100772"
-            : "0000000";
-    const seqLen = Math.max(
-      1,
-      tipo.digitos - tipo.prefixo.length - (temEstabelecimento ? 7 : 0),
-    );
-    const base = tipo.prefixo + estabelecimento;
-    const montar = (seqStr: string) => base + seqStr.padStart(seqLen, "0");
-    const doTipo = ranges.filter((r) => r.tipo === internaTipo);
-    // Maior fim atual da régua do tipo — comparação lexicográfica (strings de mesmo comprimento)
-    const maxEnd = doTipo.reduce((m, r) => (r.end.length > m.length || r.end > m ? r.end : m), "");
-    const seqAtual = doTipo.length > 0 ? maxEnd.slice(-seqLen) : "0".repeat(seqLen - 1) + "1";
-    // Incrementa a sequência como string (sem conversão para Number)
-    const incrementarSeq = (seq: string): string => {
-      const digitos = seq.split("").reverse();
-      let i = 0;
-      while (i < digitos.length && digitos[i] === "9") {
-        digitos[i] = "0";
-        i += 1;
-      }
-      if (i < digitos.length) digitos[i] = String(Number(digitos[i]) + 1);
-      else digitos.push("1");
-      return digitos.reverse().join("");
-    };
-    const inicioFaixa = incrementarSeq(seqAtual);
-    // FIM potencial = sequência atual + quantidade (soma exata por BigInt sobre a sequência)
-    const somarSeq = (seq: string, delta: number): string =>
-      String(BigInt(seq.replace(/^0+(?=\d)/, "")) + BigInt(delta)).padStart(seq.length, "0");
-    const fimPotencial = somarSeq(seqAtual, internaQtd);
-    const teto = tetoDe(tipo);
-    const excedeTeto =
-      fimPotencial.length > tipo.digitos ||
-      fimPotencial.padStart(tipo.digitos, "0") > teto.padStart(tipo.digitos, "0");
-    if (excedeTeto) {
-      const numeroProjetado = montar(fimPotencial);
-      setInternaErro(
-        `A faixa excede o teto do tipo ${tipo.descricao} (teto ${formatarNumeroBrinco(internaTipo, teto)}) — o número projetado (${formatarNumeroBrinco(internaTipo, numeroProjetado)}) vai além do espaço disponível.`,
-      );
-      notify(`A faixa excede o teto do tipo escolhido (${teto}) — reduza a quantidade.`);
+    // Alocação PURA no módulo (régua do tipo + guarda de teto — PEND-003); o erro volta
+    // pronto para exibição inline
+    const alocacao = alocarProximaFaixaDoTipo(internaTipo, internaQtd, ranges);
+    if ("erro" in alocacao) {
+      setInternaErro(alocacao.erro);
+      notify("A faixa excede o teto do tipo escolhido — reduza a quantidade.");
       return;
     }
     const hoje = new Date().toLocaleDateString("pt-BR");
     const nova = {
-      start: montar(inicioFaixa),
-      end: montar(fimPotencial),
+      start: alocacao.inicio,
+      end: alocacao.fim,
       qty: internaQtd,
       tipo: internaTipo,
       origem: "Interna",
@@ -13537,6 +13638,87 @@ function NumberingPage({
     );
     setDialog(null);
     setInternaErro("");
+  }
+
+  // CR-036 — declaração da solicitação ao PNIB: registra o lote PENDENTE (a criação NUNCA
+  // gera faixas — a integração é assíncrona; o retorno é que credita os números)
+  function solicitarPnib() {
+    const lote = pnibLote.trim();
+    const qtd = Number(pnibQtd);
+    if (!lote) {
+      setPnibErro("Informe o lote da compra.");
+      return;
+    }
+    if (!Number.isFinite(qtd) || qtd <= 0 || !Number.isInteger(qtd)) {
+      setPnibErro("Informe a quantidade de brincos (número inteiro maior que zero).");
+      return;
+    }
+    if (solicitacoesPnib.some((s) => s.lote.toLowerCase() === lote.toLowerCase())) {
+      setPnibErro("Já existe uma solicitação registrada com este lote.");
+      return;
+    }
+    const novoId = Math.max(0, ...solicitacoesPnib.map((s) => s.id)) + 1;
+    setSolicitacoesPnib((current) => [
+      {
+        id: novoId,
+        lote,
+        qty: qtd,
+        status: "PENDENTE",
+        dataSolicitacao: new Date().toLocaleDateString("pt-BR"),
+      },
+      ...current,
+    ]);
+    setDialog(null);
+    setPnibLote("");
+    setPnibQtd("");
+    notify(
+      `Solicitação ao PNIB registrada (lote ${lote}) — pendente de retorno; as faixas entram quando o PNIB atender.`,
+    );
+  }
+
+  // Simulação do RETORNO da integração (ação de demo na própria linha): aloca o intervalo na
+  // régua do padrão Internacional, credita a faixa como Disponível (origem PNIB — o PNIB
+  // fornece somente o padrão 076) e move a solicitação para ATENDIDA
+  function processarRetornoPnib(s: SolicitacaoPnib) {
+    if (s.status !== "PENDENTE") return;
+    const alocacao = alocarProximaFaixaDoTipo("INTERNACIONAL", s.qty, ranges);
+    if ("erro" in alocacao) {
+      notify(`Retorno do PNIB não processado — ${alocacao.erro}`);
+      return;
+    }
+    const hoje = new Date().toLocaleDateString("pt-BR");
+    setRanges((prev) => [
+      ...prev,
+      {
+        start: alocacao.inicio,
+        end: alocacao.fim,
+        qty: s.qty,
+        tipo: "INTERNACIONAL",
+        origem: "PNIB",
+        situacao: "Disponível",
+        destino: null,
+        dataCadastro: hoje,
+        fonteInterna: false,
+        criadoPor: `Autorização PNIB — retorno do lote ${s.lote}`,
+        modoGeracao: "Manual",
+      },
+    ]);
+    setSolicitacoesPnib((current) =>
+      current.map((x) =>
+        x.id === s.id
+          ? {
+              ...x,
+              status: "ATENDIDA",
+              dataAtendimento: hoje,
+              faixaInicio: alocacao.inicio,
+              faixaFim: alocacao.fim,
+            }
+          : x,
+      ),
+    );
+    notify(
+      `Retorno do PNIB processado (lote ${s.lote}) — ${s.qty.toLocaleString("pt-BR")} brincos Internacionais entraram no estoque central (${formatarNumeroBrinco("INTERNACIONAL", alocacao.inicio)} a ${formatarNumeroBrinco("INTERNACIONAL", alocacao.fim)}).`,
+    );
   }
 
   // Ordenação estrita por data de criação desc, independente do tipo (SISBOV ×
@@ -13814,30 +13996,149 @@ function NumberingPage({
         </div>
       )}
 
+      {/* Solicitações ao PNIB (CR-036) — integração assíncrona: a solicitação nasce PENDENTE
+          e a faixa só é creditada no retorno do PNIB (simulado pela ação de demo na linha) */}
+      <section className="panel" style={{ marginTop: 24 }}>
+        <div className="panel-head">
+          <div>
+            <h2>Solicitações ao PNIB</h2>
+            <p>Lotes solicitados à integração — a faixa só nasce quando o PNIB atende</p>
+          </div>
+          <Badge
+            tone={solicitacoesPnib.some((s) => s.status === "PENDENTE") ? "yellow" : "green"}
+          >
+            {solicitacoesPnib.filter((s) => s.status === "PENDENTE").length}{" "}
+            {solicitacoesPnib.filter((s) => s.status === "PENDENTE").length === 1
+              ? "pendente"
+              : "pendentes"}
+          </Badge>
+        </div>
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Lote</th>
+                <th>Quantidade</th>
+                <th>Situação</th>
+                <th>Solicitada em</th>
+                <th>Atendida em</th>
+                <th>Faixa criada</th>
+                <th className="th-actions">Ações</th>
+              </tr>
+            </thead>
+            <tbody>
+              {solicitacoesPnib.map((s) => (
+                <tr key={s.id}>
+                  <td className="range-cell">
+                    <strong>{s.lote}</strong>
+                    <span>Padrão Internacional (076)</span>
+                  </td>
+                  <td>{s.qty.toLocaleString("pt-BR")}</td>
+                  <td>
+                    {s.status === "PENDENTE" ? (
+                      <Badge tone="yellow">Pendente</Badge>
+                    ) : (
+                      <Badge tone="green">Atendida</Badge>
+                    )}
+                  </td>
+                  <td>{s.dataSolicitacao}</td>
+                  <td>{s.dataAtendimento ?? "—"}</td>
+                  <td className="range-cell">
+                    {s.faixaInicio && s.faixaFim ? (
+                      <>
+                        <strong>
+                          <TagNumeroBrinco tipo="INTERNACIONAL" valor={s.faixaInicio} />
+                        </strong>
+                        <span>
+                          até <TagNumeroBrinco tipo="INTERNACIONAL" valor={s.faixaFim} />
+                        </span>
+                      </>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td className="td-actions">
+                    <div className="action-cell">
+                      {s.status === "PENDENTE" && (
+                        <button className="text-btn" onClick={() => processarRetornoPnib(s)}>
+                          Processar retorno do PNIB
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {solicitacoesPnib.length === 0 && (
+                <tr>
+                  <td colSpan={7}>
+                    <div className="empty">
+                      <div>
+                        <Icon name="request" size={27} />
+                      </div>
+                      <strong>Nenhuma solicitação ao PNIB</strong>
+                      <span>Use "Solicitar ao PNIB" para registrar um lote de compra.</span>
+                    </div>
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <p className="aging-note">
+          Integração assíncrona: a solicitação fica pendente até o retorno do PNIB — nenhuma
+          faixa é criada no registro. Nesta demonstração o retorno é simulado pela ação da
+          linha; no sistema real ele chega pela integração.
+        </p>
+      </section>
+
       {dialog === "pnib" && (
         <ModalShell
           title="Solicitar faixas ao PNIB"
-          subtitle="A operação ficará registrada na trilha de auditoria."
-          onClose={() => setDialog(null)}
+          subtitle="A solicitação nasce pendente — as faixas só entram no estoque central quando o PNIB retorna com a autorização."
+          onClose={() => {
+            setDialog(null);
+            setPnibErro("");
+          }}
         >
           <div className="modal-body form-grid">
             <label>
-              <span>Quantidade</span>
-              <input type="number" defaultValue="10000" />
+              <span>LOTE DA COMPRA *</span>
+              <input
+                value={pnibLote}
+                placeholder="Ex.: PNIB-2025-082"
+                onChange={(e) => {
+                  setPnibLote(e.target.value);
+                  setPnibErro("");
+                }}
+              />
             </label>
+            <label>
+              <span>QUANTIDADE *</span>
+              <input
+                type="number"
+                min={1}
+                value={pnibQtd}
+                placeholder="Quantidade de brincos..."
+                onChange={(e) => {
+                  setPnibQtd(e.target.value);
+                  setPnibErro("");
+                }}
+              />
+            </label>
+            {pnibErro && <span className="field-error wide">{pnibErro}</span>}
           </div>
           <div className="modal-actions">
-            <button className="btn secondary" onClick={() => setDialog(null)}>
-              Cancelar
-            </button>
             <button
-              className="btn primary"
+              className="btn secondary"
               onClick={() => {
                 setDialog(null);
-                notify("Solicitação ao PNIB registrada com sucesso.");
+                setPnibErro("");
               }}
             >
-              Confirmar
+              Cancelar
+            </button>
+            <button className="btn primary" onClick={solicitarPnib}>
+              Registrar solicitação
             </button>
           </div>
         </ModalShell>
@@ -15990,9 +16291,9 @@ function PedidosSdaPage({
   notify: (m: string) => void;
   pedidos: PedidoSda[];
   setPedidos: React.Dispatch<React.SetStateAction<PedidoSda[]>>;
-  guardaVolume: { modo: "BLOQUEAR" | "AVISAR"; multiplicador: number };
+  guardaVolume: { modo: "BLOQUEAR" | "AVISAR" | "DESABILITAR"; multiplicador: number };
   setGuardaVolume: React.Dispatch<
-    React.SetStateAction<{ modo: "BLOQUEAR" | "AVISAR"; multiplicador: number }>
+    React.SetStateAction<{ modo: "BLOQUEAR" | "AVISAR" | "DESABILITAR"; multiplicador: number }>
   >;
   anomaliasVolume: { quando: string; ator: string; qty: number; media: number; vezes: number; modo: "BLOQUEAR" | "AVISAR" }[];
   pedidosFabrica: PedidoFabrica[];
@@ -16001,6 +16302,10 @@ function PedidosSdaPage({
 }) {
   const [recusing, setRecusing] = useState<PedidoSda | null>(null);
   const [configAnomalia, setConfigAnomalia] = useState(false);
+  // Multiplicador da guarda — entrada numérica livre (inteiro ≥ 1, teto 999): o texto local
+  // é a fonte do input; só valores válidos commitam em guardaVolume (erro inline honesto).
+  const [multTexto, setMultTexto] = useState(String(guardaVolume.multiplicador));
+  const [multErro, setMultErro] = useState("");
   const [buscaPedido, setBuscaPedido] = useState("");
   const [situacaoFiltro, setSituacaoFiltro] = useState("Todas as situações");
   const [filaFiltro, setFilaFiltro] = useState("Todas as filas");
@@ -16147,9 +16452,18 @@ function PedidosSdaPage({
       <section className="header">
         <h3>Fila de aprovações</h3>
         <div className="header-actions">
-          <Badge tone={guardaVolume.modo === "BLOQUEAR" ? "red" : "blue"}>
-            Anomalias: {guardaVolume.modo === "BLOQUEAR" ? "Bloquear" : "Avisar"} · ×
-            {guardaVolume.multiplicador}
+          <Badge
+            tone={
+              guardaVolume.modo === "BLOQUEAR"
+                ? "red"
+                : guardaVolume.modo === "DESABILITAR"
+                  ? "neutral"
+                  : "blue"
+            }
+          >
+            {guardaVolume.modo === "DESABILITAR"
+              ? "Anomalias: Desabilitada"
+              : `Anomalias: ${guardaVolume.modo === "BLOQUEAR" ? "Bloquear" : "Avisar"} · ×${guardaVolume.multiplicador}`}
           </Badge>
           <button className="btn secondary" onClick={() => setConfigAnomalia(true)}>
             <Icon name="alert" size={15} /> Parâmetros de anomalia
@@ -16330,7 +16644,7 @@ function PedidosSdaPage({
       {configAnomalia && (
         <ModalShell
           title="Parâmetros da guarda de volume"
-          subtitle="RN-031 — o que configura um pedido anômalo e como a fila o trata."
+          subtitle="O que configura um pedido anômalo e como a fila o trata."
           onClose={() => setConfigAnomalia(false)}
         >
           <div className="modal-body">
@@ -16340,39 +16654,71 @@ function PedidosSdaPage({
                   MODO DA GUARDA
                 </span>
                 <div className="chip-set">
-                  {(["BLOQUEAR", "AVISAR"] as const).map((m) => (
+                  {(["BLOQUEAR", "AVISAR", "DESABILITAR"] as const).map((m) => (
                     <button
                       key={m}
                       className={`chip ${guardaVolume.modo === m ? "active" : ""}`}
                       onClick={() => setGuardaVolume((g) => ({ ...g, modo: m }))}
                     >
-                      {m === "BLOQUEAR" ? "Bloquear pedido anômalo" : "Apenas avisar a SEAPI"}
+                      {m === "BLOQUEAR"
+                        ? "Bloquear pedido anômalo"
+                        : m === "AVISAR"
+                          ? "Apenas avisar a SEAPI"
+                          : "Desabilitar a guarda"}
                     </button>
                   ))}
                 </div>
+                {guardaVolume.modo === "DESABILITAR" && (
+                  <p className="modal-copy" style={{ padding: "8px 0 0" }}>
+                    Guarda desabilitada — nenhuma avaliação de volume é feita na declaração: nada
+                    é marcado nem recusado. Anomalias já registradas permanecem como histórico.
+                  </p>
+                )}
               </div>
               <div>
                 <span className="filter-label" style={{ display: "block", marginBottom: 8 }}>
-                  MULTIPLICADOR DO LIMITE
+                  MULTIPLICADOR DO LIMITE (× A MÉDIA DO ATOR)
                 </span>
-                <div className="chip-set">
-                  {[2, 3, 4].map((m) => (
-                    <button
-                      key={m}
-                      className={`chip ${guardaVolume.multiplicador === m ? "active" : ""}`}
-                      onClick={() => setGuardaVolume((g) => ({ ...g, multiplicador: m }))}
-                    >
-                      ×{m} a média do ator
-                    </button>
-                  ))}
-                </div>
+                <input
+                  className="filter-field"
+                  type="number"
+                  min={1}
+                  max={999}
+                  step={1}
+                  value={multTexto}
+                  disabled={guardaVolume.modo === "DESABILITAR"}
+                  style={{ maxWidth: 180 }}
+                  onChange={(e) => {
+                    const texto = e.target.value;
+                    setMultTexto(texto);
+                    if (!/^\d+$/.test(texto)) {
+                      setMultErro("Informe um número inteiro — sem casas decimais e sem sinais.");
+                      return;
+                    }
+                    const n = Number(texto);
+                    if (n < 1 || n > 999) {
+                      setMultErro("O multiplicador deve estar entre 1 e 999.");
+                      return;
+                    }
+                    setMultErro("");
+                    setGuardaVolume((g) => ({ ...g, multiplicador: n }));
+                  }}
+                />
+                {multErro && <span className="field-error" style={{ display: "block", marginTop: 6 }}>{multErro}</span>}
+                {guardaVolume.modo === "DESABILITAR" && (
+                  <p className="modal-copy" style={{ padding: "8px 0 0" }}>
+                    Sem efeito com a guarda desabilitada — o valor fica guardado e volta a valer
+                    quando a guarda for reativada.
+                  </p>
+                )}
               </div>
             </div>
             <p className="modal-copy">
               Baseline: média móvel de 90 dias dos pedidos do próprio ator. No modo{" "}
               <strong>Bloquear</strong>, a declaração é recusada na hora — o pedido não entra na
               fila. No modo <strong>Avisar</strong>, o pedido entra normalmente com badge de
-              volume anômalo e a SEAPI decide aprovar ou recusar como qualquer outro.
+              volume anômalo e a SEAPI decide aprovar ou recusar como qualquer outro. No modo{" "}
+              <strong>Desabilitar</strong>, nenhuma avaliação de volume é feita.
             </p>
           </div>
           <div className="modal-actions">
@@ -16932,11 +17278,24 @@ function PedidoSdaFormPage({
   role,
   pedidos,
   setPedidos,
+  guardaVolume,
+  mediaPedidosAtor,
+  registraAnomaliaVolume,
 }: {
   notify: (m: string) => void;
   role: Role;
   pedidos: PedidoSda[];
   setPedidos: React.Dispatch<React.SetStateAction<PedidoSda[]>>;
+  guardaVolume: { modo: "BLOQUEAR" | "AVISAR" | "DESABILITAR"; multiplicador: number };
+  mediaPedidosAtor: Record<string, number>;
+  registraAnomaliaVolume: (entry: {
+    quando: string;
+    ator: string;
+    qty: number;
+    media: number;
+    vezes: number;
+    modo: "BLOQUEAR" | "AVISAR";
+  }) => void;
 }) {
   const navigate = useNavigate();
   const [novoTipo, setNovoTipo] = useState<string>("INTERNACIONAL");
@@ -16983,6 +17342,26 @@ function PedidoSdaFormPage({
     if (!Number.isInteger(qtd)) {
       notify("A quantidade deve ser um número inteiro.");
       return;
+    }
+    // RN-031 — guarda de volume na declaração: média móvel de 90 dias do ator × multiplicador
+    // configurado. Bloquear recusa na hora; Avisar deixa entrar com registro de anomalia;
+    // Desabilitar não avalia. Ator sem baseline no período → sem avaliação (honesto).
+    const media = mediaPedidosAtor[atorSel.nome];
+    if (guardaVolume.modo !== "DESABILITAR" && media != null && qtd > media * guardaVolume.multiplicador) {
+      if (guardaVolume.modo === "BLOQUEAR") {
+        notify(
+          `Guarda de volume — declaração recusada: ${qtd.toLocaleString("pt-BR")} brincos excede o limite do ator (média de ${media.toLocaleString("pt-BR")} × ${guardaVolume.multiplicador}). Reduza a quantidade.`,
+        );
+        return;
+      }
+      registraAnomaliaVolume({
+        quando: new Date().toLocaleDateString("pt-BR"),
+        ator: atorSel.nome,
+        qty: qtd,
+        media,
+        vezes: Math.round((qtd / media) * 10) / 10,
+        modo: "AVISAR",
+      });
     }
     const novoId = Math.max(0, ...pedidos.map((p) => p.id)) + 1;
     setPedidos((current) => [
