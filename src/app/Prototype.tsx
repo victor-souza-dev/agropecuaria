@@ -32,6 +32,7 @@ type Page =
   | "enviar"
   | "historico"
   | "habilitacao"
+  | "fabricas"
   | "pedidos-sda"
   | "pedidos-sda-novo"
   | "numeracao-solicitada"
@@ -251,6 +252,12 @@ type PrototypeContext = {
   setHolderStocks: React.Dispatch<React.SetStateAction<TitularEstoqueRow[]>>;
   atendentes: Record<string, Atendente[]>;
   setAtendentes: React.Dispatch<React.SetStateAction<Record<string, Atendente[]>>>;
+  // Cadastro de fábricas (CR-035 — fábrica é PJ com atendentes): fatias de mundo persistidas —
+  // o cadastro vivo das fábricas e os atendentes POR fábrica (ERR-021 vale por PJ: loja × fábrica)
+  fabricas: Fabrica[];
+  setFabricas: React.Dispatch<React.SetStateAction<Fabrica[]>>;
+  atendentesFabrica: Record<string, Atendente[]>;
+  setAtendentesFabrica: React.Dispatch<React.SetStateAction<Record<string, Atendente[]>>>;
   trilhaTransicao: EventoTransicao[];
   registraEventoTransicao: (
     ator: string,
@@ -758,7 +765,7 @@ function pedidosSdaSeed(): PedidoSda[] {
         "Estoque central sem posição para o tipo solicitado — recomendação: agendar para o próximo atendimento semanal.",
     },
     {
-      id: 5,
+      id: 7,
       ator: "Prefeitura Municipal de Bagé",
       municipio: "Bagé",
       atendente: null,
@@ -834,6 +841,7 @@ const nav: Record<Role, { id: Page; label: string; icon: string }[]> = {
     { id: "historico", label: "Lançamentos", icon: "history" },
     { id: "pedidos-sda", label: "Aprovações", icon: "request" },
     { id: "habilitacao", label: "Gestão de estocadores", icon: "users" },
+    { id: "fabricas", label: "Cadastro de fábricas", icon: "factory" },
     { id: "numeracao", label: "Gestão de numeração", icon: "hash" },
     { id: "numeracao-fabrica", label: "Numeração da fábrica", icon: "factory" },
     { id: "automacoes", label: "Automações de geração", icon: "document" },
@@ -898,6 +906,10 @@ const pageMeta: Record<Page, [string, string]> = {
   habilitacao: [
     "Gestão de estocadores",
     "Habilite pessoas físicas e jurídicas como estocadores, gerencie atendentes e os perfis com suas regras de fluxo.",
+  ],
+  fabricas: [
+    "Cadastro de fábricas",
+    "Cadastre as fábricas de brincos (pessoas jurídicas) e gerencie os atendentes habilitados por CPF.",
   ],
   "pedidos-sda": [
     "Aprovações da SEAPI",
@@ -1087,8 +1099,11 @@ function faixasConcedidasDaFabrica(faixas: typeof numberingRanges, fabrica: stri
     });
 }
 
-// Fábricas mockadas habilitadas para distribuição de faixas (o destino sempre é uma fábrica — ADR-035)
-const FABRICAS_MOCK = ["Identifica Brasil S.A.", "Brinco Sul Indústria"];
+// Fábricas habilitadas para distribuição de faixas (o destino sempre é uma fábrica — ADR-035):
+// promovidas a ESTADO de mundo (fatia `fabricas`) — o cadastro vivo é a tela de Cadastro de
+// Fábricas e a nova fábrica passa a existir para todos os fluxos (autocomplete da distribuição,
+// fila da fábrica). Seeds alinhados aos nomes antes mockados — faixaPieces/titularPorRole
+// continuam casando ("Identifica Brasil S.A.", "Brinco Sul Indústria").
 
 const initialMoves = [
   // Estocador municipal (Prefeitura de Bagé) — recebimento, transferências no município, perda e Animal Identificado
@@ -1846,6 +1861,10 @@ export default function Prototype() {
     page === "habilitacao" && pathSegments.length === 3 && pathSegments[2] === "novo";
   const isHabilitacaoAdesaoPage =
     page === "habilitacao" && pathSegments.length === 3 && pathSegments[2] === "adesao";
+  // Ficha da fábrica (/fabricas/:nome) e vínculo de atendente (/fabricas/vinculo) — subpáginas
+  // com herói próprio, no padrão das fichas da Habilitação (a casca não repete o título).
+  const isFabricaSubPage =
+    page === "fabricas" && pathSegments.length === 3 && pathSegments[2] !== undefined;
   const isEstoqueTitularPage =
     page === "estoque" &&
     pathSegments.length === 3 &&
@@ -1864,8 +1883,8 @@ export default function Prototype() {
   // extremidades opostas). A casca renderiza título APENAS onde a página não tem o dela —
   // detalhes sem header próprio (Itens do lançamento) e fluxos sem título próprio
   // (recebimento, venda, solicitar, fila de pedidos, novo pedido SDA). Páginas de listagem
-  // e detalhes COM header próprio (estoque, historico, habilitacao, pedidos-sda, numeracao,
-  // numeracao-fabrica, automacoes, numeracao-solicitada, enviar, pedir/fila,
+  // e detalhes COM header próprio (estoque, historico, habilitacao, fabricas, pedidos-sda,
+  // numeracao, numeracao-fabrica, automacoes, numeracao-solicitada, enviar, pedir/fila,
   // auditorias, detalhes com h1/h2 hero) não repetem o título na casca. Subtítulo
   // institucional saiu de todas as páginas.
   const exibeTituloCasca =
@@ -1935,6 +1954,10 @@ export default function Prototype() {
   // titular no novo canal era perdida no F5)
   const [holderStocks, setHolderStocks] = useState<TitularEstoqueRow[]>(holderStocksSeed);
   const [atendentes, setAtendentes] = useState(atendentesSeed);
+  // Cadastro de fábricas (CR-035) — fatias de mundo persistidas: cadastro vivo das fábricas
+  // (ex-FABRICAS_MOCK) e atendentes POR fábrica (mesmo formato do Record de atendentes).
+  const [fabricas, setFabricas] = useState<Fabrica[]>(fabricasSeed);
+  const [atendentesFabrica, setAtendentesFabrica] = useState(atendentesFabricaSeed);
   const [trilhaTransicao, setTrilhaTransicao] = useState<EventoTransicao[]>(trilhaTransicaoSeed);
   const [pedidosFabrica, setPedidosFabrica] = useState<PedidoFabrica[]>(pedidosFabricaSeed);
   // Faixas de numeração (NumberingPage) — fatia de mundo `numberingRanges`. A lista é
@@ -1981,6 +2004,8 @@ export default function Prototype() {
       estocadores,
       holderStocks,
       atendentes,
+      fabricas,
+      atendentesFabrica,
       trilhaTransicao,
       transicaoSeq,
       pedidosFabrica,
@@ -2037,6 +2062,9 @@ export default function Prototype() {
     if (estado.estocadores) setEstocadores(estado.estocadores as Estocador[]);
     if (estado.holderStocks) setHolderStocks(estado.holderStocks as TitularEstoqueRow[]);
     if (estado.atendentes) setAtendentes(estado.atendentes as Record<string, Atendente[]>);
+    if (estado.fabricas) setFabricas(estado.fabricas as Fabrica[]);
+    if (estado.atendentesFabrica)
+      setAtendentesFabrica(estado.atendentesFabrica as Record<string, Atendente[]>);
     if (estado.trilhaTransicao) {
       const trilha = estado.trilhaTransicao as EventoTransicao[];
       setTrilhaTransicao(trilha);
@@ -2109,6 +2137,8 @@ export default function Prototype() {
     estocadores,
     holderStocks,
     atendentes,
+    fabricas,
+    atendentesFabrica,
     trilhaTransicao,
     pedidosFabrica,
     faixas,
@@ -2147,7 +2177,8 @@ export default function Prototype() {
       !isAutomacoesAuditoriaPage &&
       !isHistoricoDetailPage &&
       !isHistoricoAuditoriaPage &&
-      !isEstocadorDetalhePage
+      !isEstocadorDetalhePage &&
+      !isFabricaSubPage
     ) {
       navigate(canonicalPath, { replace: true });
     }
@@ -2155,6 +2186,7 @@ export default function Prototype() {
     isAutomacoesAuditoriaPage,
     isEstocadoresSubPage,
     isEstocadorDetalhePage,
+    isFabricaSubPage,
     isFaixaAuditoriaPage,
     isHistoricoDetailPage,
     isHistoricoAuditoriaPage,
@@ -2293,7 +2325,8 @@ export default function Prototype() {
           !isPedidoSdaDetailPage &&
           !isEstocadorDetalhePage &&
           !isHabilitacaoNovoPage &&
-          !isHabilitacaoAdesaoPage && (
+          !isHabilitacaoAdesaoPage &&
+          !isFabricaSubPage && (
           <div className="page-heading">
             <div>
               <div className="breadcrumb">
@@ -2381,6 +2414,10 @@ export default function Prototype() {
               setHolderStocks,
               atendentes,
               setAtendentes,
+              fabricas,
+              setFabricas,
+              atendentesFabrica,
+              setAtendentesFabrica,
               trilhaTransicao,
               registraEventoTransicao: (
                 ator: string,
@@ -2706,6 +2743,22 @@ export function ModulePage({ page }: { page: Page }) {
         />
       );
     }
+    case "fabricas": {
+      const fabricasSegs = window.location.pathname.split("/").filter(Boolean);
+      const fabricasSub = fabricasSegs[2];
+      if (fabricasSub === "vinculo")
+        return <FabricaAtendenteVinculoPage />;
+      if (fabricasSegs.length === 3 && fabricasSub) return <FabricaDetalhePage />;
+      return (
+        <FabricasPage
+          notify={context.notify}
+          role={context.role}
+          fabricas={context.fabricas}
+          setFabricas={context.setFabricas}
+          atendentesFabrica={context.atendentesFabrica}
+        />
+      );
+    }
     case "numeracao-fabrica":
       return (
         <NumeracaoFabricaPage
@@ -2726,6 +2779,7 @@ export function ModulePage({ page }: { page: Page }) {
           anomaliasVolume={context.anomaliasVolume}
           setPedidosFabrica={context.setPedidosFabrica}
           pedidosFabrica={context.pedidosFabrica}
+          fabricas={context.fabricas}
         />
       );
     case "pedidos-sda-novo":
@@ -2739,7 +2793,7 @@ export function ModulePage({ page }: { page: Page }) {
       );
     case "numeracao":
       if (isNumeracaoDashboard) {
-        return <NumberingDashboard role={context.role} />;
+        return <NumberingDashboard role={context.role} fabricas={context.fabricas} />;
       }
       return (
         <NumberingPage
@@ -2747,6 +2801,7 @@ export function ModulePage({ page }: { page: Page }) {
           role={context.role}
           ranges={context.faixas}
           setRanges={context.setFaixas}
+          fabricas={context.fabricas}
         />
       );
     case "automacoes": {
@@ -7611,6 +7666,55 @@ const atendentesSeed: Record<string, Atendente[]> = {
   ],
 };
 
+// CR-035 (fábrica é PJ com atendentes — mesma estrutura das agropecuárias): cadastro vivo das
+// fábricas de brincos — promoted from FABRICAS_MOCK. RN-003: a fábrica é usuária do sistema
+// (conta opcional no cadastro); razão social é obrigatória (ERR-002) e única no cadastro.
+type Fabrica = {
+  razaoSocial: string;
+  cnpj: string;
+  cidade: string;
+  /** Usuária do sistema vinculada ao cadastro (opcional — RN-003) */
+  usuario: string | null;
+  active: boolean;
+};
+
+const fabricasSeed: Fabrica[] = [
+  {
+    razaoSocial: "Identifica Brasil S.A.",
+    cnpj: "CNPJ 12.645.902/0001-30",
+    cidade: "Porto Alegre/RS",
+    usuario: "identifica.br",
+    active: true,
+  },
+  {
+    razaoSocial: "Brinco Sul Indústria",
+    cnpj: "CNPJ 45.781.203/0001-57",
+    cidade: "Caxias do Sul/RS",
+    usuario: "brinco.sul",
+    active: true,
+  },
+];
+
+// Atendentes por fábrica — MESMO formato do Record de atendentes das agropecuárias (chave =
+// razão social): o vínculo por CPF é por PJ, então um CPF pode ser atendente de uma loja E de
+// uma fábrica sem colisão global (ERR-021 vale por PJ — loja × fábrica).
+const atendentesFabricaSeed: Record<string, Atendente[]> = {
+  "Identifica Brasil S.A.": [
+    { cpf: "812.***.***-30", nome: "Helena Barreto Sampaio", usuario: "helena.sampaio", situacao: "ATIVO" },
+    { cpf: "339.***.***-75", nome: "Tiago Menezes Coutinho", usuario: "tiago.coutinho", situacao: "ATIVO" },
+  ],
+};
+
+// Base de usuárias do sistema para o search select opcional do cadastro (RN-003 — demo):
+// contas PJ e pessoais de referência; a busca filtra por username ou nome.
+const USUARIOS_SISTEMA = [
+  { usuario: "identifica.br", nome: "Identifica Brasil S.A. — conta PJ" },
+  { usuario: "brinco.sul", nome: "Brinco Sul Indústria — conta PJ" },
+  { usuario: "caio.tavares", nome: "Caio Tavares" },
+  { usuario: "lucia.pranzl", nome: "Lúcia Pranzl" },
+  { usuario: "diego.alencar", nome: "Diego Alencar" },
+];
+
 // Base legado de pessoas físicas disponíveis para vínculo (mock — busca por nome ou CPF)
 const PFS_BASE_LEGADO = [
   { cpf: "045.***.***-11", nome: "Fernanda Ribeiro Costa", usuario: "fernanda.costa", cidade: "Pelotas/RS" },
@@ -11149,34 +11253,33 @@ const municipiosRS = [
   "Tramandaí", "Vacaria", "Venâncio Aires",
 ];
 
-// RN-001-2: página dedicada do vínculo de atendente — acessada por deep link na ficha do
-// estocador (/habilitacao/novo?modo=ATENDENTE&estocador=<nome>); grava no contexto global e
-// volta para a ficha aberta (?estocador=<nome> na listagem)
-function AtendenteVinculoPage({
-  role,
-  estocador,
-  estocadores,
-  atendentes,
-  setAtendentes,
-  registraEventoEstocador,
+// Vínculo de atendente — BUSCA COMPARTILHADA de pessoa física na base legado: a mesma
+// superfície atende a ficha do estocador (Habilitação) e a ficha da fábrica (Cadastro de
+// Fábricas — a fábrica é PJ com atendentes na mesma estrutura das lojas). Validações
+// idênticas às das lojas: CPF obrigatório/válido na base (ERR-001) e CPF já vinculado à
+// MESMA PJ (ERR-021 — vale por PJ: loja × fábrica). O chamador grava o estado, registra
+// auditoria e notifica; só PJ habilita (ERR-011) — guard feito pela página chamadora.
+function BaseBuscaAtendente({
+  existentes,
   notify,
+  onVincular,
+  onCancelar,
+  rotuloAcao = "Habilitar atendente",
 }: {
-  role: Role;
-  estocador: string;
-  estocadores: Estocador[];
-  atendentes: Record<string, Atendente[]>;
-  setAtendentes: React.Dispatch<React.SetStateAction<Record<string, Atendente[]>>>;
-  registraEventoEstocador: (nome: string, evento: string, detalhe?: string) => void;
+  existentes: Atendente[];
   notify: (m: string) => void;
+  onVincular: (
+    escolhido: { cpf: string; nome: string; usuario: string },
+    reativando: boolean,
+  ) => void;
+  onCancelar: () => void;
+  rotuloAcao?: string;
 }) {
-  const navigate = useNavigate();
-  const pj = estocadores.find((e) => e.name === estocador) ?? null;
   const [busca, setBusca] = useState("");
   const [selecionada, setSelecionada] = useState<{ cpf: string; nome: string; usuario: string; cidade: string } | null>(null);
   const [erro, setErro] = useState("");
   const [listaAberta, setListaAberta] = useState(false);
   const [idx, setIdx] = useState(-1);
-  const existentes = pj ? atendentes[pj.name] ?? [] : [];
   const digitos = busca.replace(/\D/g, "");
   const q = busca.trim().toLowerCase();
   const filtradas = PFS_BASE_LEGADO.filter(
@@ -11191,13 +11294,7 @@ function AtendenteVinculoPage({
     setListaAberta(false);
     setIdx(-1);
   }
-  function voltarFicha() {
-    navigate(
-      `/${role}/habilitacao/estocador/${encodeURIComponent(estocador)}?secao=atendentes`,
-    );
-  }
   function confirmar() {
-    if (!pj) return;
     const escolhido =
       selecionada ??
       (busca.trim()
@@ -11223,8 +11320,147 @@ function AtendenteVinculoPage({
       notify("Atendente já vinculado a esta PJ");
       return;
     }
-    const desativado = existentes.find((a) => a.cpf === escolhido.cpf && a.situacao === "DESATIVADO");
-    if (desativado) {
+    const reativando = existentes.some((a) => a.cpf === escolhido.cpf && a.situacao === "DESATIVADO");
+    onVincular(escolhido, reativando);
+  }
+  return (
+    <section
+      className="panel tag-info-panel"
+      style={{ maxWidth: 720, margin: "0 auto", minHeight: 420, display: "flex", flexDirection: "column" }}
+    >
+      <div className="panel-head">
+        <div>
+          <h2>Pessoa física para o vínculo</h2>
+          <p>Busque na base do portal por nome ou CPF e confirme o vínculo</p>
+        </div>
+        <div className="stat-icon green">
+          <Icon name="users" size={18} />
+        </div>
+      </div>
+      <div className="modal-body form-grid" style={{ flex: 1, alignContent: "start" }}>
+        <label className="wide">
+          <span>BUSCAR PESSOA FÍSICA POR CPF OU NOME *</span>
+          <div className="autocomplete-box">
+            <input
+              value={selecionada?.nome ?? busca}
+              placeholder="Ex.: Fernanda, 045 ou 023.***.***-90"
+              onChange={(e) => {
+                setBusca(e.target.value);
+                setSelecionada(null);
+                setErro("");
+                setListaAberta(true);
+                setIdx(-1);
+              }}
+              onFocus={() => setListaAberta(true)}
+              onBlur={() => {
+                window.setTimeout(() => setListaAberta(false), 150);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown" && filtradas.length > 0) {
+                  e.preventDefault();
+                  setListaAberta(true);
+                  setIdx((i) => (i + 1) % filtradas.length);
+                } else if (e.key === "ArrowUp" && filtradas.length > 0) {
+                  e.preventDefault();
+                  setIdx((i) => (i - 1 + filtradas.length) % filtradas.length);
+                } else if (e.key === "Enter" && idx >= 0 && filtradas[idx]) {
+                  e.preventDefault();
+                  selecionar(filtradas[idx]);
+                }
+              }}
+            />
+            {listaAberta && (
+              <div className="autocomplete-menu">
+                {filtradas.length === 0 ? (
+                  <div className="autocomplete-empty">Nenhuma pessoa encontrada na base do portal</div>
+                ) : (
+                  filtradas.map((p, i) => (
+                    <button
+                      type="button"
+                      key={p.cpf}
+                      className={`atendente-item ${i === idx ? "ativo" : ""}`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => selecionar(p)}
+                    >
+                      <span className="initials">{iniciaisNome(p.nome)}</span>
+                      <span className="atendente-info">
+                        <strong>{p.nome}</strong>
+                        <small>
+                          CPF {p.cpf} · {p.usuario} · {p.cidade}
+                        </small>
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+            {erro && <span className="field-error">{erro}</span>}
+          </div>
+        </label>
+        {selecionada && (
+          <div className="allocation-note wide" style={{ alignItems: "flex-start" }}>
+            <Icon name="users" />
+            <div>
+              <span>PESSOA SELECIONADA NA BASE DO PORTAL</span>
+              <strong>{selecionada.nome}</strong>
+              <small>CPF {selecionada.cpf}</small>
+              <small>{selecionada.cidade}</small>
+            </div>
+            <Badge tone="green">Encontrada na base do portal</Badge>
+          </div>
+        )}
+      </div>
+      <div className="modal-actions" style={{ justifyContent: "flex-end" }}>
+        <button className="btn secondary" onClick={onCancelar}>
+          Cancelar
+        </button>
+        <button
+          className="btn primary"
+          disabled={!selecionada}
+          title={selecionada ? undefined : "Selecione uma pessoa da base do portal"}
+          onClick={confirmar}
+        >
+          {rotuloAcao}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+// Página dedicada do vínculo de atendente do ESTOCADOR — acessada por deep link na ficha
+// (/habilitacao/novo?modo=ATENDENTE&estocador=<nome>); grava no contexto global, registra a
+// auditoria do estocador e volta para a ficha aberta na seção de atendentes.
+function AtendenteVinculoPage({
+  role,
+  estocador,
+  estocadores,
+  atendentes,
+  setAtendentes,
+  registraEventoEstocador,
+  notify,
+}: {
+  role: Role;
+  estocador: string;
+  estocadores: Estocador[];
+  atendentes: Record<string, Atendente[]>;
+  setAtendentes: React.Dispatch<React.SetStateAction<Record<string, Atendente[]>>>;
+  registraEventoEstocador: (nome: string, evento: string, detalhe?: string) => void;
+  notify: (m: string) => void;
+}) {
+  const navigate = useNavigate();
+  const pj = estocadores.find((e) => e.name === estocador) ?? null;
+  const existentes = pj ? atendentes[pj.name] ?? [] : [];
+  function voltarFicha() {
+    navigate(
+      `/${role}/habilitacao/estocador/${encodeURIComponent(estocador)}?secao=atendentes`,
+    );
+  }
+  function vincular(
+    escolhido: { cpf: string; nome: string; usuario: string },
+    reativando: boolean,
+  ) {
+    if (!pj) return;
+    if (reativando) {
       setAtendentes((prev) => ({
         ...prev,
         [pj.name]: (prev[pj.name] ?? []).map((a) =>
@@ -11260,7 +11496,7 @@ function AtendenteVinculoPage({
           <div>
             <h1>Habilitar atendente</h1>
           </div>
-          <p>Vínculo por CPF — o atendente opera em nome da PJ (RN-001-2)</p>
+          <p>Vínculo por CPF — o atendente opera em nome da PJ</p>
         </div>
         <div className="header-actions" style={{ marginLeft: "auto", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
           <strong style={{ fontSize: 13, color: "#2f4259" }}>{pj?.name ?? estocador}</strong>
@@ -11274,106 +11510,569 @@ function AtendenteVinculoPage({
         </div>
       </div>
 
-      <section
-        className="panel tag-info-panel"
-        style={{ maxWidth: 720, margin: "0 auto", minHeight: 420, display: "flex", flexDirection: "column" }}
-      >
-        <div className="panel-head">
-          <div>
-            <h2>Pessoa física para o vínculo</h2>
-            <p>Busque na base do portal por nome ou CPF e confirme o vínculo</p>
-          </div>
-          <div className="stat-icon green">
-            <Icon name="users" size={18} />
-          </div>
-        </div>
-        <div className="modal-body form-grid" style={{ flex: 1, alignContent: "start" }}>
-          <label className="wide">
-            <span>BUSCAR PESSOA FÍSICA POR CPF OU NOME *</span>
-            <div className="autocomplete-box">
-              <input
-                value={selecionada?.nome ?? busca}
-                placeholder="Ex.: Fernanda, 045 ou 023.***.***-90"
-                onChange={(e) => {
-                  setBusca(e.target.value);
-                  setSelecionada(null);
-                  setErro("");
-                  setListaAberta(true);
-                  setIdx(-1);
-                }}
-                onFocus={() => setListaAberta(true)}
-                onBlur={() => {
-                  window.setTimeout(() => setListaAberta(false), 150);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "ArrowDown" && filtradas.length > 0) {
-                    e.preventDefault();
-                    setListaAberta(true);
-                    setIdx((i) => (i + 1) % filtradas.length);
-                  } else if (e.key === "ArrowUp" && filtradas.length > 0) {
-                    e.preventDefault();
-                    setIdx((i) => (i - 1 + filtradas.length) % filtradas.length);
-                  } else if (e.key === "Enter" && idx >= 0 && filtradas[idx]) {
-                    e.preventDefault();
-                    selecionar(filtradas[idx]);
-                  }
-                }}
-              />
-              {listaAberta && (
-                <div className="autocomplete-menu">
-                  {filtradas.length === 0 ? (
-                    <div className="autocomplete-empty">Nenhuma pessoa encontrada na base do portal</div>
-                  ) : (
-                    filtradas.map((p, i) => (
-                      <button
-                        type="button"
-                        key={p.cpf}
-                        className={`atendente-item ${i === idx ? "ativo" : ""}`}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => selecionar(p)}
-                      >
-                        <span className="initials">{iniciaisNome(p.nome)}</span>
-                        <span className="atendente-info">
-                          <strong>{p.nome}</strong>
-                          <small>
-                            CPF {p.cpf} · {p.usuario} · {p.cidade}
-                          </small>
-                        </span>
-                      </button>
-                    ))
-                  )}
-                </div>
-              )}
-              {erro && <span className="field-error">{erro}</span>}
-            </div>
-          </label>
-          {selecionada && (
-            <div className="allocation-note wide" style={{ alignItems: "flex-start" }}>
-              <Icon name="users" />
-              <div>
-                <span>PESSOA SELECIONADA NA BASE DO PORTAL</span>
-                <strong>{selecionada.nome}</strong>
-                <small>CPF {selecionada.cpf}</small>
-                <small>{selecionada.cidade}</small>
-              </div>
-              <Badge tone="green">Encontrada na base do portal</Badge>
-            </div>
-          )}
-        </div>
-        <div className="modal-actions" style={{ justifyContent: "flex-end" }}>
-          <button className="btn secondary" onClick={voltarFicha}>
-            Cancelar
-          </button>
-          <button
-            className="btn primary"
-            disabled={!selecionada}
-            title={selecionada ? undefined : "Selecione uma pessoa da base do portal"}
-            onClick={confirmar}
-          >
-            Habilitar atendente
+      <BaseBuscaAtendente
+        existentes={existentes}
+        notify={notify}
+        onVincular={vincular}
+        onCancelar={voltarFicha}
+      />
+    </div>
+  );
+}
+
+// ==== Cadastro de Fábricas (SEAPI) ====
+// A fábrica é PJ com atendentes na MESMA estrutura das lojas agropecuárias: listagem +
+// modal de cadastro (razão social obrigatória — ERR-002 — e usuária do sistema opcional) e
+// ficha com painel de atendentes espelho da Habilitação. O cadastro vivo alimenta os demais
+// fluxos: o destino da distribuição de faixas e a fila da fábrica leem a fatia `fabricas`.
+function FabricasPage({
+  notify,
+  role,
+  fabricas,
+  setFabricas,
+  atendentesFabrica,
+}: {
+  notify: (m: string) => void;
+  role: Role;
+  fabricas: Fabrica[];
+  setFabricas: React.Dispatch<React.SetStateAction<Fabrica[]>>;
+  atendentesFabrica: Record<string, Atendente[]>;
+}) {
+  const navigate = useNavigate();
+  const [busca, setBusca] = useState("");
+  const [filtroSituacao, setFiltroSituacao] = useState("Todas as situações");
+  const [filtersExpanded, setFiltersExpanded] = useState(true);
+  const [cadastroAberto, setCadastroAberto] = useState(false);
+  const [razaoSocial, setRazaoSocial] = useState("");
+  const [usuarioBusca, setUsuarioBusca] = useState("");
+  const [usuarioSel, setUsuarioSel] = useState<{ usuario: string; nome: string } | null>(null);
+  const [usuarioListaAberta, setUsuarioListaAberta] = useState(false);
+  const [erroCadastro, setErroCadastro] = useState("");
+  const rows = fabricas.filter((f) => {
+    if (filtroSituacao === "Ativas" && !f.active) return false;
+    if (filtroSituacao === "Inativas" && f.active) return false;
+    const q = busca.trim().toLowerCase();
+    if (q && !`${f.razaoSocial} ${f.cnpj} ${f.cidade}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const activeFilterCount = [
+    filtroSituacao !== "Todas as situações",
+    busca.trim() !== "",
+  ].filter(Boolean).length;
+  function clearFilters() {
+    setBusca("");
+    setFiltroSituacao("Todas as situações");
+  }
+  function contagemAtivos(f: Fabrica) {
+    return (atendentesFabrica[f.razaoSocial] ?? []).filter((a) => a.situacao === "ATIVO").length;
+  }
+  function abrirCadastro() {
+    setRazaoSocial("");
+    setUsuarioBusca("");
+    setUsuarioSel(null);
+    setUsuarioListaAberta(false);
+    setErroCadastro("");
+    setCadastroAberto(true);
+  }
+  function salvarFabrica() {
+    const nome = razaoSocial.trim();
+    // ERR-002 — razão social obrigatória (mensagem inline do catálogo)
+    if (!nome) {
+      setErroCadastro("Campo obrigatório: razão social.");
+      return;
+    }
+    if (fabricas.some((f) => f.razaoSocial.toLowerCase() === nome.toLowerCase())) {
+      setErroCadastro("Já existe uma fábrica cadastrada com esta razão social.");
+      return;
+    }
+    setFabricas((prev) => [
+      {
+        razaoSocial: nome,
+        cnpj: "",
+        cidade: "",
+        usuario: usuarioSel?.usuario ?? null,
+        active: true,
+      },
+      ...prev,
+    ]);
+    notify(`Fábrica cadastrada — ${nome} já vale para distribuição de faixas e pedidos.`);
+    setCadastroAberto(false);
+  }
+  const usuariosFiltrados = USUARIOS_SISTEMA.filter((u) =>
+    `${u.usuario} ${u.nome}`.toLowerCase().includes(usuarioBusca.trim().toLowerCase()),
+  );
+  return (
+    <div className="page-container">
+      <section className="header">
+        <h3>Fábricas cadastradas</h3>
+        <div className="header-actions">
+          <button className="btn primary" onClick={abrirCadastro}>
+            <Icon name="plus" /> Cadastrar fábrica
           </button>
         </div>
       </section>
+
+      <form className="filters-card" onSubmit={(e) => e.preventDefault()}>
+        <div className="filters-header">
+          <button type="button" className="filters-toggle" onClick={() => setFiltersExpanded((v) => !v)}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+              <path d={filtersExpanded ? "M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z" : "M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"}/>
+            </svg>
+            <span className="filters-title">Filtros</span>
+            {activeFilterCount > 0 && <span className="filter-count-badge">{activeFilterCount}</span>}
+          </button>
+          <div className="filters-header-actions">
+            <button type="button" className="btn-search">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>
+              Pesquisar
+            </button>
+            <button type="button" className="btn-clear" onClick={clearFilters}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+              Limpar
+            </button>
+          </div>
+        </div>
+        {filtersExpanded && (
+          <div className="filters-body">
+            <div className="filter-row filter-row--full">
+              <div className="search-field filter-field">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                </svg>
+                <input
+                  placeholder="Buscar por razão social ou CNPJ..."
+                  value={busca}
+                  onChange={(e) => setBusca(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="filter-row">
+              <select className="filter-field" value={filtroSituacao} onChange={(e) => setFiltroSituacao(e.target.value)}>
+                <option>Todas as situações</option>
+                <option>Ativas</option>
+                <option>Inativas</option>
+              </select>
+            </div>
+          </div>
+        )}
+      </form>
+
+      <div className="table-container">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Fábrica</th>
+              <th>Usuária do sistema</th>
+              <th>Situação</th>
+              <th>Atendentes</th>
+              <th className="th-actions">Ações</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((f) => (
+              <tr key={f.razaoSocial}>
+                <td className="range-cell">
+                  <strong>{f.razaoSocial}</strong>
+                  <span>{f.cnpj || "CNPJ não informado"}</span>
+                </td>
+                <td>{f.usuario ?? "—"}</td>
+                <td>
+                  <Badge tone={f.active ? "green" : "neutral"}>{f.active ? "Ativa" : "Inativa"}</Badge>
+                </td>
+                <td>{contagemAtivos(f)}</td>
+                <td className="td-actions">
+                  <div className="action-cell">
+                    <button
+                      className="text-btn"
+                      onClick={() => navigate(`/${role}/fabricas/${encodeURIComponent(f.razaoSocial)}`)}
+                    >
+                      Detalhes
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={5}>
+                  <div className="empty">
+                    <div>
+                      <Icon name="factory" size={27} />
+                    </div>
+                    <strong>Nenhuma fábrica cadastrada</strong>
+                    <span>Ajuste os filtros ou cadastre a primeira fábrica de brincos.</span>
+                  </div>
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <div className="panel-foot">
+        <span>Exibindo {rows.length} de {fabricas.length} fábricas</span>
+      </div>
+
+      {cadastroAberto && (
+        <ModalShell
+          title="Cadastrar fábrica"
+          subtitle="A fábrica é pessoa jurídica e usuária do sistema — depois do cadastro, habilite os atendentes por CPF na ficha dela"
+          onClose={() => setCadastroAberto(false)}
+        >
+          <div className="modal-body form-grid">
+            <label className="wide">
+              <span>RAZÃO SOCIAL *</span>
+              <input
+                value={razaoSocial}
+                placeholder="Razão social da pessoa jurídica..."
+                onChange={(e) => {
+                  setRazaoSocial(e.target.value);
+                  setErroCadastro("");
+                }}
+              />
+              {erroCadastro && <span className="field-error">{erroCadastro}</span>}
+            </label>
+            <label className="wide">
+              <span>USUÁRIA DO SISTEMA (OPCIONAL)</span>
+              <div className="autocomplete-box">
+                <input
+                  value={usuarioSel?.usuario ?? usuarioBusca}
+                  placeholder="Buscar usuária por username ou nome..."
+                  onChange={(e) => {
+                    setUsuarioBusca(e.target.value);
+                    setUsuarioSel(null);
+                    setUsuarioListaAberta(true);
+                  }}
+                  onFocus={() => setUsuarioListaAberta(true)}
+                  onBlur={() => {
+                    window.setTimeout(() => setUsuarioListaAberta(false), 150);
+                  }}
+                />
+                {usuarioListaAberta && (
+                  <div className="autocomplete-menu">
+                    {usuariosFiltrados.length === 0 ? (
+                      <div className="autocomplete-empty">Nenhuma usuária encontrada</div>
+                    ) : (
+                      usuariosFiltrados.map((u) => (
+                        <button
+                          type="button"
+                          key={u.usuario}
+                          className="autocomplete-item"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setUsuarioSel(u);
+                            setUsuarioBusca(u.usuario);
+                            setUsuarioListaAberta(false);
+                          }}
+                        >
+                          <span>{u.usuario}</span>
+                          <span className="autocomplete-rotulo">{u.nome}</span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            </label>
+            <p className="modal-copy wide">
+              A usuária é opcional no cadastro — o acesso operacional da fábrica segue pelos
+              atendentes habilitados por CPF.
+            </p>
+          </div>
+          <div className="modal-actions">
+            <button className="btn secondary" onClick={() => setCadastroAberto(false)}>
+              Cancelar
+            </button>
+            <button className="btn primary" onClick={salvarFabrica}>
+              Cadastrar fábrica
+            </button>
+          </div>
+        </ModalShell>
+      )}
+    </div>
+  );
+}
+
+// Ficha da fábrica — MESMO padrão da ficha do estocador: herói com ações + painel de
+// atendentes espelho da Habilitação (a fábrica é sempre PJ — o painel é sempre visível;
+// só PJ habilita atendentes e a fábrica nunca é PF, sem caso de ocultação aqui).
+function FabricaDetalhePage() {
+  const { nome } = useParams();
+  const context = useOutletContext<PrototypeContext>();
+  const { role, notify, fabricas, setFabricas, atendentesFabrica, setAtendentesFabrica } = context;
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const fab = fabricas.find((f) => f.razaoSocial === nome) ?? null;
+  const [desativando, setDesativando] = useState<string | null>(null);
+  const listaAtendentes = fab ? atendentesFabrica[fab.razaoSocial] ?? [] : [];
+  useEffect(() => {
+    if (searchParams.get("secao") === "atendentes") {
+      document.getElementById("painel-atendentes")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [searchParams, listaAtendentes.length]);
+  if (!fab) {
+    return (
+      <section className="panel movement-not-found">
+        <div className="empty">
+          <div>
+            <Icon name="alert" size={27} />
+          </div>
+          <strong>Fábrica não encontrada</strong>
+          <span>A fábrica informada não está na listagem do cadastro.</span>
+          <Link className="btn secondary" to={`/${context.role}/fabricas`}>
+            Voltar às fábricas
+          </Link>
+        </div>
+      </section>
+    );
+  }
+  function toggleAtiva() {
+    setFabricas((prev) =>
+      prev.map((x) => (x.razaoSocial === fab!.razaoSocial ? { ...x, active: !x.active } : x)),
+    );
+    notify(fab!.active ? "Fábrica inativada com sucesso." : "Fábrica reativada com sucesso.");
+  }
+  function desativarAtendente(cpf: string) {
+    if (!fab) return;
+    setAtendentesFabrica((prev) => ({
+      ...prev,
+      [fab.razaoSocial]: (prev[fab.razaoSocial] ?? []).map((a) =>
+        a.cpf === cpf ? { ...a, situacao: "DESATIVADO" } : a,
+      ),
+    }));
+    const nomeAtendente =
+      (atendentesFabrica[fab.razaoSocial] ?? []).find((a) => a.cpf === cpf)?.nome ?? "";
+    notify(`Atendente desativado — exclusão lógica; ${nomeAtendente} permanece no cadastro.`);
+    setDesativando(null);
+  }
+  return (
+    <>
+      <div className="tag-detail-actions tag-detail-hero">
+        <Link className="tag-back-link" to={`/${role}/fabricas`} aria-label="Voltar às fábricas">
+          ←
+        </Link>
+        <div className="tag-detail-hero-copy">
+          <div>
+            <h1>Ficha da fábrica — {fab.razaoSocial}</h1>
+            <Badge tone={fab.active ? "green" : "neutral"}>{fab.active ? "Ativa" : "Inativa"}</Badge>
+          </div>
+          <p>{fab.cnpj || "CNPJ não informado"} · {fab.cidade || "—"} · {labelPerfil("FABRICA")}</p>
+        </div>
+        <div className="header-actions" style={{ marginLeft: "auto" }}>
+          <button className="btn primary" onClick={toggleAtiva}>
+            {fab.active ? "Inativar fábrica" : "Reativar fábrica"}
+          </button>
+        </div>
+      </div>
+
+      <div className="tag-detail-grid">
+        <section className="panel tag-info-panel custody-panel">
+          <div className="panel-head">
+            <div>
+              <h2>Detalhes do cadastro</h2>
+              <p>Identidade da pessoa jurídica e acesso ao sistema</p>
+            </div>
+            <div className="stat-icon blue">
+              <Icon name="factory" size={18} />
+            </div>
+          </div>
+          <div className="tag-detail-list">
+            <dl>
+              <div>
+                <dt>Natureza</dt>
+                <dd>Pessoa jurídica</dd>
+              </div>
+              <div>
+                <dt>CNPJ</dt>
+                <dd>{fab.cnpj || "—"}</dd>
+              </div>
+              <div>
+                <dt>Cidade</dt>
+                <dd>{fab.cidade || "—"}</dd>
+              </div>
+              <div>
+                <dt>Usuária do sistema</dt>
+                <dd>{fab.usuario ?? "—"}</dd>
+              </div>
+              <div>
+                <dt>Situação</dt>
+                <dd>
+                  <Badge tone={fab.active ? "green" : "neutral"}>{fab.active ? "Ativa" : "Inativa"}</Badge>
+                </dd>
+              </div>
+              <div>
+                <dt>Atendentes habilitados</dt>
+                <dd>{listaAtendentes.filter((a) => a.situacao === "ATIVO").length}</dd>
+              </div>
+            </dl>
+          </div>
+        </section>
+
+        <section className="panel tag-info-panel atendentes-painel" id="painel-atendentes">
+          <div className="panel-head">
+            <div>
+              <h2>Atendentes</h2>
+              <span>Usuários autorizados a operar em nome da PJ</span>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <div className="stat-icon green">
+                <Icon name="users" size={18} />
+              </div>
+              <button
+                className="btn secondary"
+                onClick={() =>
+                  navigate(
+                    `/${role}/fabricas/vinculo?fabrica=${encodeURIComponent(fab.razaoSocial)}`,
+                  )
+                }
+              >
+                <Icon name="plus" /> Habilitar atendente
+              </button>
+            </div>
+          </div>
+          {listaAtendentes.length === 0 ? (
+            <p className="modal-copy" style={{ padding: "0 20px 14px" }}>
+              Nenhum atendente vinculado — habilite pelo botão acima.
+            </p>
+          ) : (
+            <div className="attendants">
+              {listaAtendentes.map((a) => (
+                <article key={a.cpf}>
+                  <div className="initials">{iniciaisNome(a.nome)}</div>
+                  <div>
+                    <strong>{a.nome}</strong>
+                    <span>CPF {a.cpf}</span>
+                    <small>{a.usuario}</small>
+                  </div>
+                  {a.situacao === "ATIVO" ? (
+                    desativando === a.cpf ? (
+                      <div className="chip-set">
+                        <button className="chip active" onClick={() => desativarAtendente(a.cpf)}>
+                          Confirmar
+                        </button>
+                        <button className="chip" onClick={() => setDesativando(null)}>
+                          Cancelar
+                        </button>
+                      </div>
+                    ) : (
+                      <button className="text-btn danger-link" onClick={() => setDesativando(a.cpf)}>
+                        Desativar
+                      </button>
+                    )
+                  ) : null}
+                  <Badge tone={a.situacao === "ATIVO" ? "green" : "neutral"}>
+                    {a.situacao === "ATIVO" ? "Ativo" : "Desativado"}
+                  </Badge>
+                </article>
+              ))}
+            </div>
+          )}
+          <p className="modal-copy" style={{ padding: "0 20px 18px" }}>
+            A desativação é lógica — a pessoa permanece no cadastro; para vincular, use
+            Habilitar atendente.
+          </p>
+        </section>
+      </div>
+    </>
+  );
+}
+
+// Página dedicada do vínculo de atendente da FÁBRICA — deep link da ficha
+// (/fabricas/vinculo?fabrica=<razão social>); a fábrica é sempre PJ, então o guard de
+// natureza (só PJ habilita) nunca bloqueia aqui — a validação compartilhada cobre os dois
+// chamadores (loja × fábrica). Grava na fatia de atendentes POR fábrica e volta à ficha.
+function FabricaAtendenteVinculoPage() {
+  const context = useOutletContext<PrototypeContext>();
+  const { role, notify, fabricas, atendentesFabrica, setAtendentesFabrica } = context;
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const fabricaNome = searchParams.get("fabrica") ?? "";
+  const fab = fabricas.find((f) => f.razaoSocial === fabricaNome) ?? null;
+  const existentes = fab ? atendentesFabrica[fab.razaoSocial] ?? [] : [];
+  function voltarFicha() {
+    navigate(`/${role}/fabricas/${encodeURIComponent(fabricaNome)}?secao=atendentes`);
+  }
+  function vincular(
+    escolhido: { cpf: string; nome: string; usuario: string },
+    reativando: boolean,
+  ) {
+    if (!fab) return;
+    if (reativando) {
+      setAtendentesFabrica((prev) => ({
+        ...prev,
+        [fab.razaoSocial]: (prev[fab.razaoSocial] ?? []).map((a) =>
+          a.cpf === escolhido.cpf ? { ...a, situacao: "ATIVO" } : a,
+        ),
+      }));
+      notify(`Atendente reativado — opera em nome da ${fab.razaoSocial}`);
+    } else {
+      setAtendentesFabrica((prev) => ({
+        ...prev,
+        [fab.razaoSocial]: [
+          ...(prev[fab.razaoSocial] ?? []),
+          { cpf: escolhido.cpf, nome: escolhido.nome, usuario: escolhido.usuario, situacao: "ATIVO" },
+        ],
+      }));
+      notify(`Atendente habilitado — opera em nome da ${fab.razaoSocial}`);
+    }
+    voltarFicha();
+  }
+  if (!fab) {
+    return (
+      <div className="request-layout">
+        <section className="panel request-form">
+          <div className="panel-head">
+            <div>
+              <h2>Habilitar atendente</h2>
+              <p>
+                Fábrica não encontrada para o vínculo — volte e abra a ficha de uma fábrica
+                cadastrada.
+              </p>
+            </div>
+          </div>
+          <div style={{ padding: "0 24px 24px" }}>
+            <Link className="btn secondary" to={`/${role}/fabricas`}>
+              ← Voltar
+            </Link>
+          </div>
+        </section>
+      </div>
+    );
+  }
+  return (
+    <div className="page-container">
+      <div className="tag-detail-actions tag-detail-hero">
+        <Link
+          className="tag-back-link"
+          to={`/${role}/fabricas/${encodeURIComponent(fab.razaoSocial)}`}
+          aria-label="Voltar ao detalhe da fábrica"
+        >
+          ←
+        </Link>
+        <div className="tag-detail-hero-copy">
+          <div>
+            <h1>Habilitar atendente</h1>
+          </div>
+          <p>Vínculo por CPF — o atendente opera em nome da PJ</p>
+        </div>
+        <div className="header-actions" style={{ marginLeft: "auto", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
+          <strong style={{ fontSize: 13, color: "#2f4259" }}>{fab.razaoSocial}</strong>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <Badge tone="neutral">{labelPerfil("FABRICA")}</Badge>
+            <Badge tone={fab.active ? "green" : "neutral"}>{fab.active ? "Ativa" : "Inativa"}</Badge>
+          </div>
+        </div>
+      </div>
+
+      <BaseBuscaAtendente
+        existentes={existentes}
+        notify={notify}
+        onVincular={vincular}
+        onCancelar={voltarFicha}
+      />
     </div>
   );
 }
@@ -12696,11 +13395,13 @@ function NumberingPage({
   role,
   ranges,
   setRanges,
+  fabricas,
 }: {
   notify: (m: string) => void;
   role: Role;
   ranges: typeof numberingRanges;
   setRanges: React.Dispatch<React.SetStateAction<typeof numberingRanges>>;
+  fabricas: Fabrica[];
 }) {
   const [dialog, setDialog] = useState<"pnib" | "interna" | "distribute" | null>(null);
   const [internaErro, setInternaErro] = useState("");
@@ -12708,12 +13409,16 @@ function NumberingPage({
   const [distQty, setDistQty] = useState("");
   const [distErro, setDistErro] = useState("");
   // RN-008: o destino da distribuição sempre é uma fábrica (ADR-035) — escolha por autocomplete
+  // sobre o CADASTRO VIVO de fábricas (tela de Cadastro de Fábricas), ativas apenas
   const [distBusca, setDistBusca] = useState("");
   const [distFabrica, setDistFabrica] = useState<string | null>(null);
   const [distListaAberta, setDistListaAberta] = useState(false);
-  const fabricasFiltradas = FABRICAS_MOCK.filter((f) =>
-    f.toLowerCase().includes(distBusca.trim().toLowerCase()),
-  );
+  const fabricasFiltradas = fabricas
+    .filter(
+      (f) =>
+        f.active && f.razaoSocial.toLowerCase().includes(distBusca.trim().toLowerCase()),
+    )
+    .map((f) => f.razaoSocial);
   const [distDestino, setDistDestino] = useState("Identifica Brasil S.A. — Fábrica");
   const [internaTipo, setInternaTipo] = useState<string>("SISBOV");
   const [internaQtd, setInternaQtd] = useState(1000);
@@ -13694,7 +14399,7 @@ function AgingChart({ buckets }: { buckets: { label: string; value: number; colo
   );
 }
 
-function NumberingDashboard({ role }: { role: Role }) {
+function NumberingDashboard({ role, fabricas }: { role: Role; fabricas: Fabrica[] }) {
   const { faixas } = useOutletContext<PrototypeContext>();
   const [periodo, setPeriodo] = useState<"tudo" | "3m" | "2m" | "custom">("3m");
   const [customRange, setCustomRange] = useState({ from: 0, to: 0 });
@@ -13870,12 +14575,13 @@ function NumberingDashboard({ role }: { role: Role }) {
 
   // Destinatários reais — destino da faixa quando registrado; sem destino, o titular-fábrica
   // encontrado na custódia; sem nenhum dos dois → "Destino não registrado" (honesto)
+  const nomesFabricas = new Set(fabricas.map((f) => f.razaoSocial));
   const destFiltrados = (() => {
     const mapa = new Map<string, number>();
     for (const r of faixasRecorte) {
       const dist = distribuidosDe(r);
       if (dist <= 0) continue;
-      const pieceFabrica = (faixaPieces[r.start] ?? []).find((p) => FABRICAS_MOCK.includes(p.titular));
+      const pieceFabrica = (faixaPieces[r.start] ?? []).find((p) => nomesFabricas.has(p.titular));
       const nome = r.destino ?? pieceFabrica?.titular ?? "Destino não registrado";
       mapa.set(nome, (mapa.get(nome) ?? 0) + dist);
     }
@@ -15279,6 +15985,7 @@ function PedidosSdaPage({
   anomaliasVolume,
   pedidosFabrica,
   setPedidosFabrica,
+  fabricas,
 }: {
   notify: (m: string) => void;
   pedidos: PedidoSda[];
@@ -15290,6 +15997,7 @@ function PedidosSdaPage({
   anomaliasVolume: { quando: string; ator: string; qty: number; media: number; vezes: number; modo: "BLOQUEAR" | "AVISAR" }[];
   pedidosFabrica: PedidoFabrica[];
   setPedidosFabrica: React.Dispatch<React.SetStateAction<PedidoFabrica[]>>;
+  fabricas: Fabrica[];
 }) {
   const [recusing, setRecusing] = useState<PedidoSda | null>(null);
   const [configAnomalia, setConfigAnomalia] = useState(false);
@@ -15367,7 +16075,12 @@ function PedidosSdaPage({
     setAtendDestino(p.origemBrincos === "FABRICA" && p.destinoFabricacao === "SEDE" ? "sede" : "direto");
     setAtendOrigem("Interna");
     setAtendPnib("existente");
-    setAtendFabrica("Identifica Brasil S.A. — Porto Alegre/RS");
+    // Default: a fábrica-âncora do seed, com fallback para a primeira do cadastro vivo
+    const padrao =
+      fabricas.find((f) => f.razaoSocial === "Identifica Brasil S.A.") ?? fabricas[0];
+    setAtendFabrica(
+      padrao ? `${padrao.razaoSocial}${padrao.cidade ? ` — ${padrao.cidade}` : ""}` : "",
+    );
   }
   function confirmarAtendimento() {
     if (!atending) return;
@@ -15774,8 +16487,13 @@ function PedidosSdaPage({
                       value={atendFabrica}
                       onChange={(e) => setAtendFabrica(e.target.value)}
                     >
-                      <option>Identifica Brasil S.A. — Porto Alegre/RS</option>
-                      <option>Brinco Sul Indústria Ltda. — Caxias do Sul/RS</option>
+                      {/* Fábricas do cadastro vivo (Cadastro de Fábricas) — novas fábricas
+                          entram aqui e a fila delas é alimentada pelo atendimento */}
+                      {fabricas.map((f) => (
+                        <option key={f.razaoSocial}>
+                          {`${f.razaoSocial}${f.cidade ? ` — ${f.cidade}` : ""}`}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 </label>
