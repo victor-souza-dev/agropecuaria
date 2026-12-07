@@ -7048,6 +7048,10 @@ function HistoryPage({
   regras: Record<string, PerfilRegras>;
 }) {
   const [buscaMov, setBuscaMov] = useState("");
+  // Filtros dedicados de ORIGEM × DESTINO — UI state (nunca persiste: o snapshot proíbe
+  // busca/filtro); independentes entre si e combináveis com tipo/período/busca geral
+  const [filtroOrigemMov, setFiltroOrigemMov] = useState("");
+  const [filtroDestinoMov, setFiltroDestinoMov] = useState("");
   const [tipoMov, setTipoMov] = useState("Todos os tipos");
   const [periodoDe, setPeriodoDe] = useState("");
   const [periodoAte, setPeriodoAte] = useState("");
@@ -7171,8 +7175,16 @@ function HistoryPage({
     if (tipoMov !== "Todos os tipos" && m.type !== tipoMov) return false;
     if (deValido && mesAnoDe(m.date) < deValido) return false;
     if (ateValido && mesAnoDe(m.date) > ateValido) return false;
+    // Filtros dedicados: Origem casa `from`, Destino casa `to` — independentes entre si e
+    // combináveis com tipo/período; trim vazio = sem filtro
+    const origemFiltro = filtroOrigemMov.trim().toLowerCase();
+    const destinoFiltro = filtroDestinoMov.trim().toLowerCase();
+    if (origemFiltro && !m.from.toLowerCase().includes(origemFiltro)) return false;
+    if (destinoFiltro && !m.to.toLowerCase().includes(destinoFiltro)) return false;
+    // Busca geral reduzida — casa só lançamento (tipo) e numeração; origem/destino têm
+    // campos próprios acima
     const q = buscaMov.trim().toLowerCase();
-    if (q && !`${m.from} ${m.to} ${m.type} ${m.items ?? ""}`.toLowerCase().includes(q)) return false;
+    if (q && !`${m.type} ${m.items ?? ""}`.toLowerCase().includes(q)) return false;
     return true;
   });
   // Derivação por papel (RN-033) via dominio.ts — "Envio" só com podeEnviar; "Recebimento"
@@ -7374,9 +7386,31 @@ function HistoryPage({
                 <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
               </svg>
               <input
-                placeholder="Buscar por origem, destino, lançamento ou numeração..."
+                placeholder="Buscar por lançamento ou numeração..."
                 value={buscaMov}
                 onChange={(e) => setBuscaMov(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="filter-row">
+            <div className="filter-field period-field">
+              <span className="period-label">Origem</span>
+              <input
+                type="text"
+                placeholder="Ex.: Estoque central SDA..."
+                aria-label="Filtrar por origem do lançamento"
+                value={filtroOrigemMov}
+                onChange={(e) => setFiltroOrigemMov(e.target.value)}
+              />
+            </div>
+            <div className="filter-field period-field">
+              <span className="period-label">Destino</span>
+              <input
+                type="text"
+                placeholder="Ex.: Prefeitura Municipal de Bagé..."
+                aria-label="Filtrar por destino do lançamento"
+                value={filtroDestinoMov}
+                onChange={(e) => setFiltroDestinoMov(e.target.value)}
               />
             </div>
           </div>
