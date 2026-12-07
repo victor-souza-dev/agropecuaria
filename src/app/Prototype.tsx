@@ -2922,6 +2922,7 @@ export function ModulePage({ page }: { page: Page }) {
           pedidosFabrica={context.pedidosFabrica}
           setPedidosFabrica={context.setPedidosFabrica}
           fabricas={context.fabricas}
+          anomaliasVolume={context.anomaliasVolume}
         />
       );
       return (
@@ -6924,6 +6925,114 @@ function SalePage({
   );
 }
 
+// Índice de envios a caminho — COMPARTILHADO pela tab "Recebimentos" das telas de Pedidos
+// (loja/prefeitura/cooperativa e SEAPI; 07/12/2026 — saiu da aba Pendências dos Lançamentos:
+// o índice pertence à camada de demanda). NÃO decidível: a ação única é "Ir para o leitor" —
+// a confirmação acontece pela leitura dos códigos na tela de Recebimento.
+function SecaoRecebimentosLeitura({
+  role,
+  envios,
+  boxes,
+}: {
+  role: Role;
+  envios: EnvioTransito[];
+  boxes: CaixaConferencia[];
+}) {
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <div>
+          <h2>Recebimentos aguardando leitura</h2>
+          <p>
+            Envios a caminho da sua custódia — a numeração lida identifica o pedido de
+            origem automaticamente no leitor.
+          </p>
+        </div>
+        <Badge tone="purple">{envios.length} aguardando leitura</Badge>
+      </div>
+      {envios.length === 0 ? (
+        <div className="empty" style={{ padding: "10px 20px 22px" }}>
+          <div>
+            <Icon name="check" size={27} />
+          </div>
+          <strong>Nenhum envio a caminho</strong>
+          <span>
+            Quando alguém enviar brincos para você, ele aparece aqui — e a leitura dos
+            códigos confirma a chegada.
+          </span>
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Envio</th>
+                <th>Origem (enviador)</th>
+                <th>Enviado em</th>
+                <th>Quantidade</th>
+                <th>Faixa esperada</th>
+                <th>Situação</th>
+                <th>Ações</th>
+              </tr>
+            </thead>
+            <tbody>
+              {envios.map((env) => {
+                const recebidos = boxes
+                  .filter((b) => b.envioId === env.id)
+                  .reduce((n, b) => n + b.quantity, 0);
+                const emConferencia = recebidos > 0;
+                return (
+                  <tr key={env.id}>
+                    <td>
+                      <span className="receb-chip">#{env.id}</span>{" "}
+                      <Badge tone={env.tipo === "abastecimento" ? "yellow" : "blue"}>
+                        {env.tipo === "abastecimento" ? "Abastecimento" : "Transferência"}
+                      </Badge>
+                    </td>
+                    <td>
+                      <strong>{env.origem}</strong>
+                    </td>
+                    <td>{env.dataEnvio}</td>
+                    <td>
+                      <strong>{env.quantidade.toLocaleString("pt-BR")}</strong> brincos
+                    </td>
+                    <td className="tag-number">
+                      {formatarCodigoRecebimento(env.inicio)}
+                      <small style={{ color: "#84909e" }}> até </small>
+                      {formatarCodigoRecebimento(env.fim)}
+                    </td>
+                    <td>
+                      {emConferencia ? (
+                        <Badge tone="blue">
+                          Em conferência — {recebidos}/{env.quantidade} brincos (
+                          {Math.min(100, Math.round((recebidos / env.quantidade) * 100))}%)
+                        </Badge>
+                      ) : (
+                        <Badge tone="purple">Aguarda leitura</Badge>
+                      )}
+                    </td>
+                    <td>
+                      <Link className="text-btn" to={`/${role}/recebimento`}>
+                        Ir para o leitor
+                      </Link>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="panel-foot">
+        <span>
+          A confirmação acontece pela leitura dos códigos na tela de Recebimento — esta aba
+          só aponta e não executa.
+        </span>
+      </div>
+    </section>
+  );
+}
+
 function HistoryPage({
   role,
   moves,
@@ -7040,9 +7149,6 @@ function HistoryPage({
   const [configAnomalia, setConfigAnomalia] = useState(false);
   const [multTexto, setMultTexto] = useState(String(context.guardaVolume.multiplicador));
   const [multErro, setMultErro] = useState("");
-  const [anomaliaFiltro, setAnomaliaFiltro] = useState<"Todos" | "COM_ANOMALIA" | "SEM_ANOMALIA">(
-    "Todos",
-  );
   const [periodoAnomalia, setPeriodoAnomalia] = useState("");
   // Recusa de lançamento (aba Pendências da SEAPI) — motivo obrigatório, padrão da casa
   const [recusaLanc, setRecusaLanc] = useState<PedidoSda | null>(null);
@@ -7070,16 +7176,15 @@ function HistoryPage({
     setRecusaLanc(null);
     setMotivoLanc("");
   }
-  // Fila de anomalias (VIEW da guarda): pedidos marcados (anomalia por ator + quantidade)
-  // com o recorte de filtro (chips) e de período (MM/yyyy da data do pedido)
-  const temAnomaliaFiltro = periodoAnomalia.trim();
-  const pedidosComAnomaliaFiltro = context.pedidosSda.filter((p) => {
+  // Fila de anomalias (VIEW da guarda): SOMENTE os pedidos marcados como anômalos — a aba
+  // é exclusivamente sobre anomalias, sem filtro de status; período (MM/yyyy) é recorte
+  // temporal válido
+  const pedidosAnomalos = context.pedidosSda.filter((p) => {
     if (p.fila !== "pedido") return false;
     const temAnomalia = context.anomaliasVolume.some(
       (a) => a.ator === p.ator && a.qty === p.qtd,
     );
-    if (anomaliaFiltro === "COM_ANOMALIA" && !temAnomalia) return false;
-    if (anomaliaFiltro === "SEM_ANOMALIA" && temAnomalia) return false;
+    if (!temAnomalia) return false;
     const per = periodoAnomalia.trim();
     if (per && !p.data.includes(per)) return false;
     return true;
@@ -7580,25 +7685,6 @@ function HistoryPage({
             <div className="filters-body">
               <div className="filter-row">
                 <div className="filter-field">
-                  <span className="period-label">Anomalia</span>
-                  <div className="chip-set" style={{ flexWrap: "wrap" }}>
-                    {(["Todos", "COM_ANOMALIA", "SEM_ANOMALIA"] as const).map((f) => (
-                      <button
-                        key={f}
-                        type="button"
-                        className={`chip ${anomaliaFiltro === f ? "active" : ""}`}
-                        onClick={() => setAnomaliaFiltro(f)}
-                      >
-                        {f === "Todos"
-                          ? "Todos os pedidos"
-                          : f === "COM_ANOMALIA"
-                            ? "Somente anômalos"
-                            : "Sem anomalia"}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="filter-field">
                   <span className="period-label">Período</span>
                   <input
                     type="text"
@@ -7624,22 +7710,25 @@ function HistoryPage({
                 </tr>
               </thead>
               <tbody>
-                {pedidosComAnomaliaFiltro.length === 0 && (
+                {pedidosAnomalos.length === 0 && (
                   <tr>
                     <td colSpan={5}>
                       <div className="empty">
                         <div>
                           <Icon name="check" size={27} />
                         </div>
-                        <strong>Nenhuma anomalia no recorte</strong>
+                        <strong>Nenhuma anomalia de volume no período</strong>
                         <span>
-                          Pedidos excederam a guarda de volume aparecem aqui com o badge roxo.
+                          Pedidos que excederam a guarda de volume aparecem aqui com o badge
+                          roxo{context.guardaVolume.modo === "DESABILITAR"
+                            ? " — a guarda está desabilitada: nenhuma avaliação é feita enquanto ativa."
+                            : "."}
                         </span>
                       </div>
                     </td>
                   </tr>
                 )}
-                {pedidosComAnomaliaFiltro.map((p) => {
+                {pedidosAnomalos.map((p) => {
                   const anom = context.anomaliasVolume.find(
                     (a) => a.ator === p.ator && a.qty === p.qtd,
                   );
@@ -16667,6 +16756,7 @@ function PedidosSdaPage({
   pedidosFabrica,
   setPedidosFabrica,
   fabricas,
+  anomaliasVolume,
 }: {
   notify: (m: string) => void;
   pedidos: PedidoSda[];
@@ -16674,6 +16764,7 @@ function PedidosSdaPage({
   pedidosFabrica: PedidoFabrica[];
   setPedidosFabrica: React.Dispatch<React.SetStateAction<PedidoFabrica[]>>;
   fabricas: Fabrica[];
+  anomaliasVolume: { quando: string; ator: string; qty: number; media: number; vezes: number; modo: "BLOQUEAR" | "AVISAR" }[];
 }) {
   const [buscaPedido, setBuscaPedido] = useState("");
   const [situacaoFiltro, setSituacaoFiltro] = useState("Todas as situações");
@@ -16898,6 +16989,7 @@ function PedidosSdaPage({
                 </tr>
               )}
               {rows.map((p) => {
+                const anom = anomaliasVolume.find((a) => a.ator === p.ator && a.qty === p.qtd);
                 return (
                 <tr key={p.id}>
                   <td className="ator-cell">
@@ -16905,6 +16997,11 @@ function PedidosSdaPage({
                     <small>{p.tipo}</small>
                     {p.atendente && (
                       <small className="atendente-linha">Solicitado pelo atendente: {p.atendente}</small>
+                    )}
+                    {anom && (
+                      <Badge tone="purple">
+                        Volume anômalo ×{anom.vezes.toLocaleString("pt-BR")} a média
+                      </Badge>
                     )}
                   </td>
                   <td>{p.municipio}</td>
