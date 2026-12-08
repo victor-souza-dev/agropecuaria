@@ -303,10 +303,11 @@ type NumSolicitacao = {
 // distinta da solicitação da fábrica à SEAPI (NumSolicitacao — §4.6). Toda solicitação nasce
 // PENDENTE (a resposta do PNIB é externa e demora — nunca cria faixas na declaração) e evolui
 // para ATENDIDA quando o retorno cria as faixas. A faixa atendida é única por solicitação
-// (um lote de compra = um intervalo contíguo do padrão Internacional — o PNIB só fornece 076).
+// (uma solicitação = um intervalo contíguo do padrão Internacional — o PNIB só fornece 076).
+// CR-038 (08/12/2026): SEM lote da compra — o identificador do registro é o id interno
+// (sequence da fatia); a referência visual na lista é a data da solicitação.
 type SolicitacaoPnib = {
   id: number;
-  lote: string;
   qty: number;
   status: "PENDENTE" | "ATENDIDA";
   dataSolicitacao: string;
@@ -315,21 +316,19 @@ type SolicitacaoPnib = {
   faixaFim?: string;
 };
 
-// Seeds atrelados às faixas PNIB que já existem na régua de demonstração (criadoPor
-// "Autorização PNIB nº 038/074" — o lote explica a proveniência da faixa) + 1 pendente
+// Seeds das solicitações PNIB — faixas PNIB que já existem na régua de demonstração
+// (as ATENDIDAS explicam a proveniência das faixas 038/074 da régua) + 1 pendente
 // para o estado inicial honesto da integração.
 function solicitacoesPnibSeed(): SolicitacaoPnib[] {
   return [
     {
       id: 3,
-      lote: "PNIB-2025-081",
       qty: 5000,
       status: "PENDENTE",
       dataSolicitacao: "19/06/2025",
     },
     {
       id: 2,
-      lote: "PNIB-2025-074",
       qty: 2000,
       status: "ATENDIDA",
       dataSolicitacao: "21/04/2025",
@@ -339,7 +338,6 @@ function solicitacoesPnibSeed(): SolicitacaoPnib[] {
     },
     {
       id: 1,
-      lote: "PNIB-2025-038",
       qty: 2000,
       status: "ATENDIDA",
       dataSolicitacao: "12/02/2025",
@@ -14004,38 +14002,21 @@ function NumberingPage({
     setInternaErro("");
   }
 
-  // CR-036 — declaração da solicitação ao PNIB: registra o lote PENDENTE (a criação NUNCA
+  // CR-036 — declaração da solicitação ao PNIB: registra PENDENTE (a criação NUNCA
   // gera faixas — a integração é assíncrona; o retorno é que credita os números).
-  // 08/12/2026 — o LOTE passou a ser AUTO-GERADO pelo sistema (decisão do operador: o
-  // operador informa só a quantidade): sequência corrente do formato dos seeds
-  // PNIB-<ano>-<NNN>, com salvaguarda de exclusividade — a regra contra lote repetido
-  // segue operando sobre o lote gerado.
+  // CR-038 (08/12/2026): sem lote da compra — o operador informa SÓ a quantidade; o
+  // identificador do registro é o id interno (sequence da fatia) e a referência visual
+  // na lista é a data da solicitação.
   function solicitarPnib() {
     const qtd = Number(pnibQtd);
     if (!Number.isFinite(qtd) || qtd <= 0 || !Number.isInteger(qtd)) {
       setPnibErro("Informe a quantidade de brincos (número inteiro maior que zero).");
       return;
     }
-    let maiorSeq = 0;
-    let anoSeq = new Date().getFullYear();
-    for (const s of solicitacoesPnib) {
-      const m = s.lote.match(/^PNIB-(\d{4})-(\d+)$/);
-      if (m && Number(m[2]) > maiorSeq) {
-        maiorSeq = Number(m[2]);
-        anoSeq = Number(m[1]);
-      }
-    }
-    let seq = maiorSeq + 1;
-    let lote = `PNIB-${anoSeq}-${String(seq).padStart(3, "0")}`;
-    while (solicitacoesPnib.some((s) => s.lote.toLowerCase() === lote.toLowerCase())) {
-      seq += 1;
-      lote = `PNIB-${anoSeq}-${String(seq).padStart(3, "0")}`;
-    }
     const novoId = Math.max(0, ...solicitacoesPnib.map((s) => s.id)) + 1;
     setSolicitacoesPnib((current) => [
       {
         id: novoId,
-        lote,
         qty: qtd,
         status: "PENDENTE",
         dataSolicitacao: new Date().toLocaleDateString("pt-BR"),
@@ -14045,7 +14026,7 @@ function NumberingPage({
     setDialog(null);
     setPnibQtd("");
     notify(
-      `Solicitação ao PNIB registrada (lote ${lote}) — pendente de retorno; as faixas entram quando o PNIB atender.`,
+      "Solicitação ao PNIB registrada — pendente de retorno; as faixas entram quando o PNIB atender.",
     );
   }
 
@@ -14072,7 +14053,7 @@ function NumberingPage({
         destino: null,
         dataCadastro: hoje,
         fonteInterna: false,
-        criadoPor: `Autorização PNIB — retorno do lote ${s.lote}`,
+        criadoPor: "Autorização PNIB — retorno da solicitação",
         modoGeracao: "Manual",
       },
     ]);
@@ -14090,7 +14071,7 @@ function NumberingPage({
       ),
     );
     notify(
-      `Retorno do PNIB processado (lote ${s.lote}) — ${s.qty.toLocaleString("pt-BR")} brincos Internacionais entraram no estoque central (${formatarNumeroBrinco("INTERNACIONAL", alocacao.inicio)} a ${formatarNumeroBrinco("INTERNACIONAL", alocacao.fim)}).`,
+      `Retorno do PNIB processado — ${s.qty.toLocaleString("pt-BR")} brincos Internacionais entraram no estoque central (${formatarNumeroBrinco("INTERNACIONAL", alocacao.inicio)} a ${formatarNumeroBrinco("INTERNACIONAL", alocacao.fim)}).`,
     );
   }
 
@@ -14414,32 +14395,17 @@ function NumberingPage({
           <table className="data-table">
             <thead>
               <tr>
-                <th>Lote</th>
+                <th>Faixa criada</th>
                 <th>Quantidade</th>
                 <th>Situação</th>
                 <th>Solicitada em</th>
                 <th>Atendida em</th>
-                <th>Faixa criada</th>
                 <th className="th-actions">Ações</th>
               </tr>
             </thead>
             <tbody>
               {solicitacoesPnib.map((s) => (
                 <tr key={s.id}>
-                  <td className="range-cell">
-                    <strong>{s.lote}</strong>
-                    <span>Padrão Internacional (076)</span>
-                  </td>
-                  <td>{s.qty.toLocaleString("pt-BR")}</td>
-                  <td>
-                    {s.status === "PENDENTE" ? (
-                      <Badge tone="yellow">Pendente</Badge>
-                    ) : (
-                      <Badge tone="green">Atendida</Badge>
-                    )}
-                  </td>
-                  <td>{s.dataSolicitacao}</td>
-                  <td>{s.dataAtendimento ?? "—"}</td>
                   <td className="range-cell">
                     {s.faixaInicio && s.faixaFim ? (
                       <>
@@ -14454,6 +14420,16 @@ function NumberingPage({
                       "—"
                     )}
                   </td>
+                  <td>{s.qty.toLocaleString("pt-BR")}</td>
+                  <td>
+                    {s.status === "PENDENTE" ? (
+                      <Badge tone="yellow">Pendente</Badge>
+                    ) : (
+                      <Badge tone="green">Atendida</Badge>
+                    )}
+                  </td>
+                  <td>{s.dataSolicitacao}</td>
+                  <td>{s.dataAtendimento ?? "—"}</td>
                   <td className="td-actions">
                     <div className="action-cell">
                       {s.status === "PENDENTE" && (
@@ -14467,13 +14443,13 @@ function NumberingPage({
               ))}
               {solicitacoesPnib.length === 0 && (
                 <tr>
-                  <td colSpan={7}>
+                  <td colSpan={6}>
                     <div className="empty">
                       <div>
                         <Icon name="request" size={27} />
                       </div>
                       <strong>Nenhuma solicitação ao PNIB</strong>
-                      <span>Use "Solicitar ao PNIB" para registrar uma compra — o sistema gera o lote.</span>
+                      <span>Solicite faixas ao PNIB — o retorno cria as faixas na régua.</span>
                     </div>
                   </td>
                 </tr>
