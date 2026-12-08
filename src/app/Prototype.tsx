@@ -7120,9 +7120,6 @@ function HistoryPage({
   // Aba Pedidos (FÁBRICA) — a fila da FactoryPage lê as fatias pelo contexto do outlet
   // (mesmo props do antigo case "pedidos"), sem multiplicar props na HistoryPage
   const context = useOutletContext<PrototypeContext>();
-  // Índice de leituras (aba Pendências — espécie "Aguarda leitura"): envios em trânsito a
-  // caminho da custódia — a confirmação é do leitor, a aba só aponta
-  const enviosEmTransito = context.enviosTransito;
   // Pendências POR PAPEL: a SEAPI decide LANÇAMENTOS (fila movimentacao — conteúdo que era
   // da tela Aprovações); os demais papéis decidem as pendências de aceite/aprovação próprias
   // (RN-023/030)
@@ -7351,105 +7348,6 @@ function HistoryPage({
       </div>
       {abaMov === "pendencias" && (
         <>
-        {/* Terceira espécie de linha do índice (decisão do operador — governança × custódia):
-            envios em trânsito a caminho da custódia do logado — NÃO decidível aqui; a ação
-            única é ir ao leitor (a confirmação acontece pela leitura dos códigos) */}
-        {temRecebimentoPapel(role) && (
-        <section className="panel dash-mt">
-          <div className="panel-head">
-            <div>
-              <h2>Recebimentos aguardando leitura</h2>
-              <p>
-                Envios a caminho da sua custódia — a numeração lida identifica o pedido de
-                origem automaticamente no leitor.
-              </p>
-            </div>
-            <Badge tone="purple">{enviosEmTransito.length} aguardando leitura</Badge>
-          </div>
-          {enviosEmTransito.length === 0 ? (
-            <div className="empty" style={{ padding: "10px 20px 22px" }}>
-              <div>
-                <Icon name="check" size={27} />
-              </div>
-              <strong>Nenhum envio a caminho</strong>
-              <span>
-                Quando alguém enviar brincos para você, ele aparece aqui — e a leitura dos
-                códigos confirma a chegada.
-              </span>
-            </div>
-          ) : (
-            <div className="table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Envio</th>
-                    <th>Origem (enviador)</th>
-                    <th>Enviado em</th>
-                    <th>Quantidade</th>
-                    <th>Faixa esperada</th>
-                    <th>Situação</th>
-                    <th>Ações</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {enviosEmTransito.map((env) => {
-                    const recebidos = context.conferenciaRecebimento
-                      .filter((b) => b.envioId === env.id)
-                      .reduce((n, b) => n + b.quantity, 0);
-                    const emConferencia = recebidos > 0;
-                    return (
-                      <tr key={env.id}>
-                        <td>
-                          <span className="receb-chip">#{env.id}</span>{" "}
-                          <Badge tone={env.tipo === "abastecimento" ? "yellow" : "blue"}>
-                            {env.tipo === "abastecimento" ? "Abastecimento" : "Transferência"}
-                          </Badge>
-                        </td>
-                        <td>
-                          <strong>{env.origem}</strong>
-                        </td>
-                        <td>{env.dataEnvio}</td>
-                        <td>
-                          <strong>{env.quantidade.toLocaleString("pt-BR")}</strong> brincos
-                        </td>
-                        <td className="tag-number">
-                          {formatarCodigoRecebimento(env.inicio)}
-                          <small style={{ color: "#84909e" }}> até </small>
-                          {formatarCodigoRecebimento(env.fim)}
-                        </td>
-                        <td>
-                          {emConferencia ? (
-                            <Badge tone="blue">
-                              Em conferência — {recebidos}/{env.quantidade} brincos (
-                              {Math.min(100, Math.round((recebidos / env.quantidade) * 100))}%)
-                            </Badge>
-                          ) : (
-                            <Badge tone="purple">Aguarda leitura</Badge>
-                          )}
-                        </td>
-                        <td>
-                          <Link
-                            className="text-btn"
-                            to={`/${role}/recebimento`}
-                          >
-                            Ir para o leitor
-                          </Link>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-          <div className="panel-foot">
-            <span>
-              A confirmação acontece pela leitura dos códigos na tela de Recebimento — esta aba
-              só aponta e não executa.
-            </span>
-          </div>
-        </section>
-        )}
         {role === "seapi" ? (
           <section className="panel dash-mt" style={{ borderColor: "#eba539" }}>
             <div className="panel-head">
