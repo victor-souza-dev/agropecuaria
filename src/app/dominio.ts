@@ -252,8 +252,12 @@ export function candidatosDestinoDetalhado(
 ): { code: string; label: string }[] {
   const origem = regras[perfil]?.[movimento]?.origem;
   if (!origem || origem.tipo === "BLOQUEIO") return [];
+  // O PRÓPRIO perfil entra quando o ESCOPO o declara (RN-030 — produtor→produtor; o motor
+  // de coerência já avaliava o caso). Sem ESCOPO a exclusão continua: por padrão a
+  // transferência não declara para si mesmo.
+  const escopoIncluiProprio = origem.tipo === "ESCOPO" && (origem.alvos ?? []).includes(perfil);
   return Object.keys(regras)
-    .filter((c) => c !== perfil && c !== "FABRICA")
+    .filter((c) => (c !== perfil || escopoIncluiProprio) && c !== "FABRICA")
     .filter((c) => origem.tipo !== "ESCOPO" || (origem.alvos ?? []).includes(c))
     .filter((c) => {
       const destino = regras[c]?.[movimento]?.destino;

@@ -5067,11 +5067,18 @@ function EnviarBrincosPage({
   // forma curta "Antônio C. Silveira" e o catálogo "Antônio Carlos Silveira" — primeira
   // palavra igual = mesmo titular (nível demo).
   const custodiaDoRemetente: { code: string; faixa: string }[] = (() => {
+    // Mesmo titular da custódia — convenção de primeira palavra (padrão contagemEstoqueAtor,
+    // por causa do seed "Antônio C. Silveira" × catálogo "Antônio Carlos Silveira") + ALIAS
+    // canônico: o ator logado SEAPI custodia os pieces seedados como "Depósito central
+    // SEAPI" (nome longo é o rótulo do estoque central — mesmo titular).
     const primeiraPalavra = ator.split(" ")[0];
+    const ehMinhaCustodia = (titular: string) =>
+      titular.split(" ")[0] === primeiraPalavra ||
+      (ator === "SEAPI" && titular === "Depósito central SEAPI");
     const pecas: { code: string; faixa: string }[] = [];
     for (const pieces of Object.values(faixaPieces)) {
       for (const p of pieces) {
-        if (p.titular.split(" ")[0] !== primeiraPalavra) continue;
+        if (!ehMinhaCustodia(p.titular)) continue;
         if (p.note.includes("aplicados")) continue;
         for (let i = 0; i < p.qty; i++) {
           // Number() derruba o zero à esquerda dos 076 — padStart recupera com o COMPRIMENTO
