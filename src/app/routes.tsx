@@ -1,4 +1,4 @@
-import { createBrowserRouter, Navigate } from "react-router";
+import { createBrowserRouter, Navigate, redirect } from "react-router";
 import Prototype, {
   ModulePage,
   MovementItemsPage,
@@ -149,8 +149,15 @@ export const router = createBrowserRouter([
         element: <ModulePage page="automacoes" />,
       },
       {
+        // Deep link legado da tela removida "Numeração da fábrica" (07/12/2026 — saiu do
+        // menu): a solicitação de numeração é demanda (pedido de numeração) e a concessão
+        // é o atendimento, logo virou a tab "Numeração" da tela de Pedidos da SEAPI.
+        // Redirect em LOADER (não em componente) — roda ANTES do render, sem correr com o
+        // efeito de canonização de URL da casca (que não conhece o path legado).
         path: "numeracao-fabrica",
-        element: <ModulePage page="numeracao-fabrica" />,
+        loader: ({ params }) =>
+          redirect(`/${params.role ?? "seapi"}/pedidos-sda?aba=numeracao`),
+        element: null,
       },
       {
         path: "numeracao/:rangeId",
