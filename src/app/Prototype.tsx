@@ -2932,6 +2932,8 @@ export function ModulePage({ page }: { page: Page }) {
           ranges={context.faixas}
           setRanges={context.setFaixas}
           fabricas={context.fabricas}
+          solicitacoesPnib={context.solicitacoesPnib}
+          setSolicitacoesPnib={context.setSolicitacoesPnib}
         />
       );
     case "automacoes": {
@@ -11235,11 +11237,11 @@ export function AuditoriaFaixaPage() {
 // Página dedicada — numeração da fábrica: aprova as solicitações e concede as faixas
 // (RN-017/RN-003) — gera faixa nova do pool ou destina uma faixa existente da SEAPI
 // Conteúdo da tab "Numeração" da tela de Pedidos da SEAPI (07/12/2026 — a tela dedicada
-// "Numeração da fábrica" saiu do menu: a solicitação de numeração é DEMANDA (pedido de
-// numeração) e a concessão é o atendimento, logo pertence à tela multi-ator de Pedidos).
-// Inclui as solicitações AO PNIB (CR-036 — também demanda/atendimento, movida da Gestão de
-// numeração, que segue com a régua, geração interna, distribuição, dashboard e automações).
-// Mesmos fluxos e fatias do mundo (numSolicitacoes, solicitacoesPnib, faixas) — nada reescrito.
+// "Numeração da fábrica" saiu do menu: a solicitação de numeração da fábrica é DEMANDA
+// (pedido de numeração) e a concessão é o atendimento, logo pertence à tela multi-ator de
+// Pedidos). Mesmos fluxos e fatias do mundo (numSolicitacoes, faixas) — nada reescrito.
+// As solicitações AO PNIB (CR-036) NÃO estão aqui: integração com sistema EXTERNO não é
+// pedido entre atores — seguem na Gestão de numeração (NumberingPage), decisão do operador.
 function NumeracaoFabricaPage() {
   const {
     notify,
@@ -11248,8 +11250,6 @@ function NumeracaoFabricaPage() {
     setNumSolicitacoes,
     faixas,
     setFaixas,
-    solicitacoesPnib,
-    setSolicitacoesPnib,
   } = useOutletContext<PrototypeContext>();
   const [aprovando, setAprovando] = useState<NumSolicitacao | null>(null);
   const [modoFaixa, setModoFaixa] = useState<"nova" | "existente">("nova");
@@ -11289,90 +11289,6 @@ function NumeracaoFabricaPage() {
       );
       if (!aindaNoRecorte) setFaixaEscolhida("");
     }
-  }
-  // Solicitação ao PNIB (CR-036 — movida da Gestão de numeração junto com a seção):
-  // lote + quantidade → registro PENDENTE (a faixa só nasce no retorno da integração —
-  // simulado pela ação "Processar retorno do PNIB" na listagem)
-  const [pnibDialog, setPnibDialog] = useState(false);
-  const [pnibLote, setPnibLote] = useState("");
-  const [pnibQtd, setPnibQtd] = useState("");
-  const [pnibErro, setPnibErro] = useState("");
-  function solicitarPnib() {
-    const lote = pnibLote.trim();
-    const qtd = Number(pnibQtd);
-    if (!lote) {
-      setPnibErro("Informe o lote da compra.");
-      return;
-    }
-    if (!Number.isFinite(qtd) || qtd <= 0 || !Number.isInteger(qtd)) {
-      setPnibErro("Informe a quantidade de brincos (número inteiro maior que zero).");
-      return;
-    }
-    if (solicitacoesPnib.some((s) => s.lote.toLowerCase() === lote.toLowerCase())) {
-      setPnibErro("Já existe uma solicitação registrada com este lote.");
-      return;
-    }
-    const novoId = Math.max(0, ...solicitacoesPnib.map((s) => s.id)) + 1;
-    setSolicitacoesPnib((current) => [
-      {
-        id: novoId,
-        lote,
-        qty: qtd,
-        status: "PENDENTE",
-        dataSolicitacao: new Date().toLocaleDateString("pt-BR"),
-      },
-      ...current,
-    ]);
-    setPnibDialog(false);
-    setPnibLote("");
-    setPnibQtd("");
-    notify(
-      `Solicitação ao PNIB registrada (lote ${lote}) — pendente de retorno; as faixas entram quando o PNIB atender.`,
-    );
-  }
-  // Simulação do RETORNO da integração (ação de demo na própria linha): aloca o intervalo na
-  // régua do padrão Internacional, credita a faixa como Disponível (origem PNIB — o PNIB
-  // fornece somente o padrão 076) e move a solicitação para ATENDIDA
-  function processarRetornoPnib(s: SolicitacaoPnib) {
-    if (s.status !== "PENDENTE") return;
-    const alocacao = alocarProximaFaixaDoTipo("INTERNACIONAL", s.qty, faixas);
-    if ("erro" in alocacao) {
-      notify(`Retorno do PNIB não processado — ${alocacao.erro}`);
-      return;
-    }
-    const hoje = new Date().toLocaleDateString("pt-BR");
-    setFaixas((prev) => [
-      ...prev,
-      {
-        start: alocacao.inicio,
-        end: alocacao.fim,
-        qty: s.qty,
-        tipo: "INTERNACIONAL",
-        origem: "PNIB",
-        situacao: "Disponível",
-        destino: null,
-        dataCadastro: hoje,
-        fonteInterna: false,
-        criadoPor: `Autorização PNIB — retorno do lote ${s.lote}`,
-        modoGeracao: "Manual",
-      },
-    ]);
-    setSolicitacoesPnib((current) =>
-      current.map((x) =>
-        x.id === s.id
-          ? {
-              ...x,
-              status: "ATENDIDA",
-              dataAtendimento: hoje,
-              faixaInicio: alocacao.inicio,
-              faixaFim: alocacao.fim,
-            }
-          : x,
-      ),
-    );
-    notify(
-      `Retorno do PNIB processado (lote ${s.lote}) — ${s.qty.toLocaleString("pt-BR")} brincos Internacionais entraram no estoque central (${formatarNumeroBrinco("INTERNACIONAL", alocacao.inicio)} a ${formatarNumeroBrinco("INTERNACIONAL", alocacao.fim)}).`,
-    );
   }
   function aprovarConcessao() {
     if (!aprovando) return;
@@ -11575,109 +11491,10 @@ function NumeracaoFabricaPage() {
         <div className="panel-foot">
           <span>
             A fábrica recebe a numeração automaticamente — o ciclo pedido → numeração → produção
-            → envio se fecha sem intervenção adicional.
+            → envio se fecha sem intervenção adicional. As solicitações AO PNIB (integração
+            externa) são geridas na Gestão de numeração, ao lado da régua.
           </span>
         </div>
-      </section>
-
-      {/* Solicitações ao PNIB (CR-036) — integração assíncrona: a solicitação nasce PENDENTE
-          e a faixa só é creditada no retorno do PNIB (simulado pela ação de demo na linha) */}
-      <section className="panel" style={{ marginTop: 24 }}>
-        <div className="panel-head">
-          <div>
-            <h2>Solicitações ao PNIB</h2>
-            <p>Lotes solicitados à integração — a faixa só nasce quando o PNIB atende</p>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <button className="btn primary" onClick={() => setPnibDialog(true)}>
-              <Icon name="request" /> Solicitar ao PNIB
-            </button>
-            <Badge
-              tone={solicitacoesPnib.some((s) => s.status === "PENDENTE") ? "yellow" : "green"}
-            >
-              {solicitacoesPnib.filter((s) => s.status === "PENDENTE").length}{" "}
-              {solicitacoesPnib.filter((s) => s.status === "PENDENTE").length === 1
-                ? "pendente"
-                : "pendentes"}
-            </Badge>
-          </div>
-        </div>
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Lote</th>
-                <th>Quantidade</th>
-                <th>Situação</th>
-                <th>Solicitada em</th>
-                <th>Atendida em</th>
-                <th>Faixa criada</th>
-                <th className="th-actions">Ações</th>
-              </tr>
-            </thead>
-            <tbody>
-              {solicitacoesPnib.map((s) => (
-                <tr key={s.id}>
-                  <td className="range-cell">
-                    <strong>{s.lote}</strong>
-                    <span>Padrão Internacional (076)</span>
-                  </td>
-                  <td>{s.qty.toLocaleString("pt-BR")}</td>
-                  <td>
-                    {s.status === "PENDENTE" ? (
-                      <Badge tone="yellow">Pendente</Badge>
-                    ) : (
-                      <Badge tone="green">Atendida</Badge>
-                    )}
-                  </td>
-                  <td>{s.dataSolicitacao}</td>
-                  <td>{s.dataAtendimento ?? "—"}</td>
-                  <td className="range-cell">
-                    {s.faixaInicio && s.faixaFim ? (
-                      <>
-                        <strong>
-                          <TagNumeroBrinco tipo="INTERNACIONAL" valor={s.faixaInicio} />
-                        </strong>
-                        <span>
-                          até <TagNumeroBrinco tipo="INTERNACIONAL" valor={s.faixaFim} />
-                        </span>
-                      </>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td className="td-actions">
-                    <div className="action-cell">
-                      {s.status === "PENDENTE" && (
-                        <button className="text-btn" onClick={() => processarRetornoPnib(s)}>
-                          Processar retorno do PNIB
-                        </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-              {solicitacoesPnib.length === 0 && (
-                <tr>
-                  <td colSpan={7}>
-                    <div className="empty">
-                      <div>
-                        <Icon name="request" size={27} />
-                      </div>
-                      <strong>Nenhuma solicitação ao PNIB</strong>
-                      <span>Use "Solicitar ao PNIB" para registrar um lote de compra.</span>
-                    </div>
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-        <p className="aging-note">
-          Integração assíncrona: a solicitação fica pendente até o retorno do PNIB — nenhuma
-          faixa é criada no registro. Nesta demonstração o retorno é simulado pela ação da
-          linha; no sistema real ele chega pela integração.
-        </p>
       </section>
 
       {aprovando && (
@@ -11838,58 +11655,6 @@ function NumeracaoFabricaPage() {
               onClick={() => aprovarConcessao()}
             >
               Aprovar e conceder numeração
-            </button>
-          </div>
-        </ModalShell>
-      )}
-      {pnibDialog && (
-        <ModalShell
-          title="Solicitar faixas ao PNIB"
-          subtitle="A solicitação nasce pendente — as faixas só entram no estoque central quando o PNIB retorna com a autorização."
-          onClose={() => {
-            setPnibDialog(false);
-            setPnibErro("");
-          }}
-        >
-          <div className="modal-body form-grid">
-            <label>
-              <span>LOTE DA COMPRA *</span>
-              <input
-                value={pnibLote}
-                placeholder="Ex.: PNIB-2025-082"
-                onChange={(e) => {
-                  setPnibLote(e.target.value);
-                  setPnibErro("");
-                }}
-              />
-            </label>
-            <label>
-              <span>QUANTIDADE *</span>
-              <input
-                type="number"
-                min={1}
-                value={pnibQtd}
-                placeholder="Quantidade de brincos..."
-                onChange={(e) => {
-                  setPnibQtd(e.target.value);
-                  setPnibErro("");
-                }}
-              />
-            </label>
-            {pnibErro && <span className="field-error wide">{pnibErro}</span>}
-          </div>
-          <div className="modal-actions">
-            <button
-              className="btn secondary"
-              onClick={() => {
-                setPnibDialog(false);
-                setPnibErro("");
-              }}
-            >
-              Cancelar
-            </button>
-            <button className="btn primary" onClick={solicitarPnib}>
-              Registrar solicitação
             </button>
           </div>
         </ModalShell>
@@ -14127,17 +13892,26 @@ function NumberingPage({
   ranges,
   setRanges,
   fabricas,
+  solicitacoesPnib,
+  setSolicitacoesPnib,
 }: {
   notify: (m: string) => void;
   role: Role;
   ranges: typeof numberingRanges;
   setRanges: React.Dispatch<React.SetStateAction<typeof numberingRanges>>;
   fabricas: Fabrica[];
+  solicitacoesPnib: SolicitacaoPnib[];
+  setSolicitacoesPnib: React.Dispatch<React.SetStateAction<SolicitacaoPnib[]>>;
 }) {
-  const [dialog, setDialog] = useState<"interna" | "distribute" | null>(null);
+  const [dialog, setDialog] = useState<"pnib" | "interna" | "distribute" | null>(null);
   const [internaErro, setInternaErro] = useState("");
-  // Solicitações AO PNIB (CR-036) saíram daqui — viraram a seção da tab "Numeração" da tela
-  // de Pedidos da SEAPI (07/12/2026): solicitação é demanda, concessão/atendimento é Pedidos.
+  // Solicitação ao PNIB (CR-036): lote + quantidade → registro PENDENTE (a faixa só nasce
+  // no retorno da integração — simulado pela ação "Processar retorno do PNIB" na listagem).
+  // 07/12/2026 — voltou para cá por decisão do operador: integração com sistema EXTERNO
+  // (não é pedido entre atores) pertence à gestão da fonte de numeração, ao lado da régua.
+  const [pnibLote, setPnibLote] = useState("");
+  const [pnibQtd, setPnibQtd] = useState("");
+  const [pnibErro, setPnibErro] = useState("");
   const [distribuir, setDistribuir] = useState<(typeof numberingRanges)[number] | null>(null);
   const [distQty, setDistQty] = useState("");
   const [distErro, setDistErro] = useState("");
@@ -14225,6 +13999,87 @@ function NumberingPage({
     setInternaErro("");
   }
 
+  // CR-036 — declaração da solicitação ao PNIB: registra o lote PENDENTE (a criação NUNCA
+  // gera faixas — a integração é assíncrona; o retorno é que credita os números)
+  function solicitarPnib() {
+    const lote = pnibLote.trim();
+    const qtd = Number(pnibQtd);
+    if (!lote) {
+      setPnibErro("Informe o lote da compra.");
+      return;
+    }
+    if (!Number.isFinite(qtd) || qtd <= 0 || !Number.isInteger(qtd)) {
+      setPnibErro("Informe a quantidade de brincos (número inteiro maior que zero).");
+      return;
+    }
+    if (solicitacoesPnib.some((s) => s.lote.toLowerCase() === lote.toLowerCase())) {
+      setPnibErro("Já existe uma solicitação registrada com este lote.");
+      return;
+    }
+    const novoId = Math.max(0, ...solicitacoesPnib.map((s) => s.id)) + 1;
+    setSolicitacoesPnib((current) => [
+      {
+        id: novoId,
+        lote,
+        qty: qtd,
+        status: "PENDENTE",
+        dataSolicitacao: new Date().toLocaleDateString("pt-BR"),
+      },
+      ...current,
+    ]);
+    setDialog(null);
+    setPnibLote("");
+    setPnibQtd("");
+    notify(
+      `Solicitação ao PNIB registrada (lote ${lote}) — pendente de retorno; as faixas entram quando o PNIB atender.`,
+    );
+  }
+
+  // Simulação do RETORNO da integração (ação de demo na própria linha): aloca o intervalo na
+  // régua do padrão Internacional, credita a faixa como Disponível (origem PNIB — o PNIB
+  // fornece somente o padrão 076) e move a solicitação para ATENDIDA
+  function processarRetornoPnib(s: SolicitacaoPnib) {
+    if (s.status !== "PENDENTE") return;
+    const alocacao = alocarProximaFaixaDoTipo("INTERNACIONAL", s.qty, ranges);
+    if ("erro" in alocacao) {
+      notify(`Retorno do PNIB não processado — ${alocacao.erro}`);
+      return;
+    }
+    const hoje = new Date().toLocaleDateString("pt-BR");
+    setRanges((prev) => [
+      ...prev,
+      {
+        start: alocacao.inicio,
+        end: alocacao.fim,
+        qty: s.qty,
+        tipo: "INTERNACIONAL",
+        origem: "PNIB",
+        situacao: "Disponível",
+        destino: null,
+        dataCadastro: hoje,
+        fonteInterna: false,
+        criadoPor: `Autorização PNIB — retorno do lote ${s.lote}`,
+        modoGeracao: "Manual",
+      },
+    ]);
+    setSolicitacoesPnib((current) =>
+      current.map((x) =>
+        x.id === s.id
+          ? {
+              ...x,
+              status: "ATENDIDA",
+              dataAtendimento: hoje,
+              faixaInicio: alocacao.inicio,
+              faixaFim: alocacao.fim,
+            }
+          : x,
+      ),
+    );
+    notify(
+      `Retorno do PNIB processado (lote ${s.lote}) — ${s.qty.toLocaleString("pt-BR")} brincos Internacionais entraram no estoque central (${formatarNumeroBrinco("INTERNACIONAL", alocacao.inicio)} a ${formatarNumeroBrinco("INTERNACIONAL", alocacao.fim)}).`,
+    );
+  }
+
   // Ordenação estrita por data de criação desc, independente do tipo (SISBOV ×
   // Internacional não influencia): chave normalizada + desempate no mesmo dia pela
   // ordem de criação (a faixa gerada por último vem primeiro).
@@ -14276,6 +14131,9 @@ function NumberingPage({
             </svg>
             Automações
           </Link>
+          <button className="btn primary" onClick={() => setDialog("pnib")}>
+            <Icon name="request" /> Solicitar ao PNIB
+          </button>
           <button className="btn primary" onClick={() => { setDialog("interna"); }}>
             <Icon name="hash" /> Gerar faixa interna
           </button>
@@ -14497,9 +14355,155 @@ function NumberingPage({
         </div>
       )}
 
-      {/* Solicitações ao PNIB (CR-036) — movidas para a tab "Numeração" da tela de Pedidos
-          da SEAPI (07/12/2026): solicitação ao PNIB é demanda/atendimento, não gestão de régua */}
+      {/* Solicitações ao PNIB (CR-036) — integração assíncrona: a solicitação nasce PENDENTE
+          e a faixa só é creditada no retorno do PNIB (simulado pela ação de demo na linha).
+          07/12/2026 — de volta à Gestão por decisão do operador: integração com sistema
+          EXTERNO não é pedido entre atores — pertence à gestão da fonte de numeração. */}
+      <section className="panel" style={{ marginTop: 24 }}>
+        <div className="panel-head">
+          <div>
+            <h2>Solicitações ao PNIB</h2>
+            <p>Lotes solicitados à integração — a faixa só nasce quando o PNIB atende</p>
+          </div>
+          <Badge
+            tone={solicitacoesPnib.some((s) => s.status === "PENDENTE") ? "yellow" : "green"}
+          >
+            {solicitacoesPnib.filter((s) => s.status === "PENDENTE").length}{" "}
+            {solicitacoesPnib.filter((s) => s.status === "PENDENTE").length === 1
+              ? "pendente"
+              : "pendentes"}
+          </Badge>
+        </div>
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Lote</th>
+                <th>Quantidade</th>
+                <th>Situação</th>
+                <th>Solicitada em</th>
+                <th>Atendida em</th>
+                <th>Faixa criada</th>
+                <th className="th-actions">Ações</th>
+              </tr>
+            </thead>
+            <tbody>
+              {solicitacoesPnib.map((s) => (
+                <tr key={s.id}>
+                  <td className="range-cell">
+                    <strong>{s.lote}</strong>
+                    <span>Padrão Internacional (076)</span>
+                  </td>
+                  <td>{s.qty.toLocaleString("pt-BR")}</td>
+                  <td>
+                    {s.status === "PENDENTE" ? (
+                      <Badge tone="yellow">Pendente</Badge>
+                    ) : (
+                      <Badge tone="green">Atendida</Badge>
+                    )}
+                  </td>
+                  <td>{s.dataSolicitacao}</td>
+                  <td>{s.dataAtendimento ?? "—"}</td>
+                  <td className="range-cell">
+                    {s.faixaInicio && s.faixaFim ? (
+                      <>
+                        <strong>
+                          <TagNumeroBrinco tipo="INTERNACIONAL" valor={s.faixaInicio} />
+                        </strong>
+                        <span>
+                          até <TagNumeroBrinco tipo="INTERNACIONAL" valor={s.faixaFim} />
+                        </span>
+                      </>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td className="td-actions">
+                    <div className="action-cell">
+                      {s.status === "PENDENTE" && (
+                        <button className="text-btn" onClick={() => processarRetornoPnib(s)}>
+                          Processar retorno do PNIB
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {solicitacoesPnib.length === 0 && (
+                <tr>
+                  <td colSpan={7}>
+                    <div className="empty">
+                      <div>
+                        <Icon name="request" size={27} />
+                      </div>
+                      <strong>Nenhuma solicitação ao PNIB</strong>
+                      <span>Use "Solicitar ao PNIB" para registrar um lote de compra.</span>
+                    </div>
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <p className="aging-note">
+          Integração assíncrona: a solicitação fica pendente até o retorno do PNIB — nenhuma
+          faixa é criada no registro. Nesta demonstração o retorno é simulado pela ação da
+          linha; no sistema real ele chega pela integração.
+        </p>
+      </section>
 
+      {dialog === "pnib" && (
+        <ModalShell
+          title="Solicitar faixas ao PNIB"
+          subtitle="A solicitação nasce pendente — as faixas só entram no estoque central quando o PNIB retorna com a autorização."
+          onClose={() => {
+            setDialog(null);
+            setPnibErro("");
+          }}
+        >
+          <div className="modal-body form-grid">
+            <label>
+              <span>LOTE DA COMPRA *</span>
+              <input
+                value={pnibLote}
+                placeholder="Ex.: PNIB-2025-082"
+                onChange={(e) => {
+                  setPnibLote(e.target.value);
+                  setPnibErro("");
+                }}
+              />
+            </label>
+            <label>
+              <span>QUANTIDADE *</span>
+              <input
+                type="number"
+                min={1}
+                value={pnibQtd}
+                placeholder="Quantidade de brincos..."
+                onChange={(e) => {
+                  setPnibQtd(e.target.value);
+                  setPnibErro("");
+                }}
+              />
+            </label>
+            {pnibErro && <span className="field-error wide">{pnibErro}</span>}
+          </div>
+          <div className="modal-actions">
+            <button
+              className="btn secondary"
+              onClick={() => {
+                setDialog(null);
+                setPnibErro("");
+              }}
+            >
+              Cancelar
+            </button>
+            <button className="btn primary" onClick={solicitarPnib}>
+              Registrar solicitação
+            </button>
+          </div>
+        </ModalShell>
+      )}
       {dialog === "interna" && (
         <ModalShell
           title="Gerar faixa interna"
