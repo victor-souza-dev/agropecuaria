@@ -13938,6 +13938,10 @@ function NumberingPage({
   const [filterDataAte, setFilterDataAte] = useState("");
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [filtersExpanded, setFiltersExpanded] = useState(true);
+  // Abas da tela (07/12/2026): Faixas (régua — listagem, filtros, geração interna, distribuição)
+  // × Solicitações ao PNIB (integração externa CR-036). UI state — não persiste (padrão do projeto).
+  const [abaGestao, setAbaGestao] = useState<"faixas" | "pnib">("faixas");
+  const pendentesPnib = solicitacoesPnib.filter((s) => s.status === "PENDENTE").length;
 
   const activeFilterCount = [
     filterOrigem !== "Todas as origens",
@@ -14131,9 +14135,8 @@ function NumberingPage({
             </svg>
             Automações
           </Link>
-          <button className="btn primary" onClick={() => setDialog("pnib")}>
-            <Icon name="request" /> Solicitar ao PNIB
-          </button>
+          {abaGestao === "faixas" && (
+          <>
           <button className="btn primary" onClick={() => { setDialog("interna"); }}>
             <Icon name="hash" /> Gerar faixa interna
           </button>
@@ -14149,9 +14152,27 @@ function NumberingPage({
               </svg>
             </button>
           </div>
+          </>
+          )}
         </div>
       </section>
+      <div className="dash-tabs" style={{ marginBottom: 14 }}>
+        <button
+          className={`dash-tab ${abaGestao === "faixas" ? "active" : ""}`}
+          onClick={() => setAbaGestao("faixas")}
+        >
+          Faixas
+        </button>
+        <button
+          className={`dash-tab ${abaGestao === "pnib" ? "active" : ""}`}
+          onClick={() => setAbaGestao("pnib")}
+        >
+          Solicitações ao PNIB{pendentesPnib > 0 ? ` (${pendentesPnib})` : ""}
+        </button>
+      </div>
 
+      {abaGestao === "faixas" && (
+      <>
       <form className="filters-card" onSubmit={(e) => e.preventDefault()}>
         <div className="filters-header">
           <button type="button" className="filters-toggle" onClick={() => setFiltersExpanded((v) => !v)}>
@@ -14354,25 +14375,32 @@ function NumberingPage({
           ))}
         </div>
       )}
-
+      </>
+      )}
       {/* Solicitações ao PNIB (CR-036) — integração assíncrona: a solicitação nasce PENDENTE
           e a faixa só é creditada no retorno do PNIB (simulado pela ação de demo na linha).
-          07/12/2026 — de volta à Gestão por decisão do operador: integração com sistema
+          07/12/2026 — tab própria na Gestão por decisão do operador: integração com sistema
           EXTERNO não é pedido entre atores — pertence à gestão da fonte de numeração. */}
-      <section className="panel" style={{ marginTop: 24 }}>
+      {abaGestao === "pnib" && (
+      <section className="panel">
         <div className="panel-head">
           <div>
             <h2>Solicitações ao PNIB</h2>
             <p>Lotes solicitados à integração — a faixa só nasce quando o PNIB atende</p>
           </div>
-          <Badge
-            tone={solicitacoesPnib.some((s) => s.status === "PENDENTE") ? "yellow" : "green"}
-          >
-            {solicitacoesPnib.filter((s) => s.status === "PENDENTE").length}{" "}
-            {solicitacoesPnib.filter((s) => s.status === "PENDENTE").length === 1
-              ? "pendente"
-              : "pendentes"}
-          </Badge>
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <button className="btn primary" onClick={() => setDialog("pnib")}>
+              <Icon name="request" /> Solicitar ao PNIB
+            </button>
+            <Badge
+              tone={solicitacoesPnib.some((s) => s.status === "PENDENTE") ? "yellow" : "green"}
+            >
+              {pendentesPnib}{" "}
+              {pendentesPnib === 1
+                ? "pendente"
+                : "pendentes"}
+            </Badge>
+          </div>
         </div>
         <div className="table-wrap">
           <table className="data-table">
@@ -14451,7 +14479,7 @@ function NumberingPage({
           linha; no sistema real ele chega pela integração.
         </p>
       </section>
-
+      )}
       {dialog === "pnib" && (
         <ModalShell
           title="Solicitar faixas ao PNIB"
