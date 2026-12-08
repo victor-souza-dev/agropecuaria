@@ -34,6 +34,7 @@ type Page =
   | "habilitacao"
   | "fabricas"
   | "meus-atendentes"
+  | "meus-atendentes-novo"
   | "pedidos"
   | "pedidos-sda"
   | "pedidos-sda-novo"
@@ -1034,6 +1035,10 @@ const pageMeta: Record<Page, [string, string]> = {
     "Meus atendentes",
     "Habilite os atendentes da sua loja por CPF — cada atendente opera em nome da PJ.",
   ],
+  "meus-atendentes-novo": [
+    "Alocar atendente",
+    "Busque a pessoa física na base do portal por CPF ou nome e confirme o vínculo — o atendente opera em nome da PJ logada.",
+  ],
   "pedidos-sda": [
     "Pedidos",
     "Pedidos de brincos ao estoque central e à fabricação — registre, atenda do estoque ou encaminhe à fabricação.",
@@ -1983,6 +1988,14 @@ export default function Prototype() {
   // com herói próprio, no padrão das fichas da Habilitação (a casca não repete o título).
   const isFabricaSubPage =
     page === "fabricas" && pathSegments.length === 3 && pathSegments[2] !== undefined;
+  // Página dedicada de alocação de atendentes (/meus-atendentes/novo) — herói próprio (a
+  // casca não repete o título) e excluída da canonização de URL (mesmo tratamento de
+  // isPedidoSdaFormPage). Guarda de papel natural: "meus-atendentes" só está no menu da
+  // loja — outro papel na URL resolve page para o fallback e o redirect canônico age.
+  const isMeusAtendentesNovoPage =
+    page === "meus-atendentes" &&
+    pathSegments.length === 3 &&
+    pathSegments[2] === "novo";
   const isEstoqueTitularPage =
     page === "estoque" &&
     pathSegments.length === 3 &&
@@ -2309,7 +2322,8 @@ export default function Prototype() {
       !isHistoricoDetailPage &&
       !isHistoricoAuditoriaPage &&
       !isEstocadorDetalhePage &&
-      !isFabricaSubPage
+      !isFabricaSubPage &&
+      !isMeusAtendentesNovoPage
     ) {
       navigate(canonicalPath, { replace: true });
     }
@@ -2321,6 +2335,7 @@ export default function Prototype() {
     isFaixaAuditoriaPage,
     isHistoricoDetailPage,
     isHistoricoAuditoriaPage,
+    isMeusAtendentesNovoPage,
     isMovementItemsPage,
     isPedidoSdaDetailPage,
     isRequestDetailPage,
@@ -2456,7 +2471,8 @@ export default function Prototype() {
           !isPedidoSdaDetailPage &&
           !isEstocadorDetalhePage &&
           !isHabilitacaoNovoPage &&
-          !isFabricaSubPage && (
+          !isFabricaSubPage &&
+          !isMeusAtendentesNovoPage && (
           <div className="page-heading">
             <div>
               <div className="breadcrumb">
@@ -2896,6 +2912,8 @@ export function ModulePage({ page }: { page: Page }) {
     }
     case "meus-atendentes":
       return <MeusAtendentesPage />;
+    case "meus-atendentes-novo":
+      return <AlocarAtendentesPage />;
     case "pedidos-sda":
       return (
         <PedidosSdaPage
@@ -8517,13 +8535,16 @@ function InfoTip({ texto }: { texto: string }) {
 // Painel de atendentes da PJ — COMPARTILHADO por três consumidores: a ficha da Habilitação
 // (SEAPI gerencia em nome da PJ), a ficha da fábrica (Cadastro de Fábricas) e a tela
 // "Meus atendentes" da loja logada (ela mesma gerencia — RN-001). Cards com badge de
-// situação + desativação lógica com chips de confirmação; o vínculo fica por conta do
-// chamador (página dedicada na Habilitação/fábrica; busca inline na loja).
+// situação + desativação lógica com chips de confirmação + reativação DIRETA na própria
+// linha (ação segura — sem diálogo; o desativar é que confirma). O vínculo fica por conta
+// do chamador (página dedicada na Habilitação/fábrica; página dedicada /meus-atendentes/novo
+// na loja).
 function PainelAtendentes({
   lista,
   desativando,
   setDesativando,
   onDesativar,
+  onReativar,
   onHabilitar,
   idAncora = "painel-atendentes",
   textoVazio = "Nenhum atendente habilitado — habilite o primeiro vínculo por CPF.",
@@ -8532,6 +8553,7 @@ function PainelAtendentes({
   desativando: string | null;
   setDesativando: (cpf: string | null) => void;
   onDesativar: (cpf: string) => void;
+  onReativar: (cpf: string) => void;
   onHabilitar: () => void;
   idAncora?: string;
   textoVazio?: string;
@@ -8547,7 +8569,7 @@ function PainelAtendentes({
           <div className="stat-icon green">
             <Icon name="users" size={18} />
           </div>
-          <button className="btn secondary" onClick={onHabilitar}>
+          <button className="btn success" onClick={onHabilitar}>
             <Icon name="plus" /> Habilitar atendente
           </button>
         </div>
@@ -8581,7 +8603,11 @@ function PainelAtendentes({
                     Desativar
                   </button>
                 )
-              ) : null}
+              ) : (
+                <button className="text-btn success-link" onClick={() => onReativar(a.cpf)}>
+                  Reativar
+                </button>
+              )}
               <Badge tone={a.situacao === "ATIVO" ? "green" : "neutral"}>
                 {a.situacao === "ATIVO" ? "Ativo" : "Desativado"}
               </Badge>
@@ -8590,8 +8616,8 @@ function PainelAtendentes({
         </div>
       )}
       <p className="modal-copy" style={{ padding: "0 20px 18px" }}>
-        A desativação é lógica — a pessoa permanece no cadastro; para vincular, use
-        Habilitar atendente.
+        A desativação é lógica — a pessoa permanece no cadastro; para voltar a operar, use
+        Reativar na própria linha; para vincular, use Habilitar atendente.
       </p>
     </section>
   );
@@ -8599,16 +8625,16 @@ function PainelAtendentes({
 
 // Tela "Meus atendentes" da LOJA logada — a PJ gerencia os PRÓPRIOS atendentes por CPF
 // (RN-001 — o titular é fixo pelo login: sem seleção de PJ e sem painel de terceiros).
-// Mesma superfície da Habilitação: painel compartilhado + busca de PF na base legado
-// inline (BaseBuscaAtendente) com as mesmas validações (CPF obrigatório/na base — ERR-001;
-// CPF já vinculado a ESTA PJ — ERR-021; exclusão lógica com confirmação). A loja é sempre
+// Mesma superfície da Habilitação: painel compartilhado (desativar com confirmação e
+// reativar direto na linha) + alocação de novos vínculos em PÁGINA dedicada
+// (/meus-atendentes/novo — o botão "Habilitar atendente" navega para lá). A loja é sempre
 // PJ — o painel é direto, sem o oculto-para-PF da SEAPI.
 function MeusAtendentesPage() {
   const context = useOutletContext<PrototypeContext>();
   const { role, notify, atendentes, setAtendentes } = context;
+  const navigate = useNavigate();
   const atorLogado = atorPorRole[role];
   const lista = atendentes[atorLogado] ?? [];
-  const [vinculando, setVinculando] = useState(false);
   const [desativando, setDesativando] = useState<string | null>(null);
   function desativarAtendente(cpf: string) {
     setAtendentes((prev) => ({
@@ -8621,6 +8647,56 @@ function MeusAtendentesPage() {
     notify(`Atendente desativado — exclusão lógica; ${nome} permanece no cadastro.`);
     setDesativando(null);
   }
+  function reativarAtendente(cpf: string) {
+    setAtendentes((prev) => ({
+      ...prev,
+      [atorLogado]: (prev[atorLogado] ?? []).map((a) =>
+        a.cpf === cpf ? { ...a, situacao: "ATIVO" } : a,
+      ),
+    }));
+    notify(`Atendente reativado — volta a operar em nome de ${atorLogado}`);
+  }
+  return (
+    <div className="page-container">
+      <section className="header">
+        <h3>Meus atendentes</h3>
+        <div className="header-actions">
+          <button
+            className="btn success"
+            onClick={() => navigate(`/${role}/meus-atendentes/novo`)}
+          >
+            <Icon name="plus" /> Habilitar atendente
+          </button>
+        </div>
+      </section>
+      <PainelAtendentes
+        lista={lista}
+        desativando={desativando}
+        setDesativando={setDesativando}
+        onDesativar={desativarAtendente}
+        onReativar={reativarAtendente}
+        onHabilitar={() => navigate(`/${role}/meus-atendentes/novo`)}
+        textoVazio="Nenhum atendente habilitado — use o botão acima."
+      />
+    </div>
+  );
+}
+
+// Página dedicada de alocação de atendentes da PJ logada (/meus-atendentes/novo) — o
+// "Habilitar atendente" da listagem navega para cá; o fluxo de busca (BaseBuscaAtendente)
+// saiu do inline da MeusAtendentesPage. Trata os DOIS desfechos da busca: PF nova →
+// vínculo novo; CPF já cadastrado NESTA PJ e desativado → reativação aqui mesmo. Cancelar
+// e back-link voltam para a listagem. Guarda de papel: "meus-atendentes" só está no menu
+// da loja — outro papel na URL cai no fallback da casca e o redirect canônico age.
+export function AlocarAtendentesPage() {
+  const context = useOutletContext<PrototypeContext>();
+  const { role, notify, atendentes, setAtendentes } = context;
+  const navigate = useNavigate();
+  const atorLogado = atorPorRole[role];
+  const lista = atendentes[atorLogado] ?? [];
+  function voltar() {
+    navigate(`/${role}/meus-atendentes`);
+  }
   function vincular(
     escolhido: { cpf: string; nome: string; usuario: string },
     reativando: boolean,
@@ -8632,7 +8708,7 @@ function MeusAtendentesPage() {
           a.cpf === escolhido.cpf ? { ...a, situacao: "ATIVO" } : a,
         ),
       }));
-      notify(`Atendente reativado — opera em nome da ${atorLogado}`);
+      notify(`Atendente reativado — volta a operar em nome de ${atorLogado}`);
     } else {
       setAtendentes((prev) => ({
         ...prev,
@@ -8648,36 +8724,34 @@ function MeusAtendentesPage() {
       }));
       notify(`Atendente habilitado — opera em nome da ${atorLogado}`);
     }
-    setVinculando(false);
+    voltar();
   }
   return (
     <div className="page-container">
-      <section className="header">
-        <h3>Meus atendentes</h3>
-        <div className="header-actions">
-          {!vinculando && (
-            <button className="btn primary" onClick={() => setVinculando(true)}>
-              <Icon name="plus" /> Habilitar atendente
-            </button>
-          )}
+      <div className="tag-detail-actions tag-detail-hero">
+        <Link
+          className="tag-back-link"
+          to={`/${role}/meus-atendentes`}
+          aria-label="Voltar para Meus atendentes"
+        >
+          ←
+        </Link>
+        <div className="tag-detail-hero-copy">
+          <div>
+            <h1>Alocar atendente</h1>
+          </div>
+          <p>Vínculo por CPF — o atendente opera em nome da PJ logada</p>
         </div>
-      </section>
-      <PainelAtendentes
-        lista={lista}
-        desativando={desativando}
-        setDesativando={setDesativando}
-        onDesativar={desativarAtendente}
-        onHabilitar={() => setVinculando(true)}
-        textoVazio="Nenhum atendente habilitado — use o botão acima."
+        <div className="header-actions" style={{ marginLeft: "auto" }}>
+          <strong style={{ fontSize: 13, color: "#2f4259" }}>{atorLogado}</strong>
+        </div>
+      </div>
+      <BaseBuscaAtendente
+        existentes={lista}
+        notify={notify}
+        onVincular={vincular}
+        onCancelar={voltar}
       />
-      {vinculando && (
-        <BaseBuscaAtendente
-          existentes={lista}
-          notify={notify}
-          onVincular={vincular}
-          onCancelar={() => setVinculando(false)}
-        />
-      )}
     </div>
   );
 }
@@ -8753,6 +8827,18 @@ export function EstocadorDetalhePage() {
     registraEventoEstocador(est.name, "Atendente desativado", `${nome} — exclusão lógica`);
     notify("Atendente desativado — exclusão lógica; a pessoa permanece no cadastro.");
     setDesativando(null);
+  }
+  function reativarAtendente(cpf: string) {
+    if (!est) return;
+    setAtendentes((prev) => ({
+      ...prev,
+      [est.name]: (prev[est.name] ?? []).map((a) =>
+        a.cpf === cpf ? { ...a, situacao: "ATIVO" } : a,
+      ),
+    }));
+    const nome = (atendentes[est.name] ?? []).find((a) => a.cpf === cpf)?.nome ?? "";
+    registraEventoEstocador(est.name, "Atendente reativado", `${nome} — reativação na própria linha`);
+    notify(`Atendente reativado — volta a operar em nome de ${est.name}`);
   }
   return (
     <>
@@ -8852,6 +8938,7 @@ export function EstocadorDetalhePage() {
             desativando={desativando}
             setDesativando={setDesativando}
             onDesativar={desativarAtendente}
+            onReativar={reativarAtendente}
             onHabilitar={() =>
               navigate(
                 `/${role}/habilitacao/novo?modo=ATENDENTE&estocador=${encodeURIComponent(est.name)}`,
@@ -12396,6 +12483,16 @@ function FabricaDetalhePage() {
     notify(`Atendente desativado — exclusão lógica; ${nomeAtendente} permanece no cadastro.`);
     setDesativando(null);
   }
+  function reativarAtendente(cpf: string) {
+    if (!fab) return;
+    setAtendentesFabrica((prev) => ({
+      ...prev,
+      [fab.razaoSocial]: (prev[fab.razaoSocial] ?? []).map((a) =>
+        a.cpf === cpf ? { ...a, situacao: "ATIVO" } : a,
+      ),
+    }));
+    notify(`Atendente reativado — volta a operar em nome de ${fab.razaoSocial}`);
+  }
   return (
     <>
       <div className="tag-detail-actions tag-detail-hero">
@@ -12464,6 +12561,7 @@ function FabricaDetalhePage() {
           desativando={desativando}
           setDesativando={setDesativando}
           onDesativar={desativarAtendente}
+          onReativar={reativarAtendente}
           onHabilitar={() =>
             navigate(
               `/${role}/fabricas/vinculo?fabrica=${encodeURIComponent(fab.razaoSocial)}`,
