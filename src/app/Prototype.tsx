@@ -16828,13 +16828,6 @@ function PedidosSdaPage({
       </div>
       {abaPedidos === "brincos" && (
       <>
-      <div className="dash-note">
-        Pedidos de brincos ao estoque central e à fabricação — a lente de DEMANDA: registre
-        pedidos de atores, atenda do estoque central ou encaminhe à fabricação com faixa
-        dedicada. A tab <strong>Numeração</strong> concentra os pedidos de numeração da fábrica
-        e do PNIB (a concessão é o atendimento); <strong>Recebimentos</strong> indexa os envios
-        a caminho da custódia da SEAPI.
-      </div>
       <form className="filters-card" onSubmit={(e) => e.preventDefault()}>
           <div className="filters-header">
             <button type="button" className="filters-toggle" onClick={() => setFiltersExpanded((v) => !v)}>
@@ -16963,10 +16956,7 @@ function PedidosSdaPage({
           </table>
       </div>
       <div className="panel-foot">
-        <span>
-          Exibindo {rows.length} de {pedidos.length} pedidos — a lente de demanda: atender do
-          estoque central, encaminhar à fabricação ou recusar na casa da demanda.
-        </span>
+        <span>Exibindo {rows.length} de {pedidos.length} pedidos.</span>
       </div>
 
       {recusing && (
