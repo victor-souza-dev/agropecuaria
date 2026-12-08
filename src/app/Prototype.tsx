@@ -2984,6 +2984,8 @@ export function ModulePage({ page }: { page: Page }) {
           role={context.role}
           requests={context.requests}
           onCreate={context.createRequest}
+          envios={context.enviosTransito}
+          boxes={context.conferenciaRecebimento}
         />
       );
   }
@@ -19543,11 +19545,17 @@ function PedidosSolicitantePage({
   role,
   requests,
   onCreate,
+  envios,
+  boxes,
 }: {
   role: Role;
   requests: RequestRecord[];
   onCreate: (quantity: number, factory: string, tipoBrinco?: string) => void;
+  envios: EnvioTransito[];
+  boxes: CaixaConferencia[];
 }) {
+  const [abaPedidos, setAbaPedidos] = useState<"pedidos" | "recebimentos">("pedidos");
+  const podeReceber = temRecebimentoPapel(role);
   const [qty, setQty] = useState(240);
   const [novoTipo, setNovoTipo] = useState<string>("INTERNACIONAL");
   const [destination, setDestination] = useState("Identifica Brasil S.A. — Porto Alegre/RS");
@@ -19568,6 +19576,23 @@ function PedidosSolicitantePage({
           </button>
         </div>
       </section>
+      {podeReceber && (
+        <div className="dash-tabs" style={{ marginBottom: 14 }}>
+          <button
+            className={`dash-tab ${abaPedidos === "pedidos" ? "active" : ""}`}
+            onClick={() => setAbaPedidos("pedidos")}
+          >
+            Meus pedidos
+          </button>
+          <button
+            className={`dash-tab ${abaPedidos === "recebimentos" ? "active" : ""}`}
+            onClick={() => setAbaPedidos("recebimentos")}
+          >
+            Recebimentos
+          </button>
+        </div>
+      )}
+      {abaPedidos === "pedidos" && (
       <section className="panel">
         <div className="panel-head">
           <div>
@@ -19615,6 +19640,10 @@ function PedidosSolicitantePage({
           ))}
         </div>
       </section>
+      )}
+      {podeReceber && abaPedidos === "recebimentos" && (
+        <SecaoRecebimentosLeitura role={role} envios={envios} boxes={boxes} />
+      )}
 
       {novaAberta && (
         <ModalShell
