@@ -7806,6 +7806,81 @@ button.filter-select .chev {
   }
 }
 
+/* ===== Enviar brincos — passo 2 destino em dois níveis + passo 3 seleção por unidade
+   (rodada 08/12: Transferência com tipo de perfil → destinatário pesquisável e visões
+   Por faixa × Por unidade — toggle no design canônico do Recebimento) ===== */
+.destino-duo {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  align-items: start;
+}
+@media (max-width: 768px) {
+  .destino-duo {
+    grid-template-columns: 1fr;
+  }
+}
+/* Lista pesquisável da custódia do remetente (modo unidade sem leitor) */
+.envio-unit-list {
+  border: 1px solid #dfe7e0;
+  border-radius: 10px;
+  background: #fff;
+  max-height: 280px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+.envio-unit-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid #eef2ee;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 11px;
+  color: #35423a;
+}
+.envio-unit-item:last-child {
+  border-bottom: 0;
+}
+.envio-unit-item:hover {
+  background: #f4faf5;
+}
+.envio-unit-item.selecionado {
+  background: #e3f2e6;
+}
+/* Marcador de seleção (check em caixa — sem input aninhado em button) */
+.envio-unit-check {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border: 1.5px solid #b9c9bb;
+  border-radius: 4px;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  line-height: 1;
+  color: transparent;
+  background: #fff;
+}
+.envio-unit-item.selecionado .envio-unit-check {
+  background: #2e7f37;
+  border-color: #2e7f37;
+  color: #fff;
+}
+.envio-unit-item .tag-number {
+  font-size: 12px;
+}
+.envio-unit-item small {
+  color: #84909e;
+  margin-left: auto;
+  text-align: right;
+}
+
 /* ================================================================
    Recebimento — abas (fluxo de leitura × pedidos pendentes) e
    progresso por pedido durante a conferência: faixa % com amarelo

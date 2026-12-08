@@ -5,9 +5,11 @@ import { Link, Outlet, useLocation, useNavigate, useOutletContext, useParams, us
 // TIPOS_ATOR + consultas da matriz). Os nomes importados são os MESMOS que viviam aqui —
 // os call sites existentes não mudam; nada de lista paralela.
 import {
+  ATOR_CATALOGO,
   TIPOS_ATOR,
   avaliarCoerenciaMatriz,
   atorPorRole,
+  candidatosDestinoDetalhado,
   consultaVendaDaLoja,
   labelPerfil,
   leitorExigidoNaOrigem,
@@ -17,6 +19,7 @@ import {
   podeEnviarPapel,
   temRecebimentoPapel,
   tiposDeAtorPara,
+  type AtorCatalogo,
   type PerfilCatalogo,
   type PerfilRegras,
   type RegraFluxo,
@@ -4948,7 +4951,7 @@ const enviarIcone: Record<string, string> = {
 // tiposVisiveis o exclui sempre — identificação é ato de rastreabilidade do monolito).
 const enviarDescricaoCurta: Record<string, string> = {
   Venda: "Venda ao produtor — o comprador assume a custódia no ato, com leitura individual.",
-  "Transferência": "Muda a custódia entre dois estocadores, sem venda — leitura dos dois lados.",
+  "Transferência": "Muda a custódia entre dois estocadores, sem venda — a exigência de leitura na declaração segue a regra do seu perfil na matriz.",
   "Devolução": "O brinco volta ao estoque de origem enquanto não foi aplicado a um animal.",
   Perda: "Brinco perdido, extraviado ou inutilizado — sai de circulação com justificativa.",
 };
@@ -4963,8 +4966,8 @@ function rotuloPasso2(movimento: string): string {
 
 const passo2Cabecalho: Record<string, [string, string]> = {
   "Transferência": [
-    "Escolha o destinatário do envio",
-    "Os candidatos são a interseção entre o seu escopo de envio e o destino de cada perfil na matriz.",
+    "Escolha o tipo e o destinatário do envio",
+    "O tipo vem da interseção dos escopos na matriz; o destinatário é um titular habilitado daquele tipo.",
   ],
   "Devolução": [
     "Escolha o lançamento a devolver",
@@ -5013,14 +5016,56 @@ function EnviarBrincosPage({
   // Estado do fluxo em steps — 1 Tipo de lançamento → 2 Destino/condição → 3 Leitura & confirmação
   const [passo, setPasso] = useState(1);
   const [tipo, setTipo] = useState<string | null>(null);
+  // Destino em DOIS níveis (Transferência — rodada 08/12): destinoTipo guarda o CODE do
+  // perfil escolhido (candidatosDestinoDetalhado) e destino segue guardando o NOME do
+  // ator destinatário escolhido na busca do catálogo único (ATOR_CATALOGO).
+  const [destinoTipo, setDestinoTipo] = useState("");
+  const [buscaDestino, setBuscaDestino] = useState("");
   const [destino, setDestino] = useState("");
   const [lancamentoId, setLancamentoId] = useState<number | null>(null);
   const [motivo, setMotivo] = useState("");
   const [inicio, setInicio] = useState("");
   const [fim, setFim] = useState("");
   const [erro, setErro] = useState("");
+  // Passo 3 com DUAS visões (Transferência — 08/12; mesmo design canônico do Recebimento):
+  // "faixa" = visão histórica (2 códigos) · "unidade" = seleção brinco a brinco (manual
+  // pela custódia do remetente SEM exigência de leitor; via leitura HID COM exigência).
+  // Mistura de unidades acumuladas ao trocar de visão NÃO é exigida aqui (seleção do que
+  // enviar, não conferência) — a troca descarta a seleção em curso (honesto e simples).
+  const [modoSelecao, setModoSelecao] = useState<"faixa" | "unidade">("faixa");
+  const [buscaUnidade, setBuscaUnidade] = useState("");
+  const [unidadesSelecionadas, setUnidadesSelecionadas] = useState<string[]>([]);
+  const [unitCode, setUnitCode] = useState("");
+  const refUnit = useRef<HTMLInputElement | null>(null);
 
   const leitorExigido = !!tipo && papel.exigeLeitor(tipo, "origem");
+  const modoUnidade = tipo === "Transferência" && modoSelecao === "unidade";
+
+  // Custódia do remetente — números individuais disponíveis na posse do logado, derivados
+  // de faixaPieces como o EstoqueTitularPage faz (peças do titular → flatMap; peças com
+  // note "aplicados" = Usado ficam FORA do envio). O casamento de titular é pela PRIMEIRA
+  // PALAVRA do nome (padrão vigente de contagemEstoqueAtor): o seed de faixaPieces usa a
+  // forma curta "Antônio C. Silveira" e o catálogo "Antônio Carlos Silveira" — primeira
+  // palavra igual = mesmo titular (nível demo).
+  const custodiaDoRemetente: { code: string; faixa: string }[] = (() => {
+    const primeiraPalavra = ator.split(" ")[0];
+    const pecas: { code: string; faixa: string }[] = [];
+    for (const pieces of Object.values(faixaPieces)) {
+      for (const p of pieces) {
+        if (p.titular.split(" ")[0] !== primeiraPalavra) continue;
+        if (p.note.includes("aplicados")) continue;
+        for (let i = 0; i < p.qty; i++) {
+          // Number() derruba o zero à esquerda dos 076 — padStart recupera com o COMPRIMENTO
+          // original do seed (15 p/ Internacional, 14 p/ SISBOV), sem inventar dígito.
+          pecas.push({
+            code: String(Number(p.s1) + i).padStart(p.s1.length, "0"),
+            faixa: `${formatarCodigoRecebimento(p.s1)} a ${formatarCodigoRecebimento(p.s2)}`,
+          });
+        }
+      }
+    }
+    return pecas;
+  })();
 
   // Devolução: escolher o lançamento RECEBIDO a devolver — só o que entrou para a custódia
   // do logado com brincos ainda não aplicados (RN-005); o modelo do modal existente (§11).
@@ -5036,10 +5081,91 @@ function EnviarBrincosPage({
       : [];
   const lancamentoEscolhido = recebidos.find((m) => m.id === lancamentoId) ?? null;
 
-  const candidatos = tipo === "Transferência" ? papel.candidatosDestino(tipo) : [];
+  // Candidatos do destino em dois níveis (variante detalhada — code+label, dominio.ts):
+  // a interseção RN-033 de sempre, agora casando o tipo escolhido com o catálogo de atores.
+  const candidatos =
+    tipo === "Transferência" ? candidatosDestinoDetalhado(perfil, tipo, regras) : [];
+  // Atores do catálogo único do tipo de perfil escolhido — SEM o próprio ator logado
+  // (não se envia para si; casamento tolerante pelo nome, mesmo modelo dos lançamentos).
+  const atoresDestino = ATOR_CATALOGO.filter(
+    (a) => a.tipos.includes(destinoTipo) && !mesmoTitular(a.nome, ator),
+  );
+  const resultadosDestino = atoresDestino.filter((a) =>
+    `${a.nome} ${a.doc}`.toLowerCase().includes(buscaDestino.trim().toLowerCase()),
+  );
+  const destinoAtor = atoresDestino.find((a) => a.nome === destino) ?? null;
   const faixaQtd =
     inicio && fim && Number(fim) > Number(inicio) ? Number(fim) - Number(inicio) + 1 : 0;
   const leituraRecebida = !!inicio && !!fim;
+
+  // ===== Modo POR UNIDADE do envio (Transferência — 08/12) =====
+  // SEM exigência de leitor → seleção MANUAL na lista da custódia do remetente
+  // (buscaUnidade filtra por código; cap de render evita lista gigante — honesto com a
+  // contagem). COM exigência → seleção VIA LEITURA (mesmo modelo HID do Recebimento:
+  // um código por leitura, Enter confirma, campo limpa e o foco fica pronto).
+  const unidadesBuscadas = custodiaDoRemetente.filter((p) =>
+    p.code.includes(buscaUnidade.replace(/\D/g, "")),
+  );
+  const LIMITE_LISTA_UNIDADES = 50;
+  function validarUnidadeEnvio(code: string): string[] {
+    const erros: string[] = [];
+    if (code.length < 3 || !/^(105|076)/.test(code)) {
+      erros.push("Leia códigos iniciados por 105 (Nacional · SISBOV) ou 076 (Internacional).");
+      return erros;
+    }
+    const esperado = DIGITOS_POR_PREFIXO[code.slice(0, 3)];
+    if (!esperado || code.length !== esperado) {
+      erros.push(
+        "Código incompleto — o padrão Internacional (076) tem 15 dígitos e o SISBOV (105) tem 14.",
+      );
+      return erros;
+    }
+    if (unidadesSelecionadas.includes(code)) {
+      erros.push("Brinco já selecionado — cada unidade entra uma única vez no envio.");
+      return erros;
+    }
+    if (!custodiaDoRemetente.some((p) => p.code === code)) {
+      erros.push("Brinco não está na sua custódia — só pode enviar quem está sob a sua posse.");
+      return erros;
+    }
+    return erros;
+  }
+  function adicionarUnidade(valor = unitCode) {
+    const code = valor.replace(/\D/g, "");
+    const erros = validarUnidadeEnvio(code);
+    if (erros.length > 0) {
+      setErro(erros[0]);
+      // Retry de entrada, mesmo padrão do Recebimento: a leitura rejeitada NÃO fica presa
+      // no campo — limpa e o foco fica pronto para o leitor repetir.
+      setUnitCode("");
+      refUnit.current?.focus();
+      return;
+    }
+    setUnidadesSelecionadas((corrente) => [...corrente, code]);
+    setUnitCode("");
+    setErro("");
+    refUnit.current?.focus();
+  }
+  // "Simular leitura" do modo unidade: o próximo brinco AINDA NÃO SELECIONADO da custódia
+  // do remetente (mesmo espírito do simularUnidade do Recebimento).
+  function simularUnidadeEnvio() {
+    const proximo = custodiaDoRemetente.find((p) => !unidadesSelecionadas.includes(p.code));
+    if (!proximo) {
+      setErro("Todos os brincos disponíveis na sua custódia já foram selecionados.");
+      return;
+    }
+    adicionarUnidade(proximo.code);
+  }
+  // Seleção manual na lista (clique alterna; código vem da própria custódia — sem erro)
+  function alternarUnidade(code: string) {
+    setErro("");
+    setUnidadesSelecionadas((corrente) =>
+      corrente.includes(code) ? corrente.filter((c) => c !== code) : [...corrente, code],
+    );
+  }
+  function removerUnidade(code: string) {
+    setUnidadesSelecionadas((corrente) => corrente.filter((c) => c !== code));
+  }
 
   function validarFaixa(iV: string, fV: string): string[] {
     const erros: string[] = [];
@@ -5096,6 +5222,12 @@ function EnviarBrincosPage({
     if (tipo === m) return;
     setTipo(m);
     setDestino("");
+    setDestinoTipo("");
+    setBuscaDestino("");
+    setModoSelecao("faixa");
+    setBuscaUnidade("");
+    setUnidadesSelecionadas([]);
+    setUnitCode("");
     setLancamentoId(null);
     setMotivo("");
     setInicio("");
@@ -5108,6 +5240,12 @@ function EnviarBrincosPage({
     setPasso(1);
     setTipo(null);
     setDestino("");
+    setDestinoTipo("");
+    setBuscaDestino("");
+    setModoSelecao("faixa");
+    setBuscaUnidade("");
+    setUnidadesSelecionadas([]);
+    setUnitCode("");
     setLancamentoId(null);
     setMotivo("");
     setInicio("");
@@ -5115,8 +5253,23 @@ function EnviarBrincosPage({
     setErro("");
   }
 
-  // Continuar: tipo escolhido no passo 1; destino/lançamento/justificativa válida no 2.
-  // Concluir: leitura concluída e válida no 3 (na Devolução, a faixa confere com o lançamento).
+  // Troca de visão do passo 3 (Transferência): a seleção em curso é DESCARTADA (aqui é
+  // seleção do que enviar, não conferência — mistura de unidades acumuladas não é exigida;
+  // honesto e simples, espelho do trocarModo do Recebimento).
+  function trocarModoSelecao(modo: "faixa" | "unidade") {
+    setModoSelecao(modo);
+    setErro("");
+    setInicio("");
+    setFim("");
+    setUnitCode("");
+    setUnidadesSelecionadas([]);
+    setBuscaUnidade("");
+  }
+
+  // Continuar: tipo escolhido no passo 1; tipo de perfil + destinatário escolhidos no 2
+  // (Transferência), lançamento escolhido (Devolução) ou justificativa preenchida (Perda).
+  // Concluir: seleção válida e sem erro no 3 — por faixa, leitura concluída (na Devolução,
+  // a faixa confere com o lançamento); por unidade, ao menos uma unidade selecionada.
   const podeAvancar =
     passo === 1
       ? !!tipo
@@ -5125,7 +5278,10 @@ function EnviarBrincosPage({
         : tipo === "Devolução"
           ? !!lancamentoEscolhido
           : !!motivo.trim();
-  const podeConcluir = leituraRecebida && !erro;
+  const podeConcluir =
+    modoUnidade
+      ? unidadesSelecionadas.length > 0 && !erro
+      : leituraRecebida && !erro;
   const fluxoEmProgresso =
     tipo !== null ||
     passo > 1 ||
@@ -5133,6 +5289,9 @@ function EnviarBrincosPage({
     fim !== "" ||
     motivo !== "" ||
     destino !== "" ||
+    destinoTipo !== "" ||
+    unidadesSelecionadas.length > 0 ||
+    unitCode !== "" ||
     lancamentoId !== null;
 
   // Steps visíveis (espírito do visibleSteps do MFE): só o passo 1 até o tipo ser escolhido
@@ -5146,8 +5305,11 @@ function EnviarBrincosPage({
         ];
 
   function declarar() {
-    const qtd = faixaQtd;
+    // Quantidade correta por modo: faixa = intervalo lido; unidade = unidades selecionadas
+    const qtd = modoUnidade ? unidadesSelecionadas.length : faixaQtd;
     if (tipo === "Transferência") {
+      // A mensagem usa o NOME DO ATOR de destino (destino = titular do catálogo, não o
+      // rótulo do perfil) — a custódia muda entre titulares concretos.
       notify(`${qtd} brincos transferidos para ${destino} — lançamento registrado na cadeia de custódia.`);
     } else if (tipo === "Devolução") {
       notify(`Devolução registrada — ${qtd} brincos retornam ao estoque de origem, vinculados ao lançamento #${lancamentoEscolhido?.id}.`);
@@ -5311,21 +5473,112 @@ function EnviarBrincosPage({
                 <div className="passo-form">
                   {tipo === "Transferência" && (
                     <>
-                      <label className="scan-input compact">
-                        <span>DESTINATÁRIO — INTERSEÇÃO DOS ESCOPOS</span>
-                        <select value={destino} onChange={(e) => setDestino(e.target.value)}>
-                          <option value="">Selecione o titular de destino...</option>
-                          {candidatos.map((c) => (
-                            <option key={c} value={c}>
-                              {c}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                      {/* Destino em DOIS NÍVEIS (rodada 08/12): tipo de perfil (interseção
+                          RN-033, variante code+label) → destinatário pesquisável do catálogo
+                          único de atores. Grid 2 colunas; empilha em tela estreita. */}
+                      <div className="destino-duo">
+                        <label className="scan-input compact">
+                          <span>TIPO DE PERFIL — INTERSEÇÃO DOS ESCOPOS</span>
+                          <select
+                            value={destinoTipo}
+                            onChange={(e) => {
+                              // Trocou o tipo: o ator escolhido não sobrevive (só valem
+                              // titulares do tipo vigente)
+                              setDestinoTipo(e.target.value);
+                              setDestino("");
+                              setBuscaDestino("");
+                            }}
+                          >
+                            <option value="">Selecione o tipo de perfil...</option>
+                            {candidatos.map((c) => (
+                              <option key={c.code} value={c.code}>
+                                {c.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="scan-input compact">
+                          <span>DESTINATÁRIO — BUSCAR POR NOME OU DOC *</span>
+                          <div className="autocomplete-box">
+                            <input
+                              value={destino || buscaDestino}
+                              placeholder={
+                                destinoTipo
+                                  ? "Digite para buscar ou escolha na lista..."
+                                  : "Escolha o tipo de perfil primeiro..."
+                              }
+                              disabled={!destinoTipo}
+                              onChange={(e) => {
+                                setBuscaDestino(e.target.value);
+                                setDestino("");
+                              }}
+                            />
+                            {/* Listagem dos atores do tipo — aberta enquanto não há
+                                destinatário escolhido; a busca filtra por nome e documento */}
+                            {destinoTipo && !destino && (
+                              <div className="autocomplete-menu">
+                                {atoresDestino.length === 0 ? (
+                                  <div className="autocomplete-empty">
+                                    Nenhum titular deste tipo na base de cadastro — escolha
+                                    outro tipo de perfil.
+                                  </div>
+                                ) : resultadosDestino.length === 0 ? (
+                                  <div className="autocomplete-empty">
+                                    Nenhum ator deste tipo encontrado para "{buscaDestino}".
+                                  </div>
+                                ) : (
+                                  <>
+                                    {resultadosDestino.slice(0, LIMITE_LISTA_UNIDADES).map((a) => (
+                                      <button
+                                        key={a.doc}
+                                        type="button"
+                                        className="atendente-item"
+                                        onMouseDown={(e) => e.preventDefault()}
+                                        onClick={() => {
+                                          setDestino(a.nome);
+                                          setBuscaDestino("");
+                                        }}
+                                      >
+                                        <span className="initials">{a.natureza}</span>
+                                        <span className="atendente-info">
+                                          <strong>{a.nome}</strong>
+                                          <small>
+                                            {a.doc} · {a.municipio} ·{" "}
+                                            {a.tipos.map((t) => labelPerfil(t)).join(", ")}
+                                          </small>
+                                        </span>
+                                      </button>
+                                    ))}
+                                    {resultadosDestino.length > LIMITE_LISTA_UNIDADES && (
+                                      <div className="autocomplete-empty">
+                                        Mostrando os primeiros {LIMITE_LISTA_UNIDADES} de{" "}
+                                        {resultadosDestino.length} — refine a busca.
+                                      </div>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </label>
+                      </div>
+                      {destinoAtor && (
+                        <div className="allocation-note">
+                          <Icon name="users" />
+                          <div>
+                            <span>DESTINATÁRIO SELECIONADO</span>
+                            <strong>{destinoAtor.nome}</strong>
+                            <small>
+                              {destinoAtor.doc} · {destinoAtor.municipio}
+                            </small>
+                          </div>
+                          <Badge tone="green">Na base de cadastro</Badge>
+                        </div>
+                      )}
                       {candidatos.length === 0 && (
                         <p className="modal-copy">
-                          Nenhum destinatário elegível — a interseção entre o seu escopo de envio e
-                          o destino dos candidatos está vazia na matriz.
+                          Nenhum tipo de perfil elegível — a interseção entre o seu escopo de envio
+                          e o destino dos candidatos está vazia na matriz.
                         </p>
                       )}
                     </>
@@ -5374,16 +5627,28 @@ function EnviarBrincosPage({
               </div>
             )}
 
-            {/* Passo 3 — Leitura & confirmação: entrada da faixa pelos 2 códigos (modo leitor
-                quando a célula ORIGEM exige — CR-033) + resumo do lançamento antes de Concluir */}
+            {/* Passo 3 — Leitura & confirmação: DUAS VISÕES na Transferência (rodada 08/12,
+                mesmo design canônico do Recebimento — Por faixa × Por unidade); modo leitor
+                quando a célula ORIGEM exige (CR-033) vale nas DUAS visões; Devolução/Perda
+                permanecem só por faixa. Resumo do lançamento antes de Concluir */}
             {passo === 3 && tipo && (
               <div className="passo-conteudo">
                 <div className="passo-cabecalho">
-                  <h4>Leia a faixa a enviar</h4>
+                  <h4>
+                    {modoUnidade
+                      ? leitorExigido
+                        ? "Leia os brincos a enviar, um a um"
+                        : "Selecione os brincos a enviar"
+                      : "Leia a faixa a enviar"}
+                  </h4>
                   <p>
-                    {leitorExigido
-                      ? "Somente o leitor: a célula Enviar do seu perfil exige leitura — a entrada manual está bloqueada."
-                      : "Leitor HID ou digitação manual — o sistema valida o formato, não o hardware."}
+                    {modoUnidade
+                      ? leitorExigido
+                        ? "Somente o leitor, um código por vez — o campo limpa e o foco fica pronto para a próxima unidade."
+                        : "Escolha unidade a unidade entre os brincos disponíveis na custódia do seu perfil."
+                      : leitorExigido
+                        ? "Somente o leitor: a célula Enviar do seu perfil exige leitura — a entrada manual está bloqueada."
+                        : "Leitor HID ou digitação manual — o sistema valida o formato, não o hardware."}
                   </p>
                 </div>
                 <div className="passo-form">
@@ -5393,66 +5658,203 @@ function EnviarBrincosPage({
                       <span>
                         <Badge tone="purple">Leitor exigido pela matriz</Badge> A célula Enviar do
                         seu perfil ({labelPerfil(perfil)} · {tipo} · Enviar) exige a leitura do
-                        brinco eletrônico — os campos abaixo aceitam somente o leitor; use{" "}
-                        <strong>Simular leitura</strong> para demonstrar. A entrada manual está
-                        bloqueada.
+                        brinco eletrônico — {tipo === "Transferência" ? "nas duas formas de seleção (por faixa e por unidade) " : "os campos abaixo "}
+                        aceitam somente o leitor; use <strong>Simular leitura</strong> para
+                        demonstrar. A entrada manual está bloqueada.
                       </span>
                     </div>
                   )}
-                  <div className="dual-barcode-reader">
-                    <label className="scan-input">
-                      <span>1 · CÓDIGO INICIAL DA FAIXA</span>
-                      <div>
-                        <Icon name="scan" />
-                        <input
-                          autoFocus
-                          inputMode="numeric"
-                          maxLength={15}
-                          readOnly={leitorExigido}
-                          value={inicio}
-                          onChange={(e) => {
-                            const digits = e.target.value.replace(/\D/g, "").slice(0, 15);
-                            setInicio(digits);
-                          }}
-                          onKeyDown={(e) => e.key === "Enter" && concluirLeitura(inicio, fim)}
-                          placeholder="Código inicial (105 ou 076)"
-                        />
-                        <button onClick={simularInicio}>
-                          {leitorExigido ? "Simular leitura" : "Simular"}
+                  {tipo === "Transferência" && (
+                    <div className="receb-modo-row" style={{ marginTop: 0 }}>
+                      <span className="receb-modo-label">Forma de seleção</span>
+                      <div className="segmented receb-modo-toggle">
+                        <button
+                          className={!modoUnidade ? "selected" : ""}
+                          onClick={() => trocarModoSelecao("faixa")}
+                        >
+                          Por faixa
+                        </button>
+                        <button
+                          className={modoUnidade ? "selected" : ""}
+                          onClick={() => trocarModoSelecao("unidade")}
+                        >
+                          Por unidade
                         </button>
                       </div>
-                    </label>
-                    <div className="barcode-connector">→</div>
-                    <label className="scan-input">
-                      <span>2 · CÓDIGO FINAL DA FAIXA</span>
-                      <div>
-                        <Icon name="scan" />
-                        <input
-                          inputMode="numeric"
-                          maxLength={15}
-                          readOnly={leitorExigido}
-                          value={fim}
-                          onChange={(e) => {
-                            const digits = e.target.value.replace(/\D/g, "").slice(0, 15);
-                            setFim(digits);
-                          }}
-                          onKeyDown={(e) => e.key === "Enter" && concluirLeitura(inicio, fim)}
-                          placeholder="Código final (105 ou 076)"
-                        />
-                        <button onClick={simularFim}>
-                          {leitorExigido ? "Simular leitura" : "Simular"}
-                        </button>
+                    </div>
+                  )}
+                  {!modoUnidade && (
+                    <>
+                      <div className="dual-barcode-reader">
+                        <label className="scan-input">
+                          <span>1 · CÓDIGO INICIAL DA FAIXA</span>
+                          <div>
+                            <Icon name="scan" />
+                            <input
+                              autoFocus
+                              inputMode="numeric"
+                              maxLength={15}
+                              readOnly={leitorExigido}
+                              value={inicio}
+                              onChange={(e) => {
+                                const digits = e.target.value.replace(/\D/g, "").slice(0, 15);
+                                setInicio(digits);
+                              }}
+                              onKeyDown={(e) => e.key === "Enter" && concluirLeitura(inicio, fim)}
+                              placeholder="Código inicial (105 ou 076)"
+                            />
+                            <button onClick={simularInicio}>
+                              {leitorExigido ? "Simular leitura" : "Simular"}
+                            </button>
+                          </div>
+                        </label>
+                        <div className="barcode-connector">→</div>
+                        <label className="scan-input">
+                          <span>2 · CÓDIGO FINAL DA FAIXA</span>
+                          <div>
+                            <Icon name="scan" />
+                            <input
+                              inputMode="numeric"
+                              maxLength={15}
+                              readOnly={leitorExigido}
+                              value={fim}
+                              onChange={(e) => {
+                                const digits = e.target.value.replace(/\D/g, "").slice(0, 15);
+                                setFim(digits);
+                              }}
+                              onKeyDown={(e) => e.key === "Enter" && concluirLeitura(inicio, fim)}
+                              placeholder="Código final (105 ou 076)"
+                            />
+                            <button onClick={simularFim}>
+                              {leitorExigido ? "Simular leitura" : "Simular"}
+                            </button>
+                          </div>
+                        </label>
                       </div>
-                    </label>
-                  </div>
-                  {leitorExigido && (
-                    <div className="envio-status" style={{ display: "flex", alignItems: "center", gap: 10, margin: 0 }}>
-                      <Badge tone={inicio || fim ? "green" : "yellow"}>
-                        {inicio || fim ? "Leitura recebida" : "Aguardando o leitor…"}
-                      </Badge>
-                      <small style={{ color: "#84909e" }}>
-                        Entrada manual desabilitada pela matriz — o foco permanece nos campos do leitor.
-                      </small>
+                      {leitorExigido && (
+                        <div className="envio-status" style={{ display: "flex", alignItems: "center", gap: 10, margin: 0 }}>
+                          <Badge tone={inicio || fim ? "green" : "yellow"}>
+                            {inicio || fim ? "Leitura recebida" : "Aguardando o leitor…"}
+                          </Badge>
+                          <small style={{ color: "#84909e" }}>
+                            Entrada manual desabilitada pela matriz — o foco permanece nos campos do leitor.
+                          </small>
+                        </div>
+                      )}
+                    </>
+                  )}
+                  {modoUnidade && (leitorExigido ? (
+                    <>
+                      {/* Por unidade COM exigência de leitor — nada de lista manual: mesmo
+                          modelo HID do modo Por unidade do Recebimento (um código por leitura,
+                          Enter confirma, campo limpa, foco pronto para a próxima) */}
+                      <div className="unit-barcode-reader">
+                        <label className="scan-input">
+                          <span>CÓDIGO DO BRINCO</span>
+                          <div>
+                            <Icon name="scan" />
+                            <input
+                              autoFocus
+                              ref={refUnit}
+                              inputMode="numeric"
+                              maxLength={15}
+                              readOnly
+                              value={unitCode}
+                              onChange={(e) => {
+                                const digits = e.target.value.replace(/\D/g, "").slice(0, 15);
+                                setUnitCode(digits);
+                                const esperado = DIGITOS_POR_PREFIXO[digits.slice(0, 3)];
+                                if (esperado && digits.length === esperado) adicionarUnidade(digits);
+                              }}
+                              onKeyDown={(e) => e.key === "Enter" && adicionarUnidade()}
+                              placeholder="Código do brinco (105 ou 076)"
+                            />
+                            <button onClick={simularUnidadeEnvio}>Simular leitura</button>
+                          </div>
+                        </label>
+                      </div>
+                      <div className="envio-status" style={{ display: "flex", alignItems: "center", gap: 10, margin: 0 }}>
+                        <Badge tone={unitCode ? "green" : "yellow"}>
+                          {unitCode ? "Leitura recebida" : "Aguardando o leitor…"}
+                        </Badge>
+                        <small style={{ color: "#84909e" }}>
+                          Entrada manual desabilitada pela matriz — o foco permanece no campo do leitor.
+                        </small>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      {/* Por unidade SEM exigência de leitor — seleção MANUAL na custódia do
+                          remetente (lista pesquisável por código; clique/checkbox adiciona) */}
+                      <label className="scan-input compact">
+                        <span>BUSCAR NA SUA CUSTÓDIA — POR CÓDIGO</span>
+                        <div>
+                          <Icon name="scan" />
+                          <input
+                            value={buscaUnidade}
+                            onChange={(e) => setBuscaUnidade(e.target.value)}
+                            placeholder="Digite parte do código do brinco..."
+                          />
+                        </div>
+                      </label>
+                      <div className="envio-unit-list">
+                        {custodiaDoRemetente.length === 0 ? (
+                          <div className="autocomplete-empty">
+                            Nenhum brinco disponível na sua custódia — brincos já aplicados
+                            (usados) não são transferíveis.
+                          </div>
+                        ) : unidadesBuscadas.length === 0 ? (
+                          <div className="autocomplete-empty">
+                            Nenhum brinco encontrado para "{buscaUnidade}".
+                          </div>
+                        ) : (
+                          <>
+                            {unidadesBuscadas.slice(0, LIMITE_LISTA_UNIDADES).map((p) => {
+                              const sel = unidadesSelecionadas.includes(p.code);
+                              return (
+                                <button
+                                  key={p.code}
+                                  type="button"
+                                  className={"envio-unit-item" + (sel ? " selecionado" : "")}
+                                  onClick={() => alternarUnidade(p.code)}
+                                >
+                                  <span className={"envio-unit-check" + (sel ? " on" : "")}>✓</span>
+                                  <strong className="tag-number">{formatarCodigoRecebimento(p.code)}</strong>
+                                  <small>{p.faixa}</small>
+                                </button>
+                              );
+                            })}
+                            {unidadesBuscadas.length > LIMITE_LISTA_UNIDADES && (
+                              <div className="autocomplete-empty">
+                                Mostrando os primeiros {LIMITE_LISTA_UNIDADES} de{" "}
+                                {unidadesBuscadas.length.toLocaleString("pt-BR")} brincos — refine
+                                a busca para ver o restante.
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </>
+                  ))}
+                  {/* Chips da seleção em curso (comum às duas formas do modo unidade) */}
+                  {modoUnidade && unidadesSelecionadas.length > 0 && (
+                    <div>
+                      <span className="filter-label" style={{ display: "block", marginBottom: 8 }}>
+                        SELECIONADOS ({unidadesSelecionadas.length}) — CLIQUE PARA REMOVER
+                      </span>
+                      <div className="chip-set">
+                        {unidadesSelecionadas.map((code) => (
+                          <button
+                            key={code}
+                            type="button"
+                            className="chip active"
+                            onClick={() => removerUnidade(code)}
+                            title="Remover da seleção"
+                          >
+                            {formatarCodigoRecebimento(code)} ×
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   )}
                   {erro && (
@@ -5482,14 +5884,27 @@ function EnviarBrincosPage({
                         </strong>
                       </div>
                     )}
-                    <div className="envio-resumo-linha">
-                      <span>Faixa</span>
-                      <strong>{inicio && fim ? `${formatarCodigoRecebimento(inicio)} → ${formatarCodigoRecebimento(fim)}` : "—"}</strong>
-                    </div>
-                    <div className="envio-resumo-linha">
-                      <span>Quantidade</span>
-                      <strong>{faixaQtd > 0 ? `${faixaQtd.toLocaleString("pt-BR")} brincos` : "—"}</strong>
-                    </div>
+                    {modoUnidade ? (
+                      <div className="envio-resumo-linha">
+                        <span>Unidades selecionadas</span>
+                        <strong>
+                          {unidadesSelecionadas.length > 0
+                            ? `${unidadesSelecionadas.length.toLocaleString("pt-BR")} ${unidadesSelecionadas.length === 1 ? "brinco" : "brincos"}`
+                            : "—"}
+                        </strong>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="envio-resumo-linha">
+                          <span>Faixa</span>
+                          <strong>{inicio && fim ? `${formatarCodigoRecebimento(inicio)} → ${formatarCodigoRecebimento(fim)}` : "—"}</strong>
+                        </div>
+                        <div className="envio-resumo-linha">
+                          <span>Quantidade</span>
+                          <strong>{faixaQtd > 0 ? `${faixaQtd.toLocaleString("pt-BR")} brincos` : "—"}</strong>
+                        </div>
+                      </>
+                    )}
                   </div>
                   <span className="passo-dica">
                     Confira o resumo antes de concluir — a declaração registra o lançamento na
@@ -8455,7 +8870,7 @@ const movimentoDesc: Record<string, string> = {
   Venda:
     "Lançamento comercial de brincos: quem compra assume a custódia no ato — a leitura do código de barras conclui a venda e o crédito é imediato, sem espera. A venda é definitiva: o comprador pode recusar ali mesmo e, depois, o brinco só volta por devolução.",
   Transferência:
-    "O brinco muda de custódia entre dois estocadores, sem ser por venda: sai do estoque de quem envia e entra no de quem recebe, com leitura do código de barras dos dois lados.",
+    "O brinco muda de custódia entre dois estocadores, sem ser por venda: sai do estoque de quem envia e entra no de quem recebe. A leitura do código de barras na declaração acontece quando a regra do perfil na matriz exige — e a seleção do lote enviado pode ser por faixa ou por unidade.",
   Devolução:
     "O brinco volta para o estoque de onde saiu: desfaz uma venda ou transferência enquanto o brinco ainda não foi aplicado a um animal, e volta a ficar disponível no estoque de origem.",
   Perda:
@@ -17540,23 +17955,12 @@ function PedidoSdaFormPage({
   const [atorSel, setAtorSel] = useState<BaseAtor | null>(null);
   const [origemBrincos, setOrigemBrincos] = useState<"ESTOQUE_CENTRAL" | "FABRICA">("ESTOQUE_CENTRAL");
   const [destinoFabricacao, setDestinoFabricacao] = useState<"DIRETO" | "SEDE">("DIRETO");
-  // Base de atores da SEAPI — o TIPO selecionado liga a busca ao perfil do solicitante
-  // Catálogo completo de tipos (9 do perfilLabel): todo tipo tem representante na base demo
-  const baseAtores = [
-    { nome: "Agropecuária Pampa Sul Ltda.", tipos: ["LOJA_AGROPECUARIA"], municipio: "Pelotas", doc: "05.043.762/0001-68", natureza: "PJ" },
-    { nome: "Comercial Rural Tradição Ltda.", tipos: ["LOJA_AGROPECUARIA"], municipio: "Santa Maria", doc: "12.345.678/0001-90", natureza: "PJ" },
-    { nome: "Prefeitura Municipal de Bagé", tipos: ["PREFEITURA"], municipio: "Bagé", doc: "92.876.543/0001-10", natureza: "PJ" },
-    { nome: "Cooperativa Agropecuária Vale do Verde", tipos: ["COOPERATIVA_LEITE"], municipio: "Frederico Westphalen", doc: "45.678.912/0001-33", natureza: "PJ" },
-    { nome: "Fazenda Boa Vista Agropecuária Ltda.", tipos: ["PRODUTOR"], municipio: "Uruguaiana", doc: "51.999.888/0001-77", natureza: "PJ" },
-    { nome: "João Pedro Fagundes", tipos: ["PRODUTOR"], municipio: "Dom Pedrito", doc: "234.567.890-11", natureza: "PF" },
-    { nome: "Antônio Carlos Silveira", tipos: ["CREDENCIADO", "PRODUTOR"], municipio: "Rio Grande", doc: "123.456.789-00", natureza: "PF" },
-    { nome: "Maria Inês Ferreira", tipos: ["CREDENCIADO", "PRODUTOR"], municipio: "Bagé", doc: "987.654.321-00", natureza: "PF" },
-    { nome: "Fábrica de Brincos Oficiais RS Ltda.", tipos: ["FABRICA"], municipio: "Porto Alegre", doc: "33.222.111/0001-44", natureza: "PJ" },
-    { nome: "Inspetoria de Defesa Agropecuária — Região Sul", tipos: ["INSPETORIA"], municipio: "Pelotas", doc: "66.111.222/0001-55", natureza: "PJ" },
-    { nome: "Escritório de Defesa Agropecuária — Caxias do Sul", tipos: ["POSTO"], municipio: "Caxias do Sul", doc: "77.222.333/0001-66", natureza: "PJ" },
-    { nome: "Depósito central SEAPI", tipos: ["SEAPI"], municipio: "Porto Alegre", doc: "10.000.000/0001-91", natureza: "PJ" },
-  ];
-  type BaseAtor = (typeof baseAtores)[number];
+  // Base de atores da SEAPI — o TIPO selecionado liga a busca ao perfil do solicitante.
+  // Catálogo único promovido para dominio.ts (ATOR_CATALOGO, 08/12): a busca do solicitante
+  // aqui e o passo 2 da Transferência em Enviar brincos consomem a MESMA base — nada de
+  // lista paralela.
+  const baseAtores = ATOR_CATALOGO;
+  type BaseAtor = AtorCatalogo;
   // Catálogo único (dominio.ts — TIPOS_ATOR): o select "TIPO DE ATOR SOLICITANTE" deriva
   // do catálogo pela consulta de contexto — nada de lista paralela hardcoded.
   const tiposAtor = tiposDeAtorPara(role).solicitantes.map((s) => s.code);

@@ -242,11 +242,14 @@ export function leitorExigidoNoDestino(
 // Candidatos de destino da declaração = interseção dos dois lados (RN-033): alvos do ESCOPO
 // da origem × DESTINO de cada candidato (não BLOQUEIO; ESCOPO com o remetente nos alvos).
 // Nada hardcoded: o seed muda, a lista muda (padrão da tela de venda — PERFIS §2).
-export function candidatosDestino(
+// Variante DETALHADA ({ code, label }) para a UI casar o tipo escolhido com o catálogo de
+// atores por código (passo 2 da Transferência — destino em dois níveis); a variante simples
+// (rótulos) segue existindo com a mesma assinatura — deriva desta, zero divergência.
+export function candidatosDestinoDetalhado(
   perfil: string,
   movimento: string,
   regras: Record<string, PerfilRegras>,
-): string[] {
+): { code: string; label: string }[] {
   const origem = regras[perfil]?.[movimento]?.origem;
   if (!origem || origem.tipo === "BLOQUEIO") return [];
   return Object.keys(regras)
@@ -258,7 +261,15 @@ export function candidatosDestino(
       if (destino.tipo === "BLOQUEIO") return false;
       return (destino.alvos ?? []).includes(perfil);
     })
-    .map(labelPerfil);
+    .map((c) => ({ code: c, label: labelPerfil(c) }));
+}
+
+export function candidatosDestino(
+  perfil: string,
+  movimento: string,
+  regras: Record<string, PerfilRegras>,
+): string[] {
+  return candidatosDestinoDetalhado(perfil, movimento, regras).map((c) => c.label);
 }
 
 // "Envio" disponível para o papel? (RN-033/CR-013: fábrica declara pelo fluxo próprio —
@@ -558,3 +569,35 @@ export function tiposDeAtorPara(
   void papel;
   return { solicitantes, compradoresVenda };
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CATÁLOGO ÚNICO DE ATORES (base demo de titulares) — promovido da tela de Pedidos da
+// SEAPI (antes `baseAtores` local, 08/12/2026): nome, tipos de perfil na matriz, município,
+// documento e natureza. Consumidores derivam DAQUI — nada de lista paralela: o form
+// "Novo pedido de brincos" da SEAPI (busca do solicitante) e o passo 2 da Transferência
+// na tela Enviar brincos (busca do destinatário) filtram este MESMO catálogo pelo tipo
+// de perfil escolhido. Todo tipo do perfilLabel tem representante na base demo.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type AtorCatalogo = {
+  nome: string;
+  tipos: string[];
+  municipio: string;
+  doc: string;
+  natureza: "PF" | "PJ";
+};
+
+export const ATOR_CATALOGO: AtorCatalogo[] = [
+  { nome: "Agropecuária Pampa Sul Ltda.", tipos: ["LOJA_AGROPECUARIA"], municipio: "Pelotas", doc: "05.043.762/0001-68", natureza: "PJ" },
+  { nome: "Comercial Rural Tradição Ltda.", tipos: ["LOJA_AGROPECUARIA"], municipio: "Santa Maria", doc: "12.345.678/0001-90", natureza: "PJ" },
+  { nome: "Prefeitura Municipal de Bagé", tipos: ["PREFEITURA"], municipio: "Bagé", doc: "92.876.543/0001-10", natureza: "PJ" },
+  { nome: "Cooperativa Agropecuária Vale do Verde", tipos: ["COOPERATIVA_LEITE"], municipio: "Frederico Westphalen", doc: "45.678.912/0001-33", natureza: "PJ" },
+  { nome: "Fazenda Boa Vista Agropecuária Ltda.", tipos: ["PRODUTOR"], municipio: "Uruguaiana", doc: "51.999.888/0001-77", natureza: "PJ" },
+  { nome: "João Pedro Fagundes", tipos: ["PRODUTOR"], municipio: "Dom Pedrito", doc: "234.567.890-11", natureza: "PF" },
+  { nome: "Antônio Carlos Silveira", tipos: ["CREDENCIADO", "PRODUTOR"], municipio: "Rio Grande", doc: "123.456.789-00", natureza: "PF" },
+  { nome: "Maria Inês Ferreira", tipos: ["CREDENCIADO", "PRODUTOR"], municipio: "Bagé", doc: "987.654.321-00", natureza: "PF" },
+  { nome: "Fábrica de Brincos Oficiais RS Ltda.", tipos: ["FABRICA"], municipio: "Porto Alegre", doc: "33.222.111/0001-44", natureza: "PJ" },
+  { nome: "Inspetoria de Defesa Agropecuária — Região Sul", tipos: ["INSPETORIA"], municipio: "Pelotas", doc: "66.111.222/0001-55", natureza: "PJ" },
+  { nome: "Escritório de Defesa Agropecuária — Caxias do Sul", tipos: ["POSTO"], municipio: "Caxias do Sul", doc: "77.222.333/0001-66", natureza: "PJ" },
+  { nome: "Depósito central SEAPI", tipos: ["SEAPI"], municipio: "Porto Alegre", doc: "10.000.000/0001-91", natureza: "PJ" },
+];
