@@ -13905,11 +13905,12 @@ function NumberingPage({
 }) {
   const [dialog, setDialog] = useState<"pnib" | "interna" | "distribute" | null>(null);
   const [internaErro, setInternaErro] = useState("");
-  // Solicitação ao PNIB (CR-036): lote + quantidade → registro PENDENTE (a faixa só nasce
-  // no retorno da integração — simulado pela ação "Processar retorno do PNIB" na listagem).
+  // Solicitação ao PNIB (CR-036): quantidade informada → registro PENDENTE com lote
+  // auto-gerado (a faixa só nasce no retorno da integração — simulado pela ação
+  // "Processar retorno do PNIB" na listagem).
   // 07/12/2026 — voltou para cá por decisão do operador: integração com sistema EXTERNO
   // (não é pedido entre atores) pertence à gestão da fonte de numeração, ao lado da régua.
-  const [pnibLote, setPnibLote] = useState("");
+  // 08/12/2026 — o lote é AUTO-GERADO pelo sistema (o modal pede só a quantidade).
   const [pnibQtd, setPnibQtd] = useState("");
   const [pnibErro, setPnibErro] = useState("");
   const [distribuir, setDistribuir] = useState<(typeof numberingRanges)[number] | null>(null);
@@ -14004,21 +14005,31 @@ function NumberingPage({
   }
 
   // CR-036 — declaração da solicitação ao PNIB: registra o lote PENDENTE (a criação NUNCA
-  // gera faixas — a integração é assíncrona; o retorno é que credita os números)
+  // gera faixas — a integração é assíncrona; o retorno é que credita os números).
+  // 08/12/2026 — o LOTE passou a ser AUTO-GERADO pelo sistema (decisão do operador: o
+  // operador informa só a quantidade): sequência corrente do formato dos seeds
+  // PNIB-<ano>-<NNN>, com salvaguarda de exclusividade — a regra contra lote repetido
+  // segue operando sobre o lote gerado.
   function solicitarPnib() {
-    const lote = pnibLote.trim();
     const qtd = Number(pnibQtd);
-    if (!lote) {
-      setPnibErro("Informe o lote da compra.");
-      return;
-    }
     if (!Number.isFinite(qtd) || qtd <= 0 || !Number.isInteger(qtd)) {
       setPnibErro("Informe a quantidade de brincos (número inteiro maior que zero).");
       return;
     }
-    if (solicitacoesPnib.some((s) => s.lote.toLowerCase() === lote.toLowerCase())) {
-      setPnibErro("Já existe uma solicitação registrada com este lote.");
-      return;
+    let maiorSeq = 0;
+    let anoSeq = new Date().getFullYear();
+    for (const s of solicitacoesPnib) {
+      const m = s.lote.match(/^PNIB-(\d{4})-(\d+)$/);
+      if (m && Number(m[2]) > maiorSeq) {
+        maiorSeq = Number(m[2]);
+        anoSeq = Number(m[1]);
+      }
+    }
+    let seq = maiorSeq + 1;
+    let lote = `PNIB-${anoSeq}-${String(seq).padStart(3, "0")}`;
+    while (solicitacoesPnib.some((s) => s.lote.toLowerCase() === lote.toLowerCase())) {
+      seq += 1;
+      lote = `PNIB-${anoSeq}-${String(seq).padStart(3, "0")}`;
     }
     const novoId = Math.max(0, ...solicitacoesPnib.map((s) => s.id)) + 1;
     setSolicitacoesPnib((current) => [
@@ -14032,7 +14043,6 @@ function NumberingPage({
       ...current,
     ]);
     setDialog(null);
-    setPnibLote("");
     setPnibQtd("");
     notify(
       `Solicitação ao PNIB registrada (lote ${lote}) — pendente de retorno; as faixas entram quando o PNIB atender.`,
@@ -14137,6 +14147,9 @@ function NumberingPage({
           </Link>
           {abaGestao === "faixas" && (
           <>
+          <button className="btn primary" onClick={() => setDialog("pnib")}>
+            <Icon name="request" /> Solicitar ao PNIB
+          </button>
           <button className="btn primary" onClick={() => { setDialog("interna"); }}>
             <Icon name="hash" /> Gerar faixa interna
           </button>
@@ -14388,19 +14401,14 @@ function NumberingPage({
             <h2>Solicitações ao PNIB</h2>
             <p>Lotes solicitados à integração — a faixa só nasce quando o PNIB atende</p>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <button className="btn primary" onClick={() => setDialog("pnib")}>
-              <Icon name="request" /> Solicitar ao PNIB
-            </button>
-            <Badge
-              tone={solicitacoesPnib.some((s) => s.status === "PENDENTE") ? "yellow" : "green"}
-            >
-              {pendentesPnib}{" "}
-              {pendentesPnib === 1
-                ? "pendente"
-                : "pendentes"}
-            </Badge>
-          </div>
+          <Badge
+            tone={solicitacoesPnib.some((s) => s.status === "PENDENTE") ? "yellow" : "green"}
+          >
+            {pendentesPnib}{" "}
+            {pendentesPnib === 1
+              ? "pendente"
+              : "pendentes"}
+          </Badge>
         </div>
         <div className="table-wrap">
           <table className="data-table">
@@ -14465,7 +14473,7 @@ function NumberingPage({
                         <Icon name="request" size={27} />
                       </div>
                       <strong>Nenhuma solicitação ao PNIB</strong>
-                      <span>Use "Solicitar ao PNIB" para registrar um lote de compra.</span>
+                      <span>Use "Solicitar ao PNIB" para registrar uma compra — o sistema gera o lote.</span>
                     </div>
                   </td>
                 </tr>
@@ -14483,24 +14491,13 @@ function NumberingPage({
       {dialog === "pnib" && (
         <ModalShell
           title="Solicitar faixas ao PNIB"
-          subtitle="A solicitação nasce pendente — as faixas só entram no estoque central quando o PNIB retorna com a autorização."
+          subtitle="A solicitação nasce pendente, com lote gerado pelo sistema — as faixas só entram no estoque central quando o PNIB retorna com a autorização."
           onClose={() => {
             setDialog(null);
             setPnibErro("");
           }}
         >
           <div className="modal-body form-grid">
-            <label>
-              <span>LOTE DA COMPRA *</span>
-              <input
-                value={pnibLote}
-                placeholder="Ex.: PNIB-2025-082"
-                onChange={(e) => {
-                  setPnibLote(e.target.value);
-                  setPnibErro("");
-                }}
-              />
-            </label>
             <label>
               <span>QUANTIDADE *</span>
               <input
