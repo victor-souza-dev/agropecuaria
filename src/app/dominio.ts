@@ -356,7 +356,7 @@ export function consultaVendaDaLoja(
 // Movimentos sem contraparte (célula DESTINO não aplicável) — fora do motor
 const MOVIMENTOS_SEM_CONTRAPARTE = ["Perda", "Animal Identificado"];
 
-export type ClasseCoerencia = "I1" | "I2" | "I3";
+export type ClasseCoerencia = "I1" | "I2" | "I3" | "I4";
 export type SeveridadeCoerencia = "bloqueio" | "advertencia";
 
 export type IncoerenciaMatriz = {
@@ -422,6 +422,11 @@ export function avaliarCoerenciaMatriz(
   const movimentos = perfilMovimentos.filter(
     (m) => !MOVIMENTOS_SEM_CONTRAPARTE.includes(m),
   );
+  // Perfis SEM tela de Recebimento própria (catálogo TIPOS_ATOR — recebe: false): o brinco
+  // chega por aceite/pendência, e uma exigência de leitor no DESTINO não tem onde operar
+  // (guarda D-1 — CR-040). Derivado do catálogo — nada hardcoded: o seed/catálogo muda, a
+  // lista muda (perfis customizados sem papel não geram I4 — não há tela de quem derivar).
+  const perfisSemRecebimento = TIPOS_ATOR.filter((t) => !t.recebe).map((t) => t.perfil);
 
   for (const movimento of movimentos) {
     // ── I1 (forma típica — par inalcançável) + I2 (escopo exige contraparte): lado ORIGEM
@@ -541,9 +546,27 @@ export function avaliarCoerenciaMatriz(
         });
       }
     }
+    // ── I4 (CR-040/D-1) — exige leitor no DESTINO de perfil sem tela de recebimento ──
+    //    Fábrica e produtor não têm tela de Recebimento (recebe: false no catálogo TIPOS_ATOR):
+    //    o brinco chega por aceite/pendência, e a exigência de leitor não tem onde operar.
+    //    Advertência (padrão I2 — sem bloqueio); BLOQUEIO prevalece (célula nem abre — o flag
+    //    é irrelevante nela, mesma leitura de leitorExigidoNoDestino).
+    for (const p of perfis) {
+      if (!perfisSemRecebimento.includes(p)) continue;
+      const destino = regras[p]?.[movimento]?.destino;
+      if (!destino || destino.tipo === "BLOQUEIO" || !destino.exigeLeitor) continue;
+      achados.push({
+        classe: "I4",
+        severidade: "advertencia",
+        movimento,
+        titulo: `Receber ${movimento} de ${labelPerfil(p)} exige leitor sem tela de recebimento`,
+        motivo: `O Receber · ${movimento} de ${labelPerfil(p)} exige o leitor, mas o perfil não tem tela de recebimento própria — o brinco chega por aceite/pendência (Central de Pendências, venda e transferências), e a exigência de leitor não tem onde operar.`,
+        celulas: [{ perfil: p, lado: "destino" }],
+      });
+    }
   }
 
-  const rank = { I1: 0, I2: 1, I3: 2 } as const;
+  const rank = { I1: 0, I2: 1, I3: 2, I4: 3 } as const;
   return achados.sort((a, b) => rank[a.classe] - rank[b.classe]);
 }
 

@@ -10151,12 +10151,27 @@ function ProfilesPanel({
         : { tipo: "LIVRE", aprovacao: aprov, exigeLeitor: draft.exigeLeitor };
   }
   // Salvável = a MESMA condição do salvarEditor (ESCOPO exige ≥ 1 alvo): o Prosseguir
-  // desabilita já no passo 1 e o title do botão explica o porquê.
-  const rascunhoSalvavel = !(draft.alvosTipo === "ESCOPO" && draft.alvos.length === 0);
+  // desabilita já no passo 1 e o title do botão explica o porquê. CR-040: no DESTINO,
+  // aprovação × leitor é composição proibida (o recebimento tem um modo de conclusão —
+  // decisão OU leitura); a UI impede marcar as duas — o flag aqui cobre o estado composto
+  // legado (célula persistida antes da regra, carregada do IndexedDB).
+  const destinoComposta = editor?.side === "destino" && draft.exigeAprovacao && draft.exigeLeitor;
+  const rascunhoSalvavel =
+    !(draft.alvosTipo === "ESCOPO" && draft.alvos.length === 0) && !destinoComposta;
   function salvarEditor() {
     if (!editor) return;
     if (draft.alvosTipo === "ESCOPO" && draft.alvos.length === 0) {
       notify("Selecione ao menos um ator para o escopo — ou use Livre/Bloqueado.");
+      return;
+    }
+    // CR-040: célula DESTINO não admite aprovação × exigência de leitor compostas — o
+    // recebimento tem UM modo de conclusão: decisão (aprovação), leitura ou aceite livre.
+    // A UI já torna as flags excludentes no destino; o bloqueio aqui é a válvula final
+    // (draft montado de célula legada composta). No lado ORIGEM a composição segue válida.
+    if (editor.side === "destino" && draft.exigeAprovacao && draft.exigeLeitor) {
+      notify(
+        "No recebimento, aprovação e exigência de leitor são excludentes — o recebimento tem um modo de conclusão: decisão (aprovação) OU leitura. Desmarque uma das duas para salvar (CR-040).",
+      );
       return;
     }
     const nova = regraDoDraft();
@@ -11056,19 +11071,40 @@ function ProfilesPanel({
                 <input
                   type="checkbox"
                   checked={draft.exigeAprovacao}
+                  // CR-040: no DESTINO, aprovação × exigência de leitor são EXCLUDENTES —
+                  // com a leitor marcada, o checkbox desabilita (e reabilita quando ela
+                  // sai). ORIGEM intocado: leitor (modo de entrada) × aprovação
+                  // (deferimento) são ortogonais e seguem combinando.
+                  disabled={
+                    editor.side === "destino" && !draft.exigeAprovacao && draft.exigeLeitor
+                  }
                   onChange={(e) =>
-                    setDraft((d) => ({ ...d, exigeAprovacao: e.target.checked }))
+                    setDraft((d) => ({
+                      ...d,
+                      exigeAprovacao: e.target.checked,
+                      // Marcar a aprovação no destino limpa a leitor — modo único de conclusão
+                      ...(editor.side === "destino" && e.target.checked
+                        ? { exigeLeitor: false }
+                        : {}),
+                    }))
                   }
                 />
                 <div>
                   <strong>Exige aprovação antes de executar</strong>
                   <span>
-                    O lançamento entra na fila de aprovações da SEAPI e o brinco fica reservado
-                    no estoque do remetente até a decisão. Complementar — combina com Livre ou
-                    Escopo.
+                    {editor.side === "destino"
+                      ? "O recebimento entra na fila de aprovações e o brinco fica reservado no estoque do remetente até a decisão. Excludente com a exigência de leitor — o recebimento tem um modo de conclusão: decisão (aprovação) ou leitura; com aprovação, a decisão substitui a conferência física (CR-040)."
+                      : "O lançamento entra na fila de aprovações da SEAPI e o brinco fica reservado no estoque do remetente até a decisão. Complementar — combina com Livre ou Escopo."}
                   </span>
                 </div>
               </label>
+              {editor.side === "destino" && !draft.exigeAprovacao && draft.exigeLeitor && (
+                <p className="modal-copy" style={{ margin: "2px 0 0" }}>
+                  Excludente com a exigência de leitor no destino (CR-040): o recebimento tem um
+                  modo de conclusão — decisão OU leitura. Desmarque a leitor para exigir a
+                  aprovação.
+                </p>
+              )}
               {draft.exigeAprovacao && (
                 <label className="scan-input compact">
                   <span>QUEM APROVA</span>
@@ -11091,8 +11127,20 @@ function ProfilesPanel({
                   <input
                     type="checkbox"
                     checked={draft.exigeLeitor}
+                    // CR-040: no DESTINO, com a aprovação marcada o checkbox desabilita —
+                    // a decisão substitui a conferência física (D-2); ORIGEM intocado.
+                    disabled={
+                      editor.side === "destino" && !draft.exigeLeitor && draft.exigeAprovacao
+                    }
                     onChange={(e) =>
-                      setDraft((d) => ({ ...d, exigeLeitor: e.target.checked }))
+                      setDraft((d) => ({
+                        ...d,
+                        exigeLeitor: e.target.checked,
+                        // Marcar a leitor no destino limpa a aprovação — modo único de conclusão
+                        ...(editor.side === "destino" && e.target.checked
+                          ? { exigeAprovacao: false }
+                          : {}),
+                      }))
                     }
                   />
                   <div>
@@ -11102,17 +11150,35 @@ function ProfilesPanel({
                         ? "Redundante neste lançamento: a venda já exige a leitura individual de cada brinco (RN-009). O checkbox fica disponível por uniformidade da matriz (RN-012) — marcá-lo não muda a operação."
                         : editor.side === "origem"
                           ? "A declaração do envio deste perfil exige a leitura do brinco eletrônico — a entrada manual fica desabilitada na declaração (tela Enviar brincos e telas dedicadas de envio) (RN-012)."
-                          : "O recebimento deste perfil exige a leitura do brinco eletrônico pelo leitor de código de barras — a entrada manual fica desabilitada na tela de Recebimento do perfil (RN-012)."}
+                          : "O recebimento deste perfil exige a leitura do brinco eletrônico pelo leitor de código de barras — a entrada manual fica desabilitada na tela de Recebimento do perfil (RN-012). Excludente com a aprovação no destino (CR-040): o recebimento tem um modo de conclusão — decisão OU leitura; com aprovação, a decisão substitui a conferência física."}
                     </span>
                   </div>
                 </label>
+                {editor.side === "destino" && !draft.exigeLeitor && draft.exigeAprovacao && (
+                  <p className="modal-copy" style={{ margin: "2px 0 0" }}>
+                    Excludente com a aprovação no destino (CR-040): com a aprovação marcada, a
+                    decisão substitui a conferência física — não há leitura a exigir. Desmarque a
+                    aprovação para exigir o leitor.
+                  </p>
+                )}
               </div>
             )}
-            <p className="modal-copy">
-              A aprovação é <strong>complementar</strong> — combina com Livre ou com Escopo; a
-              exceção é o Bloqueado, que recusa sempre. O lançamento aprovado executa com efeito
-              prospectivo: lançamentos já registrados não são revalidados.
-            </p>
+            {editor.side === "destino" ? (
+              <p className="modal-copy">
+                No <strong>recebimento</strong>, aprovação e exigência de leitor são{" "}
+                <strong>excludentes</strong> — o recebimento tem um modo de conclusão: decisão
+                (aprovação), leitura ou aceite livre (Livre/Escopo sem nenhum dos dois); com
+                aprovação no destino, a decisão substitui a conferência física (CR-040/D-2). O
+                Bloqueado recusa sempre. O lançamento aprovado executa com efeito prospectivo:
+                lançamentos já registrados não são revalidados.
+              </p>
+            ) : (
+              <p className="modal-copy">
+                A aprovação é <strong>complementar</strong> — combina com Livre ou com Escopo; a
+                exceção é o Bloqueado, que recusa sempre. O lançamento aprovado executa com efeito
+                prospectivo: lançamentos já registrados não são revalidados.
+              </p>
+            )}
               </>
             )}
             {/* PASSO 2 — CONFIRMAÇÃO: resumo de LEITURA do que será salvo (tudo derivado da
@@ -11207,7 +11273,9 @@ function ProfilesPanel({
                 title={
                   rascunhoSalvavel
                     ? undefined
-                    : "Selecione ao menos um ator no escopo — ou use Livre/Bloqueado."
+                    : destinoComposta
+                      ? "No recebimento, aprovação e leitor são excludentes — o recebimento tem um modo de conclusão: decisão OU leitura (CR-040). Desmarque uma das duas."
+                      : "Selecione ao menos um ator no escopo — ou use Livre/Bloqueado."
                 }
                 onClick={prosseguirEditor}
               >
@@ -11244,6 +11312,7 @@ function PainelCoerenciaMatriz({
     I1: "I1 · Alcance",
     I2: "I2 · Necessidade",
     I3: "I3 · Dependência",
+    I4: "I4 · Operabilidade",
   };
   return (
     <section className="panel">
@@ -11313,8 +11382,10 @@ function PainelCoerenciaMatriz({
         <Icon name="alert" />
         <span>
           I1 — célula viva que nunca executa (par inalcançável) · I2 — escopo do Enviar que exige
-          o Receber de cada alvo · I3 — célula que sustenta fluxos de terceiros. A leitura cobre a
-          matriz vigente; fluxos em curso (pedidos ENVIADO, pendências de aceite) não são varridos.
+          o Receber de cada alvo · I3 — célula que sustenta fluxos de terceiros · I4 — exige
+          leitor no Receber de perfil sem tela de recebimento própria (fábrica e produtor recebem
+          por aceite/pendência — CR-040/D-1). A leitura cobre a matriz vigente; fluxos em curso
+          (pedidos ENVIADO, pendências de aceite) não são varridos.
         </span>
       </div>
     </section>
