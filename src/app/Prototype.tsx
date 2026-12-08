@@ -2518,7 +2518,7 @@ export default function Prototype() {
                 notify(message);
                 setMoves((prev) => [
                   {
-                    id: 1848,
+                    id: 1847,
                     date: "18/06/2025",
                     time: "15:42",
                     type: "Abastecimento",
@@ -2929,6 +2929,7 @@ export function ModulePage({ page }: { page: Page }) {
           anomaliasVolume={context.anomaliasVolume}
         />
       );
+    case "pedidos-sda-novo":
       return (
         <PedidoSdaFormPage
           notify={context.notify}
