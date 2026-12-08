@@ -117,6 +117,10 @@ export const router = createBrowserRouter([
         element: <ModulePage page="meus-atendentes" />,
       },
       {
+        path: "meus-atendentes/novo",
+        element: <ModulePage page="meus-atendentes-novo" />,
+      },
+      {
         path: "pedidos-sda",
         element: <ModulePage page="pedidos-sda" />,
       },

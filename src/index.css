@@ -422,6 +422,14 @@ main > *:not(.page-heading):not(.modal-backdrop) {
   background: #b53d3f;
   color: white;
 }
+.btn.success {
+  background: var(--green);
+  border-color: var(--green);
+  color: white;
+}
+.btn.success:hover {
+  background: #1d6242;
+}
 .btn.small {
   min-height: 29px;
   padding: 0 10px;
@@ -736,6 +744,9 @@ main > *:not(.page-heading):not(.modal-backdrop) {
 }
 .danger-link {
   color: #b13e41 !important;
+}
+.success-link {
+  color: var(--green) !important;
 }
 .panel-foot {
   padding: 9px 18px;
