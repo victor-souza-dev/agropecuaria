@@ -9696,6 +9696,14 @@ function InfoTip({ texto }: { texto: string }) {
 // chips de confirmação + reativação DIRETA na própria linha/card (ação segura — sem diálogo;
 // o desativar é que confirma). O vínculo fica por conta do chamador (página dedicada na
 // Habilitação/fábrica; página dedicada /meus-atendentes/novo na loja).
+// Rodada 08/12/2026 (tarde): (1) filters-card no padrão da Gestão de numeração — busca única
+// por nome/CPF/usuário (live filtering) + situação, Limpar, badge de filtros ativos; aplica
+// nas duas visões e vale para os 3 consumidores (na ficha entra dentro do card, abaixo do
+// panel-head; na loja fica entre o toggle e a lista). (2) Visão cards migrada para o padrão
+// canônico de cards da casa (.grid-cards > .grid-card, como a numeracao) — acento verde/neutro,
+// badge + ações no header, info CPF/usuário com ícone. Estados vazios distintos: lista sem
+// atendentes (texto do chamador) × busca sem resultado ("Nenhum atendente encontrado para a
+// busca"). Filtros são UI local — F5 reseta.
 // Na LOJA (ocultarCabecalho) o conteúdo renderiza FLAT, sem o card encapsulador — mesmo
 // padrão visual da Gestão de numeração (NumberingPage): toggle, lista/tabela e rodapé
 // "sentam" direto no page-container (wrapper neutro .atendentes-flat). Nas FICHAS o card
@@ -9728,6 +9736,29 @@ function PainelAtendentes({
   // (layout-toggle com os ícones lista/grade). Na loja (sem cabeçalho interno) o toggle
   // ganha uma barra própria; nas fichas fica no panel-head, ao lado do botão de habilitar.
   const [viewMode, setViewMode] = useState<"cards" | "lista">("cards");
+  // Barra de filtros de pesquisa (08/12/2026 — mesmo padrão da Gestão de numeração):
+  // busca ÚNICA por nome, CPF ou usuário (live filtering — filtra ao digitar, padrão do
+  // estoque do titular; o botão Pesquisar é só o padrão visual) + filtro de situação.
+  // UI local — não persiste (F5 reseta); Limpar reseta os dois campos; o badge conta
+  // os filtros ativos. O filtro aplica nas DUAS visões (cards × tabela).
+  const [filtersExpanded, setFiltersExpanded] = useState(true);
+  const [busca, setBusca] = useState("");
+  const [filtroSituacao, setFiltroSituacao] = useState("Todas as situações");
+  const listaFiltrada = lista.filter((a) => {
+    if (filtroSituacao === "Ativo" && a.situacao !== "ATIVO") return false;
+    if (filtroSituacao === "Desativado" && a.situacao !== "DESATIVADO") return false;
+    const q = busca.trim().toLowerCase();
+    if (q && !`${a.nome} ${a.cpf} ${a.usuario}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const activeFilterCount = [
+    filtroSituacao !== "Todas as situações",
+    busca.trim() !== "",
+  ].filter(Boolean).length;
+  function limparFiltros() {
+    setBusca("");
+    setFiltroSituacao("Todas as situações");
+  }
   const toggleVisao = (
     <div className="layout-toggle" role="group" aria-label="Formato de exibição do painel">
       <button
@@ -9784,9 +9815,69 @@ function PainelAtendentes({
       {ocultarCabecalho && lista.length > 0 && (
         <div className="panel-tools">{toggleVisao}</div>
       )}
+      {/* Barra de filtros (padrão NumberingPage): na ficha entra DENTRO do card, abaixo do
+          panel-head; na loja flat fica entre o toggle e a lista, como na numeracao. Só com
+          lista populada — painel vazio não tem o que filtrar (o texto vazio orienta o
+          Habilitar). Busca aplica nas duas visões; Pesquisar é só o padrão visual. */}
+      {lista.length > 0 && (
+        <form className="filters-card" onSubmit={(e) => e.preventDefault()}>
+          <div className="filters-header">
+            <button type="button" className="filters-toggle" onClick={() => setFiltersExpanded((v) => !v)}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                <path d={filtersExpanded ? "M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z" : "M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"}/>
+              </svg>
+              <span className="filters-title">Filtros</span>
+              {activeFilterCount > 0 && <span className="filter-count-badge">{activeFilterCount}</span>}
+            </button>
+            <div className="filters-header-actions">
+              <button type="button" className="btn-search" onClick={() => {}}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                </svg>
+                Pesquisar
+              </button>
+              <button type="button" className="btn-clear" onClick={limparFiltros}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                </svg>
+                Limpar
+              </button>
+            </div>
+          </div>
+          {filtersExpanded && (
+            <div className="filters-body">
+              <div className="filter-row filter-row--full">
+                <div className="search-field filter-field">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                  </svg>
+                  <input
+                    placeholder="Buscar por nome, CPF ou usuário..."
+                    value={busca}
+                    onChange={(e) => setBusca(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="filter-row">
+                <select className="filter-field" value={filtroSituacao} onChange={(e) => setFiltroSituacao(e.target.value)} aria-label="Filtrar por situação">
+                  <option>Todas as situações</option>
+                  <option>Ativo</option>
+                  <option>Desativado</option>
+                </select>
+              </div>
+            </div>
+          )}
+        </form>
+      )}
       {lista.length === 0 ? (
         <p className="modal-copy" style={{ padding: `0 ${padLateral}px 14px` }}>
           {textoVazio}
+        </p>
+      ) : listaFiltrada.length === 0 ? (
+        // Estado vazio HONESTO da busca — distinto do vazio de lista sem atendentes:
+        // há vínculos no painel, mas nenhum casa com os filtros ativos.
+        <p className="modal-copy" style={{ padding: `0 ${padLateral}px 14px` }}>
+          Nenhum atendente encontrado para a busca
         </p>
       ) : viewMode === "lista" ? (
         <div className="atendentes-tabela">
@@ -9802,7 +9893,7 @@ function PainelAtendentes({
                 </tr>
               </thead>
               <tbody>
-                {lista.map((a) => (
+                {listaFiltrada.map((a) => (
                   <tr key={a.cpf} className={a.situacao === "ATIVO" ? "" : "row-inativa"}>
                     <td>
                       <div className="attendant-cell">
@@ -9848,39 +9939,75 @@ function PainelAtendentes({
           </div>
         </div>
       ) : (
-        <div className="attendants">
-          {lista.map((a) => (
-            <article key={a.cpf}>
-              <div className="initials">{iniciaisNome(a.nome)}</div>
-              <div>
-                <strong>{a.nome}</strong>
-                <span>CPF {a.cpf}</span>
-                <small>{a.usuario}</small>
-              </div>
-              {a.situacao === "ATIVO" ? (
-                desativando === a.cpf ? (
-                  <div className="chip-set">
-                    <button className="chip active" onClick={() => onDesativar(a.cpf)}>
-                      Confirmar
+        // Visão cards no padrão canônico de cards da casa (08/12/2026 — antes a lista de
+        // linha simples .attendants): .grid-card com .grid-card-accent (verde da casa;
+        // neutro quando desativado), badge de situação no header com as AÇÕES no canto
+        // (mesma mecânica — chips de confirmação / reativação direta), .grid-card-title
+        // com o nome e .grid-card-info com CPF/usuário ícone+label — mesma anatomia dos
+        // cards da Gestão de numeração.
+        <div className="grid-cards">
+          {listaFiltrada.map((a) => (
+            <div key={a.cpf} className="grid-card">
+              <div
+                className="grid-card-accent"
+                style={{
+                  background:
+                    a.situacao === "ATIVO"
+                      ? "linear-gradient(90deg, #23734c, #4ba044)"
+                      : "linear-gradient(90deg, #9ca3af, #d1d5db)",
+                }}
+              />
+              <div className="grid-card-body">
+                <div className="grid-card-header">
+                  <span
+                    className="categoria-badge"
+                    style={
+                      a.situacao === "ATIVO"
+                        ? { background: "#e8f5e9", color: "#2e7d32" }
+                        : { background: "#f3f4f6", color: "#6b7280" }
+                    }
+                  >
+                    {a.situacao === "ATIVO" ? "Ativo" : "Desativado"}
+                  </span>
+                  {a.situacao === "ATIVO" ? (
+                    desativando === a.cpf ? (
+                      <div className="chip-set">
+                        <button className="chip active" onClick={() => onDesativar(a.cpf)}>
+                          Confirmar
+                        </button>
+                        <button className="chip" onClick={() => setDesativando(null)}>
+                          Cancelar
+                        </button>
+                      </div>
+                    ) : (
+                      <button className="text-btn danger-link" onClick={() => setDesativando(a.cpf)}>
+                        Desativar
+                      </button>
+                    )
+                  ) : (
+                    <button className="text-btn success-link" onClick={() => onReativar(a.cpf)}>
+                      Reativar
                     </button>
-                    <button className="chip" onClick={() => setDesativando(null)}>
-                      Cancelar
-                    </button>
+                  )}
+                </div>
+                <div className="grid-card-title">{a.nome}</div>
+                <div className="grid-card-divider" />
+                <div className="grid-card-info">
+                  <div className="grid-card-info-row">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="3" y="4" width="18" height="16" rx="2" ry="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="7" y1="15" x2="11" y2="15"/>
+                    </svg>
+                    <span>CPF: <strong>{a.cpf}</strong></span>
                   </div>
-                ) : (
-                  <button className="text-btn danger-link" onClick={() => setDesativando(a.cpf)}>
-                    Desativar
-                  </button>
-                )
-              ) : (
-                <button className="text-btn success-link" onClick={() => onReativar(a.cpf)}>
-                  Reativar
-                </button>
-              )}
-              <Badge tone={a.situacao === "ATIVO" ? "green" : "neutral"}>
-                {a.situacao === "ATIVO" ? "Ativo" : "Desativado"}
-              </Badge>
-            </article>
+                  <div className="grid-card-info-row">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/>
+                    </svg>
+                    <span>Usuário: <strong>{a.usuario}</strong></span>
+                  </div>
+                </div>
+              </div>
+            </div>
           ))}
         </div>
       )}
