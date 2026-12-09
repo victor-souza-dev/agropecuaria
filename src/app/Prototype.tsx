@@ -5391,6 +5391,11 @@ function EnviarBrincosPage({
   // ator destinatário escolhido na busca do catálogo único (ATOR_CATALOGO).
   const [destinoTipo, setDestinoTipo] = useState("");
   const [buscaDestino, setBuscaDestino] = useState("");
+  // A lista de titulares abre SÓ com o input em foco/digitação — não ao selecionar o tipo
+  // (padrão autocomplete); foco + portal (createPortal no body) evita o auto-open e o
+  // recorte do menu por ancestral com overflow (o card do stepper clipava os resultados).
+  const [focoDestino, setFocoDestino] = useState(false);
+  const boxDestinoRef = useRef<HTMLDivElement | null>(null);
   const [destino, setDestino] = useState("");
   const [lancamentoId, setLancamentoId] = useState<number | null>(null);
   const [motivo, setMotivo] = useState("");
@@ -6022,7 +6027,7 @@ function EnviarBrincosPage({
                               ? "COMPRADOR — BUSCAR POR NOME OU DOC *"
                               : "DESTINATÁRIO — BUSCAR POR NOME OU DOC *"}
                           </span>
-                          <div className="autocomplete-box">
+                          <div className="autocomplete-box" ref={boxDestinoRef}>
                             <input
                               value={destino || buscaDestino}
                               placeholder={
@@ -6031,15 +6036,34 @@ function EnviarBrincosPage({
                                   : "Escolha o tipo de perfil primeiro..."
                               }
                               disabled={!destinoTipo}
+                              onFocus={() => setFocoDestino(true)}
+                              onBlur={() => setFocoDestino(false)}
                               onChange={(e) => {
                                 setBuscaDestino(e.target.value);
                                 setDestino("");
                               }}
                             />
-                            {/* Listagem dos atores do tipo — aberta enquanto não há
-                                destinatário escolhido; a busca filtra por nome e documento */}
-                            {destinoTipo && !destino && (
-                              <div className="autocomplete-menu">
+                            {/* Listagem dos atores do tipo — abre SÓ com o input em foco
+                                (não ao selecionar o tipo) e via PORTAL no body: ancestral
+                                com overflow clipava o menu absoluto e cortava resultados.
+                                A busca filtra por nome e documento; os itens usam
+                                onMouseDown preventDefault para o blur não comer o clique. */}
+                            {destinoTipo && !destino && focoDestino && boxDestinoRef.current && createPortal(
+                              <div
+                                className="autocomplete-menu"
+                                style={{
+                                  position: "absolute",
+                                  top:
+                                    boxDestinoRef.current.getBoundingClientRect().bottom +
+                                    window.scrollY +
+                                    6,
+                                  left:
+                                    boxDestinoRef.current.getBoundingClientRect().left +
+                                    window.scrollX,
+                                  width:
+                                    boxDestinoRef.current.getBoundingClientRect().width,
+                                }}
+                              >
                                 {atoresDestino.length === 0 ? (
                                   <div className="autocomplete-empty">
                                     Nenhum titular deste tipo na base de cadastro — escolha
@@ -6080,7 +6104,8 @@ function EnviarBrincosPage({
                                     )}
                                   </>
                                 )}
-                              </div>
+                              </div>,
+                              document.body
                             )}
                           </div>
                         </label>
