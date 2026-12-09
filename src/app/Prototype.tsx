@@ -19382,6 +19382,8 @@ function FabricaEstoquePage({
   faixas: typeof numberingRanges;
   segmentosProduzidos: SegmentoProduzido[];
 }) {
+  // Aba ativa — estado de UI local (não persiste; F5 volta à primeira, padrão do protótipo)
+  const [abaEstoque, setAbaEstoque] = useState<"custodia" | "prontos" | "numeracao">("custodia");
   const fabrica = titularPorRole.fabrica;
   // Custódia da fábrica (CR-041) — pieces do titular da fábrica logada (primeira palavra,
   // padrão contagemEstoqueAtor — não colide com os seeds "Identifica Brasil S.A." /
@@ -19436,6 +19438,70 @@ function FabricaEstoquePage({
           produzir — a custódia do destinatário abre no recebimento (fechar+abrir).
         </span>
       </div>
+      {/* Resumo compacto do estoque — os números que estavam nas badges dos painéis sobem
+          para cá (padrão stats-grid dos dashboards); as abas organizam as tabelas no
+          padrão .dash-tabs (Gestão de numeração "Faixas × Solicitações ao PNIB") */}
+      <div className="stats-grid numbering-stats">
+        <article className="stat">
+          <div
+            className={`stat-icon ${custodiaReservada > 0 ? "yellow" : custodiaTotal > 0 ? "green" : "gray"}`}
+          >
+            <Icon name="factory" />
+          </div>
+          <div>
+            <span>Em custódia da fábrica</span>
+            <strong>{custodiaTotal.toLocaleString("pt-BR")}</strong>
+            <small>
+              {custodiaTotal === 0
+                ? "custódia vazia — povoa com a produção (D-3)"
+                : custodiaReservada > 0
+                  ? `${custodiaDisponivel.toLocaleString("pt-BR")} disponíveis · ${custodiaReservada.toLocaleString("pt-BR")} reservados em trânsito`
+                  : "todos disponíveis"}
+            </small>
+          </div>
+        </article>
+        <article className="stat">
+          <div className={`stat-icon ${prontoTotal > 0 ? "green" : "gray"}`}>
+            <Icon name="box" />
+          </div>
+          <div>
+            <span>Prontos para envio</span>
+            <strong>{prontoTotal.toLocaleString("pt-BR")}</strong>
+            <small>brincos produzidos e numerados (Σ dos segmentos)</small>
+          </div>
+        </article>
+        <article className="stat">
+          <div className="stat-icon blue">
+            <Icon name="hash" />
+          </div>
+          <div>
+            <span>Saldo para produzir</span>
+            <strong>{saldoTotalProducao.toLocaleString("pt-BR")}</strong>
+            <small>Σ dos saldos das faixas concedidas</small>
+          </div>
+        </article>
+      </div>
+      <div className="dash-tabs" style={{ marginBottom: 14 }}>
+        <button
+          className={`dash-tab ${abaEstoque === "custodia" ? "active" : ""}`}
+          onClick={() => setAbaEstoque("custodia")}
+        >
+          Custódia da fábrica
+        </button>
+        <button
+          className={`dash-tab ${abaEstoque === "prontos" ? "active" : ""}`}
+          onClick={() => setAbaEstoque("prontos")}
+        >
+          Brincos prontos
+        </button>
+        <button
+          className={`dash-tab ${abaEstoque === "numeracao" ? "active" : ""}`}
+          onClick={() => setAbaEstoque("numeracao")}
+        >
+          Numeração concedida
+        </button>
+      </div>
+      {abaEstoque === "custodia" && (
       <section className="panel">
         <div className="panel-head">
           <div>
@@ -19447,11 +19513,6 @@ function FabricaEstoquePage({
               fecham/movem a custódia
             </p>
           </div>
-          <Badge tone={custodiaTotal > 0 ? (custodiaReservada > 0 ? "yellow" : "green") : "neutral"}>
-            {custodiaTotal > 0
-              ? `${custodiaTotal.toLocaleString("pt-BR")} em custódia · ${custodiaDisponivel.toLocaleString("pt-BR")} disponíveis${custodiaReservada > 0 ? ` · ${custodiaReservada.toLocaleString("pt-BR")} reservados` : ""}`
-              : "custódia vazia"}
-          </Badge>
         </div>
         <div className="table-wrap">
           <table className="data-table">
@@ -19531,6 +19592,8 @@ function FabricaEstoquePage({
           </span>
         </div>
       </section>
+      )}
+      {abaEstoque === "prontos" && (
       <section className="panel">
         <div className="panel-head">
           <div>
@@ -19541,23 +19604,6 @@ function FabricaEstoquePage({
               (ADR-030/CR-018)
             </p>
           </div>
-          <Badge tone={prontoTotal > 0 ? "green" : "yellow"}>
-            {prontoTotal > 0
-              ? `${prontoTotal.toLocaleString("pt-BR")} disponíveis para envio`
-              : "sem brincos prontos"}
-          </Badge>
-        </div>
-        <div className="stats-grid numbering-stats">
-          <article className="stat">
-            <div className="stat-icon green">
-              <Icon name="box" />
-            </div>
-            <div>
-              <span>Prontos para envio</span>
-              <strong>{prontoTotal.toLocaleString("pt-BR")}</strong>
-              <small>brincos produzidos e numerados (Σ dos segmentos)</small>
-            </div>
-          </article>
         </div>
         <div className="table-wrap">
           <table className="data-table">
@@ -19628,6 +19674,8 @@ function FabricaEstoquePage({
           </span>
         </div>
       </section>
+      )}
+      {abaEstoque === "numeracao" && (
       <section className="panel">
         <div className="panel-head">
           <div>
@@ -19637,9 +19685,6 @@ function FabricaEstoquePage({
               e consome o saldo restante por faixa
             </p>
           </div>
-          <Badge tone={saldoTotalProducao > 0 ? "blue" : "yellow"}>
-            Saldo para produzir: {saldoTotalProducao.toLocaleString("pt-BR")} brincos
-          </Badge>
         </div>
         <div className="table-wrap">
           <table className="data-table">
@@ -19724,6 +19769,7 @@ function FabricaEstoquePage({
           </span>
         </div>
       </section>
+      )}
     </div>
   );
 }
