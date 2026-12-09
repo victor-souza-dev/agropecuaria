@@ -5312,7 +5312,7 @@ const enviarIcone: Record<string, string> = {
 // tiposVisiveis o exclui sempre — identificação é ato de rastreabilidade do monolito).
 const enviarDescricaoCurta: Record<string, string> = {
   Venda:
-    "Venda ao comprador — compradores elegíveis pela matriz, leitura individual obrigatória e confirmação antes de concluir.",
+    "Venda de brincos ao comprador — escolha o comprador, leia os brincos e confirme antes de concluir.",
   "Transferência": "Muda a custódia entre dois estocadores, sem venda — a exigência de leitura na declaração segue a regra do seu perfil na matriz.",
   "Devolução": "O brinco volta ao estoque de origem enquanto não foi aplicado a um animal.",
   Perda: "Brinco perdido, extraviado ou inutilizado — sai de circulação com justificativa.",
@@ -5413,7 +5413,7 @@ function EnviarBrincosPage({
   const [unitCode, setUnitCode] = useState("");
   const refUnit = useRef<HTMLInputElement | null>(null);
 
-  // RN-009 — a venda exige leitura individual SEMPRE: o flag ORIGEM é redundante para
+  // RN-009 — a venda exige leitura obrigatória SEMPRE: o flag ORIGEM é redundante para
   // venda (dominio.ts), então a página força o modo leitor para o tipo Venda mesmo com a
   // célula LIVRE na matriz — sem alterar o seed (a venda não tem modo manual).
   const leitorExigido =
@@ -5947,8 +5947,8 @@ function EnviarBrincosPage({
                           {/* Venda: a exigência de leitura é RN-009 (o flag ORIGEM é
                               redundante) — o badge da matriz não a representa */}
                           {m === "Venda" && (
-                            <span title="A venda exige leitura individual sempre — o passo de leitura opera em modo leitor">
-                              <Badge tone="purple">Leitura individual obrigatória</Badge>
+                            <span title="A venda exige leitura sempre — o passo de leitura opera em modo leitor">
+                              <Badge tone="purple">Leitura obrigatória</Badge>
                             </span>
                           )}
                         </div>
@@ -6212,23 +6212,22 @@ function EnviarBrincosPage({
                         : "Escolha unidade a unidade entre os brincos disponíveis na custódia do seu perfil."
                       : leitorExigido
                         ? tipo === "Venda"
-                          ? "Somente o leitor: a venda exige leitura individual (RN-009) — a entrada manual está bloqueada."
+                          ? "Somente o leitor: a venda exige leitura obrigatória — a entrada manual está bloqueada."
                           : "Somente o leitor: a célula Enviar do seu perfil exige leitura — a entrada manual está bloqueada."
                         : "Leitor HID ou digitação manual — o sistema valida o formato, não o hardware."}
                   </p>
                 </div>
                 <div className="passo-form">
-                  {leitorExigido && (
+                  {/* Banner SÓ para células marcadas na matriz — a Venda NÃO tem banner
+                      (09/12): o cabeçalho do passo + os campos readOnly com "Simular
+                      leitura" já comunicam a exigência */}
+                  {leitorExigido && tipo !== "Venda" && (
                     <div className="info-note" style={{ marginTop: 0, borderColor: "#8b6ce0" }}>
                       <Icon name="scan" size={16} />
                       <span>
-                        <Badge tone="purple">
-                          {tipo === "Venda" ? "Leitura individual obrigatória" : "Leitor exigido pela matriz"}
-                        </Badge>{" "}
-                        {tipo === "Venda"
-                          ? "A venda exige a leitura individual do brinco eletrônico (RN-009 — o flag ORIGEM é redundante para venda)"
-                          : `A célula Enviar do seu perfil (${labelPerfil(perfil)} · ${tipo} · Enviar) exige a leitura do brinco eletrônico`}{" "}
-                        — {tipo === "Transferência" || tipo === "Venda" ? "nas duas formas de seleção (por faixa e por unidade) " : "os campos abaixo "}
+                        <Badge tone="purple">Leitor exigido pela matriz</Badge>{" "}
+                        {`A célula Enviar do seu perfil (${labelPerfil(perfil)} · ${tipo} · Enviar) exige a leitura do brinco eletrônico`}{" "}
+                        — {tipo === "Transferência" ? "nas duas formas de seleção (por faixa e por unidade) " : "os campos abaixo "}
                         aceitam somente o leitor; use <strong>Simular leitura</strong> para
                         demonstrar. A entrada manual está bloqueada.
                       </span>
@@ -6308,7 +6307,7 @@ function EnviarBrincosPage({
                           </Badge>
                           <small style={{ color: "#84909e" }}>
                             {tipo === "Venda"
-                              ? "Entrada manual bloqueada — a venda é sempre por leitura individual (RN-009)."
+                              ? "Entrada manual bloqueada — a venda é sempre por leitura obrigatória."
                               : "Entrada manual desabilitada pela matriz — o foco permanece nos campos do leitor."}
                           </small>
                         </div>
@@ -6351,7 +6350,7 @@ function EnviarBrincosPage({
                         </Badge>
                         <small style={{ color: "#84909e" }}>
                           {tipo === "Venda"
-                            ? "Entrada manual bloqueada — a venda é sempre por leitura individual (RN-009)."
+                            ? "Entrada manual bloqueada — a venda é sempre por leitura obrigatória."
                             : "Entrada manual desabilitada pela matriz — o foco permanece no campo do leitor."}
                         </small>
                       </div>
@@ -6483,7 +6482,7 @@ function EnviarBrincosPage({
                     {tipo === "Venda" && (
                       <div className="envio-resumo-linha">
                         <span>Leitura</span>
-                        <strong>Individual — RN-009 (somente leitor)</strong>
+                        <strong>Obrigatória (somente leitor)</strong>
                       </div>
                     )}
                     {modoUnidade ? (
