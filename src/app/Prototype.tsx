@@ -9689,11 +9689,13 @@ function InfoTip({ texto }: { texto: string }) {
 
 // Painel de atendentes da PJ — COMPARTILHADO por três consumidores: a ficha da Habilitação
 // (SEAPI gerencia em nome da PJ), a ficha da fábrica (Cadastro de Fábricas) e a tela
-// "Meus atendentes" da loja logada (ela mesma gerencia — RN-001). Cards com badge de
-// situação + desativação lógica com chips de confirmação + reativação DIRETA na própria
-// linha (ação segura — sem diálogo; o desativar é que confirma). O vínculo fica por conta
-// do chamador (página dedicada na Habilitação/fábrica; página dedicada /meus-atendentes/novo
-// na loja).
+// "Meus atendentes" da loja logada (ela mesma gerencia — RN-001). Visão dupla cards × tabela
+// com o toggle segmentado das demais telas (08/12/2026 — viewMode "cards" | "lista", padrão
+// da tela de Automações de geração do SEAPI; UI local — não persiste, F5 volta ao padrão
+// cards) com AÇÕES IDÊNTICAS nas duas visões: badge de situação + desativação lógica com
+// chips de confirmação + reativação DIRETA na própria linha/card (ação segura — sem diálogo;
+// o desativar é que confirma). O vínculo fica por conta do chamador (página dedicada na
+// Habilitação/fábrica; página dedicada /meus-atendentes/novo na loja).
 function PainelAtendentes({
   lista,
   desativando,
@@ -9718,6 +9720,34 @@ function PainelAtendentes({
   // mantêm o cabeçalho (a entrada do fluxo inline é o botão do panel-head).
   ocultarCabecalho?: boolean;
 }) {
+  // Toggle segmentado cards × tabela — convenção copiada da tela de Automações de geração
+  // (layout-toggle com os ícones lista/grade). Na loja (sem cabeçalho interno) o toggle
+  // ganha uma barra própria; nas fichas fica no panel-head, ao lado do botão de habilitar.
+  const [viewMode, setViewMode] = useState<"cards" | "lista">("cards");
+  const toggleVisao = (
+    <div className="layout-toggle" role="group" aria-label="Formato de exibição do painel">
+      <button
+        className={`layout-btn ${viewMode === "lista" ? "active" : ""}`}
+        onClick={() => setViewMode("lista")}
+        title="Tabela"
+        aria-label="Visualização em tabela"
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
+        </svg>
+      </button>
+      <button
+        className={`layout-btn ${viewMode === "cards" ? "active" : ""}`}
+        onClick={() => setViewMode("cards")}
+        title="Cards"
+        aria-label="Visualização em cards"
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>
+        </svg>
+      </button>
+    </div>
+  );
   return (
     <section className="panel tag-info-panel atendentes-painel" id={idAncora}>
       {!ocultarCabecalho && (
@@ -9727,6 +9757,7 @@ function PainelAtendentes({
           <span>Usuários autorizados a operar em nome da PJ</span>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          {toggleVisao}
           <div className="stat-icon green">
             <Icon name="users" size={18} />
           </div>
@@ -9736,10 +9767,72 @@ function PainelAtendentes({
         </div>
       </div>
       )}
+      {ocultarCabecalho && lista.length > 0 && (
+        <div className="panel-tools">{toggleVisao}</div>
+      )}
       {lista.length === 0 ? (
         <p className="modal-copy" style={{ padding: "0 20px 14px" }}>
           {textoVazio}
         </p>
+      ) : viewMode === "lista" ? (
+        <div className="atendentes-tabela">
+          <div className="table-container">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Atendente</th>
+                  <th>CPF</th>
+                  <th>Usuário</th>
+                  <th>Situação</th>
+                  <th className="th-actions">Ações</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lista.map((a) => (
+                  <tr key={a.cpf} className={a.situacao === "ATIVO" ? "" : "row-inativa"}>
+                    <td>
+                      <div className="attendant-cell">
+                        <div className="initials">{iniciaisNome(a.nome)}</div>
+                        <strong>{a.nome}</strong>
+                      </div>
+                    </td>
+                    <td>{a.cpf}</td>
+                    <td>{a.usuario}</td>
+                    <td>
+                      <Badge tone={a.situacao === "ATIVO" ? "green" : "neutral"}>
+                        {a.situacao === "ATIVO" ? "Ativo" : "Desativado"}
+                      </Badge>
+                    </td>
+                    <td className="td-actions">
+                      <div className="action-cell">
+                        {a.situacao === "ATIVO" ? (
+                          desativando === a.cpf ? (
+                            <div className="chip-set">
+                              <button className="chip active" onClick={() => onDesativar(a.cpf)}>
+                                Confirmar
+                              </button>
+                              <button className="chip" onClick={() => setDesativando(null)}>
+                                Cancelar
+                              </button>
+                            </div>
+                          ) : (
+                            <button className="text-btn danger-link" onClick={() => setDesativando(a.cpf)}>
+                              Desativar
+                            </button>
+                          )
+                        ) : (
+                          <button className="text-btn success-link" onClick={() => onReativar(a.cpf)}>
+                            Reativar
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       ) : (
         <div className="attendants">
           {lista.map((a) => (
