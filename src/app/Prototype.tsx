@@ -5405,8 +5405,9 @@ function EnviarBrincosPage({
   // Passo 3 com DUAS visões (Transferência — 08/12; mesmo design canônico do Recebimento):
   // "faixa" = visão histórica (2 códigos) · "unidade" = seleção brinco a brinco (manual
   // pela custódia do remetente SEM exigência de leitor; via leitura HID COM exigência).
-  // Mistura de unidades acumuladas ao trocar de visão NÃO é exigida aqui (seleção do que
-  // enviar, não conferência) — a troca descarta a seleção em curso (honesto e simples).
+  // ACUMULATIVO (09/12 — decisão do operador): a faixa lida e as unidades avulsas CONVIVEM
+  // no mesmo envio (mesmo modelo do Recebimento — RN-015/ADR-032); trocar de visão NÃO
+  // descarta a seleção em curso, só a leitura dos campos do modo anterior sai.
   const [modoSelecao, setModoSelecao] = useState<"faixa" | "unidade">("faixa");
   const [buscaUnidade, setBuscaUnidade] = useState("");
   const [unidadesSelecionadas, setUnidadesSelecionadas] = useState<string[]>([]);
@@ -5505,6 +5506,11 @@ function EnviarBrincosPage({
   const faixaQtd =
     inicio && fim && Number(fim) > Number(inicio) ? Number(fim) - Number(inicio) + 1 : 0;
   const leituraRecebida = !!inicio && !!fim;
+  // 09/12 — seleção ACUMULATIVA do envio: a faixa consolidada (ambos os códigos lidos com
+  // intervalo válido) e as unidades avulsas convivem no MESMO envio; o total é a soma e a
+  // sobreposição entre as duas seleções é erro honesto nas duas direções (§19.3).
+  const temFaixa = leituraRecebida && faixaQtd > 0;
+  const totalEnvio = faixaQtd + unidadesSelecionadas.length;
 
   // ===== Modo POR UNIDADE do envio (Transferência — 08/12) =====
   // SEM exigência de leitor → seleção MANUAL na lista da custódia do remetente
@@ -5536,6 +5542,17 @@ function EnviarBrincosPage({
       erros.push("Brinco não está na sua custódia — só pode enviar quem está sob a sua posse.");
       return erros;
     }
+    // 09/12 — consistência entre as seleções acumuladas: a unidade lida não pode cair
+    // DENTRO da faixa já selecionada do mesmo envio (erro honesto, padrão do Recebimento).
+    if (temFaixa) {
+      const n = Number(code);
+      if (n >= Number(inicio) && n <= Number(fim)) {
+        erros.push(
+          `Brinco já selecionado — integra a faixa ${formatarCodigoRecebimento(inicio)} → ${formatarCodigoRecebimento(fim)} do envio.`,
+        );
+        return erros;
+      }
+    }
     return erros;
   }
   function adicionarUnidade(valor = unitCode) {
@@ -5551,28 +5568,52 @@ function EnviarBrincosPage({
     }
     setUnidadesSelecionadas((corrente) => [...corrente, code]);
     setUnitCode("");
-    setErro("");
+    // A adição de uma unidade fora da faixa NÃO resolve a sobreposição já apontada — o
+    // erro da faixa continua valendo; qualquer outro erro de leitura rejeitada sai.
+    setErro(erro.startsWith("A faixa inclui") ? erro : "");
     refUnit.current?.focus();
   }
-  // "Simular leitura" do modo unidade: o próximo brinco AINDA NÃO SELECIONADO da custódia
-  // do remetente (mesmo espírito do simularUnidade do Recebimento).
+  // "Simular leitura" do modo unidade: o próximo brinco AINDA NÃO SELECIONADO e FORA da
+  // faixa consolidada (09/12 — faixa e unidades convivem no envio; a simulação acumula de
+  // forma legítima, deixando as unidades DENTRO da faixa para o erro honesto de
+  // sobreposição — mesmo espírito do simularUnidade do Recebimento).
   function simularUnidadeEnvio() {
-    const proximo = custodiaDoRemetente.find((p) => !unidadesSelecionadas.includes(p.code));
+    const dentroDaFaixa = (code: string) =>
+      temFaixa && Number(code) >= Number(inicio) && Number(code) <= Number(fim);
+    const proximo = custodiaDoRemetente.find(
+      (p) => !unidadesSelecionadas.includes(p.code) && !dentroDaFaixa(p.code),
+    );
     if (!proximo) {
       setErro("Todos os brincos disponíveis na sua custódia já foram selecionados.");
       return;
     }
     adicionarUnidade(proximo.code);
   }
-  // Seleção manual na lista (clique alterna; código vem da própria custódia — sem erro)
+  // Seleção manual na lista (clique alterna; o código vem da própria custódia — formato e
+  // posse passam por definição, mas a sobreposição com a faixa consolidada segue valendo)
   function alternarUnidade(code: string) {
-    setErro("");
-    setUnidadesSelecionadas((corrente) =>
-      corrente.includes(code) ? corrente.filter((c) => c !== code) : [...corrente, code],
-    );
+    if (unidadesSelecionadas.includes(code)) {
+      removerUnidade(code);
+      return;
+    }
+    const erros = validarUnidadeEnvio(code);
+    if (erros.length > 0) {
+      setErro(erros[0]);
+      return;
+    }
+    setUnidadesSelecionadas((corrente) => [...corrente, code]);
+    setErro(erro.startsWith("A faixa inclui") ? erro : "");
   }
   function removerUnidade(code: string) {
-    setUnidadesSelecionadas((corrente) => corrente.filter((c) => c !== code));
+    const restante = unidadesSelecionadas.filter((c) => c !== code);
+    setUnidadesSelecionadas(restante);
+    // Sem a unidade removida, a sobreposição com a faixa consolidada pode deixar de valer:
+    // se o erro atual era o da faixa, reavalia com o restante (limpa quando saiu de cena;
+    // outros erros permanecem — a remoção não resolve nada além da sobreposição).
+    if (leituraRecebida) {
+      const sobreposicao = erroSobreposicaoFaixa(inicio, fim, restante);
+      setErro(sobreposicao || (erro.startsWith("A faixa inclui") ? "" : erro));
+    }
   }
 
   function validarFaixa(iV: string, fV: string): string[] {
@@ -5588,6 +5629,17 @@ function EnviarBrincosPage({
     return erros;
   }
 
+  // 09/12 — consistência na outra direção: a faixa declarada não pode conter unidades já
+  // selecionadas do mesmo envio (erro honesto, com a contagem; 1 unidade no singular).
+  function erroSobreposicaoFaixa(iV: string, fV: string, lista: string[]): string {
+    if (lista.length === 0) return "";
+    const dentro = lista.filter((c) => Number(c) >= Number(iV) && Number(c) <= Number(fV));
+    if (dentro.length === 0) return "";
+    return dentro.length === 1
+      ? "A faixa inclui 1 unidade já selecionada — remova-a ou ajuste a faixa."
+      : `A faixa inclui ${dentro.length} unidades já selecionadas — remova-as ou ajuste a faixa.`;
+  }
+
   function concluirLeitura(iV: string, fV: string) {
     const erros = validarFaixa(iV, fV);
     if (erros.length === 0 && tipo === "Devolução" && lancamentoEscolhido) {
@@ -5595,6 +5647,10 @@ function EnviarBrincosPage({
       if (Number(iV) < partes[0] || Number(fV) > partes[1]) {
         erros.push("A faixa lida não corresponde ao lançamento escolhido — confira a leitura.");
       }
+    }
+    if (erros.length === 0) {
+      const sobreposicao = erroSobreposicaoFaixa(iV, fV, unidadesSelecionadas);
+      if (sobreposicao) erros.push(sobreposicao);
     }
     setErro(erros[0] ?? "");
   }
@@ -5661,27 +5717,27 @@ function EnviarBrincosPage({
     setErro("");
   }
 
-  // Troca de visão do passo 3 (Transferência): a seleção em curso é DESCARTADA (aqui é
-  // seleção do que enviar, não conferência — mistura de unidades acumuladas não é exigida;
-  // honesto e simples, espelho do trocarModo do Recebimento).
+  // Troca de visão do passo 3 (Transferência/Venda — 09/12): a seleção ACUMULA entre as
+  // visões — faixa lida + unidades avulsas convivem no mesmo envio (mesmo modelo do
+  // Recebimento, RN-015/ADR-032; aqui é seleção do que enviar e a mistura é legítima).
+  // Só a leitura EM CURSO do modo anterior sai (código pela metade e o filtro da busca não
+  // sobrevivem à troca); a seleção consolidada é REVALIDADA — sobreposição faixa ×
+  // unidades continua bloqueando nas duas visões.
   function trocarModoSelecao(modo: "faixa" | "unidade") {
     setModoSelecao(modo);
-    setErro("");
-    setInicio("");
-    setFim("");
     setUnitCode("");
-    setUnidadesSelecionadas([]);
     setBuscaUnidade("");
+    if (leituraRecebida) concluirLeitura(inicio, fim);
+    else setErro("");
   }
 
   // Continuar: tipo escolhido no passo 1; tipo de perfil + destinatário/comprador escolhidos
   // no 2 (Transferência × Venda — destino em dois níveis), lançamento escolhido (Devolução)
   // ou justificativa preenchida (Perda); seleção válida no 3 (leitura — 09/12: o passo 3
   // ficou SÓ a seleção, o resumo mudou para o passo 4). Concluir: passo 4 com a seleção
-  // ainda válida e sem erro.
-  const selecaoValida = modoUnidade
-    ? unidadesSelecionadas.length > 0
-    : leituraRecebida;
+  // ainda válida e sem erro. 09/12 — ACUMULATIVO: vale o TOTAL do envio (> 0 — faixa OU
+  // unidades OU ambos, sem sobreposição — o erro honesto bloqueia nas duas direções).
+  const selecaoValida = totalEnvio > 0;
   const podeAvancar =
     passo === 1
       ? !!tipo
@@ -5719,17 +5775,23 @@ function EnviarBrincosPage({
         ];
 
   function declarar() {
-    // Quantidade correta por modo: faixa = intervalo lido; unidade = unidades selecionadas
-    const qtd = modoUnidade ? unidadesSelecionadas.length : faixaQtd;
+    // 09/12 — quantidade = TOTAL combinado do envio (faixa + unidades avulsas); o notify
+    // menciona a composição quando o envio é misto e só o número quando single-mode.
+    const qtd = totalEnvio;
+    const composicao =
+      temFaixa && unidadesSelecionadas.length > 0
+        ? ` (faixa + ${unidadesSelecionadas.length} ${unidadesSelecionadas.length === 1 ? "unidade avulsa" : "unidades avulsas"})`
+        : "";
     if (tipo === "Transferência") {
       // A mensagem usa o NOME DO ATOR de destino (destino = titular do catálogo, não o
       // rótulo do perfil) — a custódia muda entre titulares concretos.
-      notify(`${qtd} brincos transferidos para ${destino} — lançamento registrado na cadeia de custódia.`);
+      notify(`${qtd} brincos transferidos para ${destino}${composicao} — lançamento registrado na cadeia de custódia.`);
     } else if (tipo === "Devolução") {
       // CR-041/D-7a: devolução de brincos recebidos do ENVIO DA FÁBRICA — o brinco volta à
       // custódia do ator anterior (a fábrica) como Disponível, e o segmento é reintegrado
       // nos prontos da fábrica (detalhe de implementação — os brincos existem de novo lá).
-      const faixaLida = modoUnidade ? null : { ini: inicio, fim: fim, qtd: faixaQtd };
+      // Devolução é faixa-only (sem toggle) — a seleção acumulativa não alcança este tipo.
+      const faixaLida = temFaixa ? { ini: inicio, fim: fim, qtd: faixaQtd } : null;
       if (
         lancamentoEscolhido &&
         perfilDeAtor(lancamentoEscolhido.from) === "FABRICA" &&
@@ -5751,22 +5813,26 @@ function EnviarBrincosPage({
         const aprovador =
           destinoRegraVenda?.aprovacao?.aprovador === "SEAPI" ? "a SEAPI" : "o comprador";
         notify(
-          `Venda declarada — ${qtd} brincos para ${destino} aguardam aprovação de ${aprovador}: pendência aberta na Central com reserva na sua custódia.`,
+          `Venda declarada — ${qtd} brincos para ${destino}${composicao} aguardam aprovação de ${aprovador}: pendência aberta na Central com reserva na sua custódia.`,
         );
       } else {
         // RN-006 — crédito imediato: quando o comprador é o titular do papel produtor,
         // o banner "CRÉDITO IMEDIATO" acende no estoque dele (mesma fatia de mundo que
-        // o fluxo dedicado alimentava).
+        // o fluxo dedicado alimentava). 09/12 — as tags vêm da seleção COMBINADA: a faixa
+        // lida expande para os N brincos do intervalo + as unidades avulsas lidas.
         if (destino === atorPorRole.produtor) {
-          const tags = modoUnidade
-            ? unidadesSelecionadas
-            : Array.from({ length: faixaQtd }, (_, i) =>
-                String(Number(inicio) + i).padStart(inicio.length, "0"),
-              );
+          const tags = [
+            ...(temFaixa
+              ? Array.from({ length: faixaQtd }, (_, i) =>
+                  String(Number(inicio) + i).padStart(inicio.length, "0"),
+                )
+              : []),
+            ...unidadesSelecionadas,
+          ];
           setProducerAdded(tags);
         }
         notify(
-          `${qtd} brincos vendidos para ${destino} — custódia creditada ao comprador no ato. Venda definitiva: a saída posterior é apenas por devolução/estorno.`,
+          `${qtd} brincos vendidos para ${destino}${composicao} — custódia creditada ao comprador no ato. Venda definitiva: a saída posterior é apenas por devolução/estorno.`,
         );
       }
     } else {
@@ -6409,11 +6475,13 @@ function EnviarBrincosPage({
                       </div>
                     </>
                   ))}
-                  {/* Chips da seleção em curso (comum às duas formas do modo unidade) */}
-                  {modoUnidade && unidadesSelecionadas.length > 0 && (
+                  {/* Chips das unidades avulsas (09/12 — visíveis nas DUAS visões quando
+                      houver: a seleção acumula entre as formas e a remoção individual fica
+                      acessível de qualquer visão) + total acumulado do envio ao vivo */}
+                  {unidadesSelecionadas.length > 0 && (
                     <div>
                       <span className="filter-label" style={{ display: "block", marginBottom: 8 }}>
-                        SELECIONADOS ({unidadesSelecionadas.length}) — CLIQUE PARA REMOVER
+                        UNIDADES AVULSAS ({unidadesSelecionadas.length}) — CLIQUE PARA REMOVER
                       </span>
                       <div className="chip-set">
                         {unidadesSelecionadas.map((code) => (
@@ -6430,6 +6498,23 @@ function EnviarBrincosPage({
                       </div>
                     </div>
                   )}
+                  {totalEnvio > 0 && (
+                    <div className="envio-status" style={{ display: "flex", alignItems: "center", gap: 10, margin: 0 }}>
+                      <Badge tone="green">
+                        {`Total do envio: ${totalEnvio.toLocaleString("pt-BR")} ${totalEnvio === 1 ? "brinco" : "brincos"}`}
+                      </Badge>
+                      <small style={{ color: "#84909e" }}>
+                        {[
+                          temFaixa ? `faixa de ${faixaQtd.toLocaleString("pt-BR")} brincos` : "",
+                          unidadesSelecionadas.length > 0
+                            ? `${unidadesSelecionadas.length.toLocaleString("pt-BR")} ${unidadesSelecionadas.length === 1 ? "unidade avulsa" : "unidades avulsas"}`
+                            : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" + ")}
+                      </small>
+                    </div>
+                  )}
                   {erro && (
                     <p className="dual-reader-error">
                       <Icon name="alert" size={14} />
@@ -6437,7 +6522,9 @@ function EnviarBrincosPage({
                     </p>
                   )}
                   <span className="passo-dica">
-                    Seleção concluída — o próximo passo resume as escolhas antes da declaração.
+                    {tipo === "Transferência" || tipo === "Venda"
+                      ? "A seleção acumula entre as formas — faixa e unidades avulsas convivem no mesmo envio; o próximo passo resume as escolhas."
+                      : "Seleção concluída — o próximo passo resume as escolhas antes da declaração."}
                   </span>
                 </div>
               </div>
@@ -6485,26 +6572,33 @@ function EnviarBrincosPage({
                         <strong>Obrigatória (somente leitor)</strong>
                       </div>
                     )}
-                    {modoUnidade ? (
-                      <div className="envio-resumo-linha">
-                        <span>Unidades selecionadas</span>
-                        <strong>
-                          {unidadesSelecionadas.length > 0
-                            ? `${unidadesSelecionadas.length.toLocaleString("pt-BR")} ${unidadesSelecionadas.length === 1 ? "brinco" : "brincos"}`
-                            : "—"}
-                        </strong>
-                      </div>
-                    ) : (
+                    {/* 09/12 — ACUMULATIVO: as linhas convivem quando houver (faixa +
+                        unidades avulsas no mesmo envio) e o total é a soma das duas */}
+                    {temFaixa && (
                       <>
                         <div className="envio-resumo-linha">
                           <span>Faixa</span>
-                          <strong>{inicio && fim ? `${formatarCodigoRecebimento(inicio)} → ${formatarCodigoRecebimento(fim)}` : "—"}</strong>
+                          <strong>{`${formatarCodigoRecebimento(inicio)} → ${formatarCodigoRecebimento(fim)}`}</strong>
                         </div>
                         <div className="envio-resumo-linha">
-                          <span>Quantidade</span>
-                          <strong>{faixaQtd > 0 ? `${faixaQtd.toLocaleString("pt-BR")} brincos` : "—"}</strong>
+                          <span>Quantidade da faixa</span>
+                          <strong>{`${faixaQtd.toLocaleString("pt-BR")} brincos`}</strong>
                         </div>
                       </>
+                    )}
+                    {unidadesSelecionadas.length > 0 && (
+                      <div className="envio-resumo-linha">
+                        <span>Unidades avulsas</span>
+                        <strong>
+                          {`${unidadesSelecionadas.length.toLocaleString("pt-BR")} ${unidadesSelecionadas.length === 1 ? "brinco" : "brincos"}`}
+                        </strong>
+                      </div>
+                    )}
+                    {totalEnvio > 0 && (
+                      <div className="envio-resumo-linha">
+                        <span>Total do envio</span>
+                        <strong>{`${totalEnvio.toLocaleString("pt-BR")} brincos`}</strong>
+                      </div>
                     )}
                   </div>
                   {tipo === "Venda" &&
@@ -9613,6 +9707,10 @@ function MeusAtendentesPage() {
 // vínculo novo; CPF já cadastrado NESTA PJ e desativado → reativação aqui mesmo. Cancelar
 // e back-link voltam para a listagem. Guarda de papel: "meus-atendentes" só está no menu
 // da loja — outro papel na URL cai no fallback da casca e o redirect canônico age.
+// 09/12 — privacidade: a alocação aqui é SOMENTE POR CPF (somenteCpf) — a loja-PJ não
+// navega nomes de PFs da base do portal que não têm relação com o estabelecimento. A busca
+// por nome permanece EXCLUSIVA da SEAPI (ficha do estocador §2.5 e ficha da fábrica —
+// autoridade da cadeia; as duas são fluxos da SEAPI gerindo em nome da PJ).
 export function AlocarAtendentesPage() {
   const context = useOutletContext<PrototypeContext>();
   const { role, notify, atendentes, setAtendentes } = context;
@@ -9676,6 +9774,7 @@ export function AlocarAtendentesPage() {
         notify={notify}
         onVincular={vincular}
         onCancelar={voltar}
+        somenteCpf
       />
     </div>
   );
@@ -12766,12 +12865,42 @@ const municipiosRS = [
 // idênticas às das lojas: CPF obrigatório/válido na base (ERR-001) e CPF já vinculado à
 // MESMA PJ (ERR-021 — vale por PJ: loja × fábrica). O chamador grava o estado, registra
 // auditoria e notifica; só PJ habilita (ERR-011) — guard feito pela página chamadora.
+// Máscara progressiva de CPF (000.000.000-00) — só dígitos entram, no máximo 11; usada no
+// modo SOMENTE CPF do BaseBuscaAtendente (09/12 — privacidade da alocação da loja).
+function mascararCpf(valor: string): string {
+  const d = valor.replace(/\D/g, "").slice(0, 11);
+  if (d.length <= 3) return d;
+  if (d.length <= 6) return `${d.slice(0, 3)}.${d.slice(3)}`;
+  if (d.length <= 9) return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6)}`;
+  return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`;
+}
+// Igualdade de CPF na base considerando o MOCK MASCARADO de PFS_BASE_LEGADO: os CPFs do
+// seed têm o miolo oculto (045.***.***-11), então a consulta EXATA por CPF compara dígito
+// a dígito nas posições visíveis — `*` casa com qualquer dígito. No produto real a base
+// guarda o CPF completo e a comparação é de igualdade simples dos 11 dígitos.
+function cpfCasa(cpfBase: string, cpfEntrada: string): boolean {
+  if (cpfBase.length !== cpfEntrada.length) return false;
+  for (let i = 0; i < cpfBase.length; i++) {
+    const b = cpfBase[i];
+    if (b === "*" || b === "." || b === "-") continue;
+    if (b !== cpfEntrada[i]) return false;
+  }
+  return true;
+}
+
+// Busca de PF para o vínculo de atendente, com DOIS modos (prop `somenteCpf` — 09/12):
+// • padrão (SEAPI — ficha do estocador §2.5 e ficha da fábrica): busca por NOME ou CPF com
+//   lista navegável da base do portal — a SEAPI é a autoridade da cadeia e o modo fica como está;
+// • somenteCpf (alocação da loja — AlocarAtendentesPage §21.1): campo único de CPF mascarado,
+//   consulta EXATA só com os 11 dígitos completos e SEM lista de nomes — uma PJ não navega
+//   PFs que não têm relação com o estabelecimento (decisão de privacidade do operador).
 function BaseBuscaAtendente({
   existentes,
   notify,
   onVincular,
   onCancelar,
   rotuloAcao = "Habilitar atendente",
+  somenteCpf = false,
 }: {
   existentes: Atendente[];
   notify: (m: string) => void;
@@ -12781,6 +12910,7 @@ function BaseBuscaAtendente({
   ) => void;
   onCancelar: () => void;
   rotuloAcao?: string;
+  somenteCpf?: boolean;
 }) {
   const [busca, setBusca] = useState("");
   const [selecionada, setSelecionada] = useState<{ cpf: string; nome: string; usuario: string; cidade: string } | null>(null);
@@ -12789,11 +12919,25 @@ function BaseBuscaAtendente({
   const [idx, setIdx] = useState(-1);
   const digitos = busca.replace(/\D/g, "");
   const q = busca.trim().toLowerCase();
-  const filtradas = PFS_BASE_LEGADO.filter(
-    (p) =>
-      (digitos.length > 0 && p.cpf.replace(/\D/g, "").includes(digitos)) ||
-      (q.length > 0 && p.nome.toLowerCase().includes(q)),
-  );
+  const filtradas = somenteCpf
+    ? []
+    : PFS_BASE_LEGADO.filter(
+        (p) =>
+          (digitos.length > 0 && p.cpf.replace(/\D/g, "").includes(digitos)) ||
+          (q.length > 0 && p.nome.toLowerCase().includes(q)),
+      );
+  // Modo somenteCpf: a consulta EXATA dispara só com o CPF completo (11 dígitos); enquanto
+  // incompleto, sem consulta e sem resultado. A pessoa encontrada é derivada do estado do
+  // campo (sem lista, sem seleção por clique) e o card da pessoa aparece sozinho.
+  const encontradaPorCpf =
+    somenteCpf && digitos.length === 11
+      ? PFS_BASE_LEGADO.find((p) => cpfCasa(p.cpf, busca)) ?? null
+      : null;
+  const alvo = somenteCpf ? encontradaPorCpf : selecionada;
+  const erroConsulta =
+    somenteCpf && digitos.length === 11 && !encontradaPorCpf
+      ? "CPF não encontrado na base do portal — verifique os dígitos ou procure a Secretaria."
+      : "";
   function selecionar(p: { cpf: string; nome: string; usuario: string; cidade: string }) {
     setSelecionada(p);
     setBusca(p.cpf);
@@ -12803,14 +12947,16 @@ function BaseBuscaAtendente({
   }
   function confirmar() {
     const escolhido =
-      selecionada ??
-      (busca.trim()
-        ? PFS_BASE_LEGADO.find(
-            (p) =>
-              (digitos.length > 0 && p.cpf.replace(/\D/g, "").includes(digitos)) ||
-              p.nome.toLowerCase() === q,
-          )
-        : undefined);
+      somenteCpf
+        ? encontradaPorCpf ?? undefined
+        : selecionada ??
+          (busca.trim()
+            ? PFS_BASE_LEGADO.find(
+                (p) =>
+                  (digitos.length > 0 && p.cpf.replace(/\D/g, "").includes(digitos)) ||
+                  p.nome.toLowerCase() === q,
+              )
+            : undefined);
     if (!escolhido) {
       setErro(
         digitos.length === 0
@@ -12838,13 +12984,47 @@ function BaseBuscaAtendente({
       <div className="panel-head">
         <div>
           <h2>Pessoa física para o vínculo</h2>
-          <p>Busque na base do portal por nome ou CPF e confirme o vínculo</p>
+          <p>
+            {somenteCpf
+              ? "Informe o CPF completo da pessoa e confirme o vínculo"
+              : "Busque na base do portal por nome ou CPF e confirme o vínculo"}
+          </p>
         </div>
         <div className="stat-icon green">
           <Icon name="users" size={18} />
         </div>
       </div>
       <div className="modal-body form-grid" style={{ flex: 1, alignContent: "start" }}>
+        {somenteCpf ? (
+          <label className="wide">
+            <span>CPF DA PESSOA *</span>
+            <div className="autocomplete-box">
+              <input
+                value={busca}
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder="Digite o CPF completo da pessoa…"
+                onChange={(e) => {
+                  const d = e.target.value.replace(/\D/g, "").slice(0, 11);
+                  setBusca(mascararCpf(d));
+                  setSelecionada(null);
+                  setErro("");
+                  setListaAberta(false);
+                  setIdx(-1);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && alvo) {
+                    e.preventDefault();
+                    confirmar();
+                  }
+                }}
+              />
+              {(erroConsulta || erro) && (
+                <span className="field-error">{erroConsulta || erro}</span>
+              )}
+            </div>
+          </label>
+        ) : (
         <label className="wide">
           <span>BUSCAR PESSOA FÍSICA POR CPF OU NOME *</span>
           <div className="autocomplete-box">
@@ -12904,14 +13084,16 @@ function BaseBuscaAtendente({
             {erro && <span className="field-error">{erro}</span>}
           </div>
         </label>
-        {selecionada && (
+        )}
+        {alvo && (
           <div className="allocation-note wide" style={{ alignItems: "flex-start" }}>
             <Icon name="users" />
             <div>
               <span>PESSOA SELECIONADA NA BASE DO PORTAL</span>
-              <strong>{selecionada.nome}</strong>
-              <small>CPF {selecionada.cpf}</small>
-              <small>{selecionada.cidade}</small>
+              <strong>{alvo.nome}</strong>
+              <small>CPF {alvo.cpf}</small>
+              {somenteCpf && <small>Usuário {alvo.usuario}</small>}
+              <small>{alvo.cidade}</small>
             </div>
             <Badge tone="green">Encontrada na base do portal</Badge>
           </div>
@@ -12923,8 +13105,8 @@ function BaseBuscaAtendente({
         </button>
         <button
           className="btn primary"
-          disabled={!selecionada}
-          title={selecionada ? undefined : "Selecione uma pessoa da base do portal"}
+          disabled={!alvo}
+          title={alvo ? undefined : somenteCpf ? "Digite o CPF completo da pessoa" : "Selecione uma pessoa da base do portal"}
           onClick={confirmar}
         >
           {rotuloAcao}
