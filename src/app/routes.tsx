@@ -49,10 +49,10 @@ export const router = createBrowserRouter([
         element: <ModulePage page="recebimento" />,
       },
       {
-        path: "venda",
-        element: <ModulePage page="venda" />,
-      },
-      {
+        // A rota dedicada da Venda saiu (09/12/2026 — decisão do operador): a venda é
+        // declarada INLINE no passo "Comprador" da tela Enviar brincos (/enviar). Sem
+        // redirect loader: nada aponta mais para cá — o menu saiu junto e a canonização
+        // de URL da casca resolve qualquer deep link legado para a primeira tela do papel.
         path: "historico",
         element: <ModulePage page="historico" />,
       },

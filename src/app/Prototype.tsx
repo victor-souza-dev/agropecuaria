@@ -31,7 +31,6 @@ import { useContextoPapel } from "./useContextoPapel";
 type Page =
   | "estoque"
   | "recebimento"
-  | "venda"
   | "enviar"
   | "historico"
   | "habilitacao"
@@ -46,7 +45,9 @@ type Page =
   | "automacoes"
   | "solicitar";
 type Modal = null | {
-  type: "transferir" | "perda" | "venda" | "devolver" | "estornar" | "reset-demo";
+  // "venda" saiu (09/12/2026): a venda é declarada inline no Enviar brincos — sem modal
+  // de confirmação dedicado (o passo 4 Confirmação cumpre o papel — RN-010).
+  type: "transferir" | "perda" | "devolver" | "estornar" | "reset-demo";
   id?: number;
 };
 
@@ -211,8 +212,10 @@ type PrototypeContext = {
     quantity: number,
     opts?: { fabricaIds?: number[] },
   ) => void;
-  startSale: (tags: string[], producer: string) => void;
-  saleReset: number;
+  // RN-006 — crédito imediato na venda: a declaração inline da venda (Enviar brincos,
+  // 09/12) alimenta o banner "CRÉDITO IMEDIATO" do estoque do produtor — mesma fatia
+  // de mundo que o fluxo dedicado alimentava (a tela dedicada §8 foi removida).
+  setProducerAdded: React.Dispatch<React.SetStateAction<string[]>>;
   moves: typeof initialMoves;
   expanded: number | null;
   setExpanded: (id: number | null) => void;
@@ -1009,7 +1012,8 @@ const nav: Record<Role, { id: Page; label: string; icon: string }[]> = {
   ],
   loja: [
     { id: "estoque", label: "Meu estoque", icon: "box" },
-    { id: "venda", label: "Venda de Brincos", icon: "sale" },
+    // "Venda de Brincos" saiu do menu (09/12/2026): a venda é declarada INLINE no passo
+    // "Comprador" da tela Enviar brincos — a tela dedicada (/venda) foi removida.
     { id: "meus-atendentes", label: "Meus atendentes", icon: "users" },
     { id: "historico", label: "Lançamentos", icon: "history" },
     { id: "solicitar", label: "Pedidos", icon: "request" },
@@ -1062,7 +1066,6 @@ const pageMeta: Record<Page, [string, string]> = {
     "Recebimento com leitor",
     "Leia os códigos inicial e final de cada caixa para creditar a faixa no estoque.",
   ],
-  venda: ["Venda ao produtor", "Leia cada brinco individualmente para transferir a custódia."],
   historico: [
     "Histórico de lançamentos",
     "Rastreabilidade completa das entradas e saídas de brincos.",
@@ -2268,15 +2271,14 @@ export default function Prototype() {
     isPedidoSdaFormPage ||
     (page === "solicitar" && !isRequestDetailPage) ||
     page === "recebimento" ||
-    page === "venda" ||
     page === "pedidos";
   const headingTitle = isMovementItemsPage ? "Itens do lançamento" : pageTitle(role, page);
   const [modal, setModal] = useState<Modal>(null);
   const [toast, setToast] = useState("");
+  // producerAdded (RN-006) — banner "CRÉDITO IMEDIATO" no estoque do produtor. O ESCRITOR
+  // agora é a declaração inline da venda no Enviar brincos (09/12 — a tela dedicada saiu);
+  // consumidor: StockPage do papel produtor.
   const [producerAdded, setProducerAdded] = useState<string[]>([]);
-  const [pendingSale, setPendingSale] = useState<string[]>([]);
-  const [pendingProducer, setPendingProducer] = useState("");
-  const [saleReset, setSaleReset] = useState(0);
   const [perfis, setPerfis] = useState<PerfilCatalogo[]>(PERFIS_INICIAIS);
   const [auditoriaMatriz, setAuditoriaMatriz] = useState<AuditoriaMatrizRow[]>(AUDITORIA_SEED);
   const [auditoriaAutomacoes, setAuditoriaAutomacoes] = useState(auditoriaAutomacoesSeed);
@@ -2755,6 +2757,7 @@ export default function Prototype() {
             {
               role,
               producerAdded,
+              setProducerAdded,
               openModal: setModal,
               completeReceipt: (message: string, quantity: number, opts) => {
                 notify(message);
@@ -2871,12 +2874,8 @@ export default function Prototype() {
                   ]);
                 }
               },
-              startSale: (tags: string[], producer: string) => {
-                setPendingSale(tags);
-                setPendingProducer(producer);
-                setModal({ type: "venda" });
-              },
-              saleReset,
+              // startSale/saleReset removidos (09/12/2026) — a venda é declarada inline
+              // no Enviar brincos; o crédito imediato (producerAdded) é da página de envio.
               moves,
               expanded,
               setExpanded,
@@ -2992,24 +2991,6 @@ export default function Prototype() {
           exigeLeitor={leitorExigidoNaOrigem(perfilPorRole[role], "Perda", regras)}
         />
       )}
-      {modal?.type === "venda" && (
-        <SaleConfirmModal
-          close={() => setModal(null)}
-          finish={() => {
-            if (pendingProducer === "João Pedro Fagundes") {
-              setProducerAdded((prev) => [...prev, ...pendingSale]);
-            }
-            setPendingSale([]);
-            setPendingProducer("");
-            setSaleReset((value) => value + 1);
-            finishMovement(
-              "Venda declarada. Brincos creditados imediatamente ao estoque do comprador.",
-            );
-          }}
-          count={pendingSale.length}
-          producer={pendingProducer}
-        />
-      )}
       {modal?.type === "devolver" && (
         <ReverseModal
           close={() => setModal(null)}
@@ -3094,6 +3075,7 @@ export function ModulePage({ page }: { page: Page }) {
           moves={context.moves}
           notify={context.notify}
           setSegmentosProduzidos={context.setSegmentosProduzidos}
+          setProducerAdded={context.setProducerAdded}
         />
       );
     case "estoque": {
@@ -3147,15 +3129,8 @@ export function ModulePage({ page }: { page: Page }) {
           receberFabrica={context.receberEnviosFabrica}
         />
       );
-    case "venda":
-      return (
-        <SalePage
-          key={context.saleReset}
-          onConfirm={(tags, producer) => context.startSale(tags, producer)}
-          regras={context.regras}
-          perfis={context.perfis}
-        />
-      );
+    // case "venda" removido (09/12/2026 — decisão do operador): a tela dedicada da venda
+    // saiu — a venda é declarada INLINE no passo "Comprador" do Enviar brincos (acima).
     case "historico":
       return (
         <HistoryPage
@@ -5336,7 +5311,8 @@ const enviarIcone: Record<string, string> = {
 // Sem "Animal Identificado": o tipo não é mais declarado nesta tela (o filtro de
 // tiposVisiveis o exclui sempre — identificação é ato de rastreabilidade do monolito).
 const enviarDescricaoCurta: Record<string, string> = {
-  Venda: "Venda ao produtor — o comprador assume a custódia no ato, com leitura individual.",
+  Venda:
+    "Venda ao comprador — tipo pela matriz (CR-026), leitura individual obrigatória (RN-009) e confirmação antes de concluir.",
   "Transferência": "Muda a custódia entre dois estocadores, sem venda — a exigência de leitura na declaração segue a regra do seu perfil na matriz.",
   "Devolução": "O brinco volta ao estoque de origem enquanto não foi aplicado a um animal.",
   Perda: "Brinco perdido, extraviado ou inutilizado — sai de circulação com justificativa.",
@@ -5346,6 +5322,7 @@ const enviarDescricaoCurta: Record<string, string> = {
 // do passo e o cabeçalho mudam conforme o lançamento escolhido.
 function rotuloPasso2(movimento: string): string {
   if (movimento === "Transferência") return "Destino";
+  if (movimento === "Venda") return "Comprador";
   if (movimento === "Devolução") return "Lançamento a devolver";
   return "Justificativa";
 }
@@ -5354,6 +5331,12 @@ const passo2Cabecalho: Record<string, [string, string]> = {
   "Transferência": [
     "Escolha o tipo e o destinatário do envio",
     "O tipo vem da interseção dos escopos na matriz; o destinatário é um titular habilitado daquele tipo.",
+  ],
+  // Venda inline (09/12 — ex-tela dedicada): mesma escolha em DOIS NÍVEIS da Transferência,
+  // com os compradores elegíveis derivados da matriz (CR-026 — o seed dá Produtor + Habilitado).
+  Venda: [
+    "Escolha o tipo de perfil e o comprador da venda",
+    "O tipo vem dos compradores elegíveis na matriz (CR-026 — interseção dos escopos); o comprador é um titular pesquisável daquele tipo, nunca o próprio logado.",
   ],
   "Devolução": [
     "Escolha o lançamento a devolver",
@@ -5371,6 +5354,7 @@ function EnviarBrincosPage({
   moves,
   notify,
   setSegmentosProduzidos,
+  setProducerAdded,
 }: {
   role: Role;
   regras: Record<string, PerfilRegras>;
@@ -5379,24 +5363,20 @@ function EnviarBrincosPage({
   // CR-041/D-7a: a devolução de brincos recebidos da fábrica REINTEGRA o segmento nos
   // prontos da fábrica (fatia de mundo — os brincos existem de novo no disponível dela)
   setSegmentosProduzidos: React.Dispatch<React.SetStateAction<SegmentoProduzido[]>>;
+  // RN-006 — crédito imediato na venda: alimenta o banner "CRÉDITO IMEDIATO" no estoque
+  // do produtor quando o comprador é o titular do papel (mesma fatia de mundo que o fluxo
+  // dedicado alimentava — a tela dedicada foi removida em 09/12).
+  setProducerAdded: React.Dispatch<React.SetStateAction<string[]>>;
 }) {
   // Contexto do papel centralizado no hook (fonte: dominio.ts) — perfil, ator titular,
   // movimentos de envio, leitor e candidatos derivam da matriz vigente (RN-033)
   const papel = useContextoPapel(role, regras);
   const perfil = papel.perfil;
   const ator = papel.ator;
-  // Tipo com fluxo dedicado (decisão do operador): só a Venda tem tela dedicada (CR-026) —
-  // deep link quando o PAPEL tem a tela; a Transferência (RN-030) é declarada INLINE nos
-  // passos para TODOS os papéis desde 03/12 (tela dedicada do produtor descontinuada).
-  const rotaDedicada = (m: string): string | null => {
-    if (m === "Venda" && role === "loja") return `/${role}/venda`;
-    return null;
-  };
-  const notaDedicada = (m: string): string => {
-    if (m === "Venda")
-      return "Compradores elegíveis pela matriz · leitura individual obrigatória — o fluxo dedicado mantém o comprador tipado e o aceite próprio.";
-    return "";
-  };
+  // Todos os tipos são INLINE nesta tela (09/12/2026 — decisão do operador): o card Venda
+  // deixa de ter deep link para a tela dedicada (removida — CR-026 segue valendo no passo
+  // "Comprador"); a Transferência (RN-030) já era inline para TODOS os papéis desde 03/12
+  // (tela dedicada do produtor descontinuada). O card seleciona como qualquer tipo.
   // Animal Identificado NÃO é declarado nesta tela (decisão do operador): a identificação do
   // animal é ato de rastreabilidade — registro de animal no monolito (RN-013/CR-012) — e tem
   // página própria; o movimento continua na matriz (RN-007/RN-012 regulam a custódia), só não
@@ -5428,8 +5408,15 @@ function EnviarBrincosPage({
   const [unitCode, setUnitCode] = useState("");
   const refUnit = useRef<HTMLInputElement | null>(null);
 
-  const leitorExigido = !!tipo && papel.exigeLeitor(tipo, "origem");
-  const modoUnidade = tipo === "Transferência" && modoSelecao === "unidade";
+  // RN-009 — a venda exige leitura individual SEMPRE: o flag ORIGEM é redundante para
+  // venda (dominio.ts), então a página força o modo leitor para o tipo Venda mesmo com a
+  // célula LIVRE na matriz — sem alterar o seed (a venda não tem modo manual).
+  const leitorExigido =
+    !!tipo && (tipo === "Venda" || papel.exigeLeitor(tipo, "origem"));
+  // Venda inline (09/12) ganha as MESMAS duas visões da Transferência — Por faixa ×
+  // Por unidade — ambas SOMENTE leitura (RN-009; sem lista manual mesmo com célula LIVRE).
+  const modoUnidade =
+    (tipo === "Transferência" || tipo === "Venda") && modoSelecao === "unidade";
 
   // Custódia do remetente — números individuais disponíveis na posse do logado, derivados
   // de faixaPieces como o EstoqueTitularPage faz (peças do titular → flatMap; peças com
@@ -5495,8 +5482,12 @@ function EnviarBrincosPage({
 
   // Candidatos do destino em dois níveis (variante detalhada — code+label, dominio.ts):
   // a interseção RN-033 de sempre, agora casando o tipo escolhido com o catálogo de atores.
+  // Na Venda, a MESMA mecânica lista os compradores elegíveis (CR-026 — o seed dá Produtor
+  // e Habilitado: CREDENCIADO e PRODUTOR têm Venda/DESTINO LIVRE; os demais, BLOQUEIO).
   const candidatos =
-    tipo === "Transferência" ? candidatosDestinoDetalhado(perfil, tipo, regras) : [];
+    tipo === "Transferência" || tipo === "Venda"
+      ? candidatosDestinoDetalhado(perfil, tipo, regras)
+      : [];
   // Atores do catálogo único do tipo de perfil escolhido — SEM o próprio ator logado
   // (não se envia para si; casamento tolerante pelo nome, mesmo modelo dos lançamentos).
   const atoresDestino = ATOR_CATALOGO.filter(
@@ -5678,22 +5669,25 @@ function EnviarBrincosPage({
     setBuscaUnidade("");
   }
 
-  // Continuar: tipo escolhido no passo 1; tipo de perfil + destinatário escolhidos no 2
-  // (Transferência), lançamento escolhido (Devolução) ou justificativa preenchida (Perda).
-  // Concluir: seleção válida e sem erro no 3 — por faixa, leitura concluída (na Devolução,
-  // a faixa confere com o lançamento); por unidade, ao menos uma unidade selecionada.
+  // Continuar: tipo escolhido no passo 1; tipo de perfil + destinatário/comprador escolhidos
+  // no 2 (Transferência × Venda — destino em dois níveis), lançamento escolhido (Devolução)
+  // ou justificativa preenchida (Perda); seleção válida no 3 (leitura — 09/12: o passo 3
+  // ficou SÓ a seleção, o resumo mudou para o passo 4). Concluir: passo 4 com a seleção
+  // ainda válida e sem erro.
+  const selecaoValida = modoUnidade
+    ? unidadesSelecionadas.length > 0
+    : leituraRecebida;
   const podeAvancar =
     passo === 1
       ? !!tipo
-      : tipo === "Transferência"
-        ? !!destino
-        : tipo === "Devolução"
-          ? !!lancamentoEscolhido
-          : !!motivo.trim();
-  const podeConcluir =
-    modoUnidade
-      ? unidadesSelecionadas.length > 0 && !erro
-      : leituraRecebida && !erro;
+      : passo === 2
+        ? tipo === "Transferência" || tipo === "Venda"
+          ? !!destino
+          : tipo === "Devolução"
+            ? !!lancamentoEscolhido
+            : !!motivo.trim()
+        : selecaoValida && !erro;
+  const podeConcluir = passo === 4 && selecaoValida && !erro;
   const fluxoEmProgresso =
     tipo !== null ||
     passo > 1 ||
@@ -5706,14 +5700,17 @@ function EnviarBrincosPage({
     unitCode !== "" ||
     lancamentoId !== null;
 
-  // Steps visíveis (espírito do visibleSteps do MFE): só o passo 1 até o tipo ser escolhido
+  // Steps visíveis (espírito do visibleSteps do MFE): só o passo 1 até o tipo ser escolhido;
+  // escolhido um tipo inline, o fluxo vira 4 passos — o passo 4 CONFIRMAÇÃO (09/12) resume
+  // as escolhas anteriores para TODOS os tipos (o resumo que vivia no passo 3 mudou para cá)
   const passos =
     tipo === null
       ? [{ id: 1, label: "Tipo de lançamento" }]
       : [
           { id: 1, label: "Tipo de lançamento" },
           { id: 2, label: rotuloPasso2(tipo) },
-          { id: 3, label: "Leitura & confirmação" },
+          { id: 3, label: "Leitura dos brincos" },
+          { id: 4, label: "Confirmação" },
         ];
 
   function declarar() {
@@ -5740,6 +5737,32 @@ function EnviarBrincosPage({
         );
       } else {
         notify(`Devolução registrada — ${qtd} brincos retornam ao estoque de origem, vinculados ao lançamento #${lancamentoEscolhido?.id}.`);
+      }
+    } else if (tipo === "Venda") {
+      // CR-039 — o desfecho vem da célula Venda · Receber do COMPRADOR: sem APROVACAO a
+      // venda é definitiva no ato (só devolução/estorno depois); com APROVACAO nasce
+      // pendência na Central com reserva na custódia da vendedora.
+      if (vendaSobAprovacao) {
+        const aprovador =
+          destinoRegraVenda?.aprovacao?.aprovador === "SEAPI" ? "a SEAPI" : "o comprador";
+        notify(
+          `Venda declarada — ${qtd} brincos para ${destino} aguardam aprovação de ${aprovador}: pendência aberta na Central com reserva na sua custódia (CR-039).`,
+        );
+      } else {
+        // RN-006 — crédito imediato: quando o comprador é o titular do papel produtor,
+        // o banner "CRÉDITO IMEDIATO" acende no estoque dele (mesma fatia de mundo que
+        // o fluxo dedicado alimentava).
+        if (destino === atorPorRole.produtor) {
+          const tags = modoUnidade
+            ? unidadesSelecionadas
+            : Array.from({ length: faixaQtd }, (_, i) =>
+                String(Number(inicio) + i).padStart(inicio.length, "0"),
+              );
+          setProducerAdded(tags);
+        }
+        notify(
+          `${qtd} brincos vendidos para ${destino} — custódia creditada ao comprador no ato. Venda definitiva: a saída posterior é apenas por devolução/estorno (CR-039).`,
+        );
       }
     } else {
       notify(`Perda registrada com justificativa na trilha de auditoria — ${qtd} brincos saem de circulação.`);
@@ -5808,9 +5831,16 @@ function EnviarBrincosPage({
   }
 
   const cab2 = (tipo && passo2Cabecalho[tipo]) ?? ["", ""];
+  // CR-039 — verdade do desfecho na venda: a célula Venda · Receber do COMPRADOR escolhido
+  // define se a venda é definitiva no ato ou nasce pendência com reserva na vendedora.
+  const destinoRegraVenda =
+    tipo === "Venda" && destinoTipo
+      ? regras[destinoTipo]?.["Venda"]?.destino
+      : undefined;
+  const vendaSobAprovacao = !!destinoRegraVenda?.aprovacao;
   const resumoDestino = !tipo
     ? "—"
-    : tipo === "Transferência"
+    : tipo === "Transferência" || tipo === "Venda"
       ? destino || "—"
       : tipo === "Devolução"
         ? lancamentoEscolhido
@@ -5883,10 +5913,14 @@ function EnviarBrincosPage({
                 </div>
                 <div className="tipos-grid">
                   {tiposVisiveis.map((m) => {
-                    const rota = rotaDedicada(m);
                     const selecionado = tipo === m;
-                    const corpo = (
-                      <>
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        className={"tipo-card" + (selecionado ? " selecionado" : "")}
+                        onClick={() => selecionarTipo(m)}
+                      >
                         {selecionado && (
                           <span className="tipo-selecao-indicador">
                             <Icon name="check" size={13} />
@@ -5898,36 +5932,21 @@ function EnviarBrincosPage({
                           </span>
                           <h5 className="tipo-nome">{m}</h5>
                         </div>
-                        <p className="tipo-descricao">
-                          {rota ? notaDedicada(m) : (enviarDescricaoCurta[m] ?? "")}
-                        </p>
+                        <p className="tipo-descricao">{enviarDescricaoCurta[m] ?? ""}</p>
                         <div className="tipo-badges">
                           {papel.exigeLeitor(m, "origem") && (
                             <span title="A célula Enviar do seu perfil exige leitura — a declaração opera em modo leitor">
                               <Badge tone="purple">Exige leitor no envio</Badge>
                             </span>
                           )}
-                          {rota && <Badge tone="blue">Fluxo dedicado</Badge>}
+                          {/* Venda: a exigência de leitura é RN-009 (o flag ORIGEM é
+                              redundante) — o badge da matriz não a representa */}
+                          {m === "Venda" && (
+                            <span title="A venda exige leitura individual sempre (RN-009) — o passo de leitura opera em modo leitor">
+                              <Badge tone="purple">Leitura individual (RN-009)</Badge>
+                            </span>
+                          )}
                         </div>
-                        {rota && (
-                          <span className="tipo-cta">
-                            Abrir a tela dedicada <Icon name="chevron" size={12} />
-                          </span>
-                        )}
-                      </>
-                    );
-                    return rota ? (
-                      <Link key={m} to={rota} className="tipo-card dedicado">
-                        {corpo}
-                      </Link>
-                    ) : (
-                      <button
-                        key={m}
-                        type="button"
-                        className={"tipo-card" + (selecionado ? " selecionado" : "")}
-                        onClick={() => selecionarTipo(m)}
-                      >
-                        {corpo}
                       </button>
                     );
                   })}
@@ -5959,14 +5978,21 @@ function EnviarBrincosPage({
                   <p>{cab2[1]}</p>
                 </div>
                 <div className="passo-form">
-                  {tipo === "Transferência" && (
+                  {(tipo === "Transferência" || tipo === "Venda") && (
                     <>
-                      {/* Destino em DOIS NÍVEIS (rodada 08/12): tipo de perfil (interseção
-                          RN-033, variante code+label) → destinatário pesquisável do catálogo
-                          único de atores. Grid 2 colunas; empilha em tela estreita. */}
+                      {/* Destino em DOIS NÍVEIS (rodada 08/12; Venda inline 09/12 usa a MESMA
+                          mecânica com os compradores elegíveis pela matriz — CR-026): tipo de
+                          perfil (candidatosDestinoDetalhado) → destinatário/comprador pesquisável
+                          do catálogo único de atores (ATOR_CATALOGO). Grid 2 colunas; empilha em
+                          tela estreita. Reset/validação idênticos: trocar o tipo limpa o ator;
+                          Continuar exige ator escolhido. */}
                       <div className="destino-duo">
                         <label className="scan-input compact">
-                          <span>TIPO DE PERFIL — INTERSEÇÃO DOS ESCOPOS</span>
+                          <span>
+                            {tipo === "Venda"
+                              ? "TIPO DE PERFIL — COMPRADORES ELEGÍVEIS PELA MATRIZ (CR-026)"
+                              : "TIPO DE PERFIL — INTERSEÇÃO DOS ESCOPOS"}
+                          </span>
                           <select
                             value={destinoTipo}
                             onChange={(e) => {
@@ -5986,7 +6012,11 @@ function EnviarBrincosPage({
                           </select>
                         </label>
                         <label className="scan-input compact">
-                          <span>DESTINATÁRIO — BUSCAR POR NOME OU DOC *</span>
+                          <span>
+                            {tipo === "Venda"
+                              ? "COMPRADOR — BUSCAR POR NOME OU DOC *"
+                              : "DESTINATÁRIO — BUSCAR POR NOME OU DOC *"}
+                          </span>
                           <div className="autocomplete-box">
                             <input
                               value={destino || buscaDestino}
@@ -6054,7 +6084,9 @@ function EnviarBrincosPage({
                         <div className="allocation-note">
                           <Icon name="users" />
                           <div>
-                            <span>DESTINATÁRIO SELECIONADO</span>
+                            <span>
+                              {tipo === "Venda" ? "COMPRADOR SELECIONADO" : "DESTINATÁRIO SELECIONADO"}
+                            </span>
                             <strong>{destinoAtor.nome}</strong>
                             <small>
                               {destinoAtor.doc} · {destinoAtor.municipio}
@@ -6127,10 +6159,12 @@ function EnviarBrincosPage({
               </div>
             )}
 
-            {/* Passo 3 — Leitura & confirmação: DUAS VISÕES na Transferência (rodada 08/12,
-                mesmo design canônico do Recebimento — Por faixa × Por unidade); modo leitor
-                quando a célula ORIGEM exige (CR-033) vale nas DUAS visões; Devolução/Perda
-                permanecem só por faixa. Resumo do lançamento antes de Concluir */}
+            {/* Passo 3 — Leitura (SÓ a seleção desde 09/12 — o resumo/confirmação mudou para
+                o passo 4): DUAS VISÕES na Transferência e na Venda inline (mesmo design canônico
+                do Recebimento — Por faixa × Por unidade); modo leitor quando a célula ORIGEM
+                exige (CR-033) ou quando o tipo é Venda (RN-009 — sempre), valendo nas DUAS
+                visões — a venda não tem modo manual mesmo com a célula LIVRE; Devolução/Perda
+                permanecem só por faixa */}
             {passo === 3 && tipo && (
               <div className="passo-conteudo">
                 <div className="passo-cabecalho">
@@ -6147,7 +6181,9 @@ function EnviarBrincosPage({
                         ? "Somente o leitor, um código por vez — o campo limpa e o foco fica pronto para a próxima unidade."
                         : "Escolha unidade a unidade entre os brincos disponíveis na custódia do seu perfil."
                       : leitorExigido
-                        ? "Somente o leitor: a célula Enviar do seu perfil exige leitura — a entrada manual está bloqueada."
+                        ? tipo === "Venda"
+                          ? "Somente o leitor: a venda exige leitura individual (RN-009) — a entrada manual está bloqueada."
+                          : "Somente o leitor: a célula Enviar do seu perfil exige leitura — a entrada manual está bloqueada."
                         : "Leitor HID ou digitação manual — o sistema valida o formato, não o hardware."}
                   </p>
                 </div>
@@ -6156,15 +6192,19 @@ function EnviarBrincosPage({
                     <div className="info-note" style={{ marginTop: 0, borderColor: "#8b6ce0" }}>
                       <Icon name="scan" size={16} />
                       <span>
-                        <Badge tone="purple">Leitor exigido pela matriz</Badge> A célula Enviar do
-                        seu perfil ({labelPerfil(perfil)} · {tipo} · Enviar) exige a leitura do
-                        brinco eletrônico — {tipo === "Transferência" ? "nas duas formas de seleção (por faixa e por unidade) " : "os campos abaixo "}
+                        <Badge tone="purple">
+                          {tipo === "Venda" ? "Leitura individual obrigatória" : "Leitor exigido pela matriz"}
+                        </Badge>{" "}
+                        {tipo === "Venda"
+                          ? "A venda exige a leitura individual do brinco eletrônico (RN-009 — o flag ORIGEM é redundante para venda)"
+                          : `A célula Enviar do seu perfil (${labelPerfil(perfil)} · ${tipo} · Enviar) exige a leitura do brinco eletrônico`}{" "}
+                        — {tipo === "Transferência" || tipo === "Venda" ? "nas duas formas de seleção (por faixa e por unidade) " : "os campos abaixo "}
                         aceitam somente o leitor; use <strong>Simular leitura</strong> para
                         demonstrar. A entrada manual está bloqueada.
                       </span>
                     </div>
                   )}
-                  {tipo === "Transferência" && (
+                  {(tipo === "Transferência" || tipo === "Venda") && (
                     <div className="receb-modo-row" style={{ marginTop: 0 }}>
                       <span className="receb-modo-label">Forma de seleção</span>
                       <div className="segmented receb-modo-toggle">
@@ -6237,7 +6277,9 @@ function EnviarBrincosPage({
                             {inicio || fim ? "Leitura recebida" : "Aguardando o leitor…"}
                           </Badge>
                           <small style={{ color: "#84909e" }}>
-                            Entrada manual desabilitada pela matriz — o foco permanece nos campos do leitor.
+                            {tipo === "Venda"
+                              ? "Entrada manual bloqueada — a venda é sempre por leitura individual (RN-009)."
+                              : "Entrada manual desabilitada pela matriz — o foco permanece nos campos do leitor."}
                           </small>
                         </div>
                       )}
@@ -6278,7 +6320,9 @@ function EnviarBrincosPage({
                           {unitCode ? "Leitura recebida" : "Aguardando o leitor…"}
                         </Badge>
                         <small style={{ color: "#84909e" }}>
-                          Entrada manual desabilitada pela matriz — o foco permanece no campo do leitor.
+                          {tipo === "Venda"
+                            ? "Entrada manual bloqueada — a venda é sempre por leitura individual (RN-009)."
+                            : "Entrada manual desabilitada pela matriz — o foco permanece no campo do leitor."}
                         </small>
                       </div>
                     </>
@@ -6363,6 +6407,28 @@ function EnviarBrincosPage({
                       {erro}
                     </p>
                   )}
+                  <span className="passo-dica">
+                    Seleção concluída — o próximo passo resume as escolhas antes da declaração.
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Passo 4 — CONFIRMAÇÃO das escolhas (NOVO — 09/12): o resumo que vivia no passo
+                3 mudou para cá; TODOS os tipos inline terminam neste passo com o botão Concluir.
+                Na Venda, o passo carrega a verdade do CR-039 — sem APROVACAO na célula do
+                comprador a venda é definitiva no ato (só devolução/estorno depois); com
+                APROVACAO nasce pendência na Central com reserva na vendedora. */}
+            {passo === 4 && tipo && (
+              <div className="passo-conteudo">
+                <div className="passo-cabecalho">
+                  <h4>Confirme as escolhas do envio</h4>
+                  <p>
+                    Revise o resumo — a declaração registra o lançamento na cadeia de custódia e
+                    reinicia o fluxo.
+                  </p>
+                </div>
+                <div className="passo-form">
                   <div className="envio-resumo">
                     <div className="envio-resumo-linha">
                       <span>Tipo de lançamento</span>
@@ -6382,6 +6448,12 @@ function EnviarBrincosPage({
                               : motivo.trim()
                             : "—"}
                         </strong>
+                      </div>
+                    )}
+                    {tipo === "Venda" && (
+                      <div className="envio-resumo-linha">
+                        <span>Leitura</span>
+                        <strong>Individual — RN-009 (somente leitor)</strong>
                       </div>
                     )}
                     {modoUnidade ? (
@@ -6406,9 +6478,39 @@ function EnviarBrincosPage({
                       </>
                     )}
                   </div>
+                  {tipo === "Venda" &&
+                    (vendaSobAprovacao ? (
+                      <div className="info-note" style={{ borderColor: "#eba539" }}>
+                        <Icon name="alert" size={16} />
+                        <span>
+                          O comprador exige <strong>aprovação</strong> nesta configuração da matriz
+                          ({destinoRegraVenda?.aprovacao?.aprovador === "SEAPI" ? "aprovador SEAPI" : "aprovador destino"}) —
+                          a declaração abre <strong>pendência na Central de Pendências</strong> e
+                          <strong> reserva os brincos na sua custódia</strong> até o aceite; a
+                          recusa retorna o brinco ao seu estoque (CR-039).
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="danger-banner amber">
+                        <Icon name="alert" />
+                        <div>
+                          <strong>A venda é definitiva no ato</strong>
+                          <span>
+                            Sem aprovação na célula do comprador, os brincos são creditados a{" "}
+                            {destino || "—"} na declaração; depois, a saída é apenas por
+                            devolução/estorno (CR-039).
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  {erro && (
+                    <p className="dual-reader-error">
+                      <Icon name="alert" size={14} />
+                      {erro}
+                    </p>
+                  )}
                   <span className="passo-dica">
-                    Confira o resumo antes de concluir — a declaração registra o lançamento na
-                    cadeia de custódia.
+                    Concluir declara o lançamento — confira o resumo antes de seguir.
                   </span>
                 </div>
               </div>
@@ -6418,7 +6520,8 @@ function EnviarBrincosPage({
       </section>
 
       {/* Floating navigation — barra fixa Voltar/Continuar/Concluir (espelho do
-          floating-navigation do Ajuste de Saldo), com desabilitados corretos por passo */}
+          floating-navigation do Ajuste de Saldo), com desabilitados corretos por passo —
+          4 passos: Continuar até o 3 (seleção), Concluir no 4 (confirmação) */}
       {tiposVisiveis.length > 0 && (
         <div className="enviar-flutuante">
           {passo > 1 && (
@@ -6431,7 +6534,7 @@ function EnviarBrincosPage({
               <Icon name="chevron" size={16} />
             </button>
           )}
-          {passo < 3 ? (
+          {passo < 4 ? (
             <button
               type="button"
               className="btn primary"
@@ -7364,610 +7467,6 @@ function ReceivingPage({
             </div>
           </ModalShell>
         )}
-    </div>
-  );
-}
-
-function SalePage({
-  onConfirm,
-  regras,
-  perfis,
-}: {
-  onConfirm: (tags: string[], producer: string) => void;
-  regras: Record<string, Record<string, { origem: RegraFluxo; destino: RegraFluxo }>>;
-  perfis: PerfilCatalogo[];
-}) {
-  const stockRanges = [
-    {
-      id: "FX-001",
-      start: "076210077200001",
-      end: "076210077200240",
-      received: "16/06/2025",
-    },
-    {
-      id: "FX-002",
-      start: "076210077200241",
-      end: "076210077200330",
-      received: "02/06/2025",
-    },
-    {
-      id: "FX-003",
-      start: "076210077183401",
-      end: "076210077183420",
-      received: "28/05/2025",
-    },
-    {
-      id: "FX-004",
-      start: "105430055953118",
-      end: "105430055953127",
-      received: "10/05/2025",
-    },
-    {
-      id: "FX-005",
-      start: "076210077181700",
-      end: "076210077181749",
-      received: "22/04/2025",
-    },
-  ].map((range) => ({
-    ...range,
-    quantity: Number(range.end) - Number(range.start) + 1,
-  }));
-  const stockItems = stockRanges.flatMap((range) =>
-    Array.from({ length: range.quantity }, (_, index) => ({
-      number: String(Number(range.start) + index).padStart(15, "0"),
-      rangeId: range.id,
-    })),
-  );
-  // CR-026/RN-012: compradores elegíveis DERIVADOS DA MATRIZ — não hardcoded. A derivação
-  // (vendedora = perfil da loja do catálogo; DOIS lados validados — RN-012) vive em
-  // dominio.ts (consultaVendaDaLoja) — editou a matriz, a lista de compradores muda.
-  const [tipoComprador, setTipoComprador] = useState("");
-  const venda = consultaVendaDaLoja(regras, perfis);
-  const vendaBloqueada = venda.bloqueada;
-  const tiposCompradores = venda.compradores;
-  const vendaHabilitada = !vendaBloqueada && tiposCompradores.length > 0;
-  const tipoAtivo = tiposCompradores.some((t) => t.code === tipoComprador)
-    ? tipoComprador
-    : tiposCompradores[0]?.code ?? "";
-  const buyers = [
-    {
-      id: "RS-4314902-0187",
-      name: "João Pedro Fagundes",
-      initials: "JF",
-      document: "CPF 486.***.***-15",
-      city: "Bagé/RS",
-      tipo: "PRODUTOR",
-    },
-    {
-      id: "RS-4300406-0221",
-      name: "Ana Lúcia Dornelles",
-      initials: "AD",
-      document: "CPF 731.***.***-04",
-      city: "Alegrete/RS",
-      tipo: "PRODUTOR",
-    },
-    {
-      id: "RS-4316907-0094",
-      name: "Carlos Eduardo Silveira",
-      initials: "CS",
-      document: "CPF 205.***.***-61",
-      city: "Santa Maria/RS",
-      tipo: "PRODUTOR",
-    },
-    {
-      id: "RS-4312001-0012",
-      name: "Antônio Carlos Silveira",
-      initials: "AS",
-      document: "CPF 123.***.***-00",
-      city: "Rio Grande/RS",
-      tipo: "CREDENCIADO",
-    },
-    {
-      id: "RS-4312002-0044",
-      name: "Maria Inês Ferreira",
-      initials: "MI",
-      document: "CPF 987.***.***-00",
-      city: "Bagé/RS",
-      tipo: "CREDENCIADO",
-    },
-  ];
-  const [query, setQuery] = useState("");
-  const [showResults, setShowResults] = useState(false);
-  const [selectedProducer, setSelectedProducer] = useState<(typeof buyers)[number] | null>(null);
-  const [saleMode, setSaleMode] = useState<"unit" | "range">("unit");
-  const [scan, setScan] = useState("");
-  const [rangeScan, setRangeScan] = useState("");
-  const [selectedRangeIds, setSelectedRangeIds] = useState<string[]>([]);
-  const [tags, setTags] = useState<string[]>([]);
-  const [error, setError] = useState("");
-  const normalizedQuery = query.trim().toLocaleLowerCase("pt-BR");
-  const filteredProducers = buyers
-    .filter((buyer) => buyer.tipo === tipoAtivo)
-    .filter((buyer) =>
-      `${buyer.name} ${buyer.document} ${buyer.id}`
-        .toLocaleLowerCase("pt-BR")
-        .includes(normalizedQuery),
-    );
-
-  function selectProducer(producer: (typeof buyers)[number]) {
-    setSelectedProducer(producer);
-    setQuery(producer.name);
-    setShowResults(false);
-  }
-
-  function changeSaleMode(mode: "unit" | "range") {
-    setSaleMode(mode);
-    setTags([]);
-    setScan("");
-    setRangeScan("");
-    setSelectedRangeIds([]);
-    setError("");
-  }
-
-  function isAvailable(tag: string) {
-    const value = Number(tag);
-    return stockRanges.some((range) => value >= Number(range.start) && value <= Number(range.end));
-  }
-
-  function read(tag = scan) {
-    const clean = tag.replace(/\D/g, "");
-    if (tags.includes(clean)) setError("Este brinco já foi lido nesta venda.");
-    else if (clean.length !== 15 || !isAvailable(clean))
-      setError("Brinco indisponível, usado ou não pertence ao estoque da loja.");
-    else {
-      setTags((prev) => [...prev, clean]);
-      setError("");
-      setScan("");
-    }
-  }
-
-  function expandRange(range: (typeof stockRanges)[number]) {
-    return Array.from({ length: range.quantity }, (_, index) =>
-      String(Number(range.start) + index).padStart(15, "0"),
-    );
-  }
-
-  function readRange(raw = rangeScan) {
-    const digits = raw.replace(/\D/g, "");
-    if (digits.length !== 30) {
-      setError("Leia o código de barras da caixa — 30 dígitos (início + fim).");
-      return;
-    }
-    const start = digits.slice(0, 15);
-    const end = digits.slice(15);
-    const range = stockRanges.find((item) => item.start === start && item.end === end);
-    if (!range) {
-      setError("Faixa não encontrada no estoque — confira o código de barras da caixa.");
-      return;
-    }
-    if (selectedRangeIds.includes(range.id)) {
-      setError("Esta faixa já foi lida nesta venda.");
-      return;
-    }
-    setSelectedRangeIds((current) => [...current, range.id]);
-    setTags((current) => [...new Set([...current, ...expandRange(range)])]);
-    setError("");
-    setRangeScan("");
-  }
-
-  function removeRange(rangeId: string) {
-    const range = stockRanges.find((item) => item.id === rangeId);
-    const rangeTags = new Set(range ? expandRange(range) : []);
-    setSelectedRangeIds((current) => current.filter((id) => id !== rangeId));
-    setTags((current) => current.filter((tag) => !rangeTags.has(tag)));
-    setError("");
-  }
-
-  function toggleTag(tag: string) {
-    setTags((current) =>
-      current.includes(tag) ? current.filter((item) => item !== tag) : [...current, tag],
-    );
-    setError("");
-  }
-
-  function rangeIdOf(tag: string) {
-    const value = Number(tag);
-    return stockRanges.find((range) => value >= Number(range.start) && value <= Number(range.end))
-      ?.id;
-  }
-  return (
-    <div className="two-col sale-layout">
-      <div>
-        <section className="panel form-section">
-          <div className="section-number">1</div>
-          <div className="section-body">
-            <h2>Tipo de comprador</h2>
-            <p>
-              Tipos elegíveis <strong>derivados da matriz de perfis</strong> (RN-012 — CR-026): a
-              lista reage à configuração da SEAPI na aba "Perfis e regras de fluxo" — módulo pela
-              matriz, sem mudar a tela.
-            </p>
-            {vendaHabilitada ? (
-              <label className="scan-input compact" style={{ marginTop: 26, marginBottom: 10 }}>
-                <span>SELECIONE O TIPO DE ATOR COMPRADOR</span>
-                <div>
-                  <select
-                    value={tipoAtivo}
-                    onChange={(e) => {
-                      setTipoComprador(e.target.value);
-                      setSelectedProducer(null);
-                      setQuery("");
-                    }}
-                  >
-                    {tiposCompradores.map((tipo) => (
-                      <option key={tipo.code} value={tipo.code}>
-                        {tipo.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </label>
-            ) : (
-              <div className="atend-warn" style={{ marginTop: 14, borderColor: "#eba539" }}>
-                <Icon name="alert" size={14} />
-                <span>
-                  <strong>Venda indisponível para este perfil</strong> — a matriz de perfis
-                  bloqueou a Venda de origem da Loja ou não há compradores elegíveis (RN-012).
-                </span>
-              </div>
-            )}
-          </div>
-        </section>
-        {vendaHabilitada && (
-        <>
-        <section className="panel form-section">
-          <div className="section-number">2</div>
-          <div className="section-body">
-            <h2>Identifique o comprador</h2>
-            <p>
-              Busque por nome, CPF ou número do estabelecimento — atores do tipo{" "}
-              <strong>
-                {tiposCompradores.find((t) => t.code === tipoComprador)?.label ?? tipoComprador}
-              </strong>
-              .
-            </p>
-            <div className="producer-search">
-              <Icon name="search" />
-              <input
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setSelectedProducer(null);
-                  setShowResults(e.target.value.trim().length >= 2);
-                }}
-                onFocus={() => query.trim().length >= 2 && setShowResults(true)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") setShowResults(true);
-                }}
-                placeholder="Buscar produtor..."
-              />
-              <button className="btn secondary" onClick={() => setShowResults(true)}>
-                Buscar
-              </button>
-            </div>
-            {showResults && (
-              <div className="producer-results" role="listbox" aria-label="Resultados da busca">
-                {filteredProducers.length > 0 ? (
-                  filteredProducers.map((producer) => (
-                    <button
-                      key={producer.id}
-                      type="button"
-                      role="option"
-                      aria-selected={selectedProducer?.id === producer.id}
-                      onClick={() => selectProducer(producer)}
-                    >
-                      <div className="initials">{producer.initials}</div>
-                      <div>
-                        <strong>{producer.name}</strong>
-                        <span>
-                          {producer.document} · {producer.city}
-                        </span>
-                        <small>Estabelecimento {producer.id}</small>
-                      </div>
-                      <span className="select-producer">Selecionar</span>
-                    </button>
-                  ))
-                ) : (
-                  <div className="producer-no-results">
-                    <strong>Nenhum comprador encontrado</strong>
-                    <span>
-                      Nenhum ator do tipo selecionado para "{query}" — revise a busca ou troque o
-                      tipo de comprador.
-                    </span>
-                  </div>
-                )}
-              </div>
-            )}
-            {selectedProducer && (
-              <div className="selected-producer">
-                <div className="initials">{selectedProducer.initials}</div>
-                <div>
-                  <strong>{selectedProducer.name}</strong>
-                  <span>
-                    {selectedProducer.document} · Estab. {selectedProducer.id}
-                  </span>
-                </div>
-                <Badge tone="green">Regular</Badge>
-                <button
-                  type="button"
-                  className="change-producer"
-                  onClick={() => {
-                    setSelectedProducer(null);
-                    setQuery("");
-                    setShowResults(true);
-                  }}
-                >
-                  Trocar
-                </button>
-              </div>
-            )}
-          </div>
-        </section>
-        <section className="panel form-section">
-          <div className="section-number">3</div>
-          <div className="section-body">
-            <div className="sale-mode-heading">
-              <div>
-                <h2>
-                  {saleMode === "unit"
-                    ? "Leia os brincos"
-                    : "Leia as faixas de numeração"}
-                </h2>
-                <p>
-                  {saleMode === "unit"
-                    ? "Composição exclusivamente por leitura de código de barras — seleção manual não é permitida."
-                    : "Leia o código de barras da caixa (início + fim) — a seleção manual de faixas não é permitida."}
-                </p>
-              </div>
-              <div className="segmented sale-mode-toggle">
-                <button
-                  className={saleMode === "unit" ? "selected" : ""}
-                  onClick={() => changeSaleMode("unit")}
-                >
-                  Unitária
-                </button>
-                <button
-                  className={saleMode === "range" ? "selected" : ""}
-                  onClick={() => changeSaleMode("range")}
-                >
-                  Por faixa
-                </button>
-              </div>
-            </div>
-            {saleMode === "unit" ? (
-              <>
-                <label
-                  className={`scan-input compact ${error ? "has-error" : ""}`}
-                >
-                  <span>LER CÓDIGO DE BARRAS DO BRINCO</span>
-                  <div>
-                    <Icon name="scan" />
-                    <input
-                      value={scan}
-                      onChange={(e) => setScan(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && read()}
-                      placeholder="Leia o código de barras — 15 dígitos"
-                    />
-                    <button
-                      onClick={() => {
-                        const next = stockItems.find((item) => !tags.includes(item.number));
-                        read(next?.number || "");
-                      }}
-                    >
-                      Simular leitura
-                    </button>
-                  </div>
-                  {error && (
-                    <small>
-                      <Icon name="alert" size={14} />
-                      {error}
-                    </small>
-                  )}
-                </label>
-                <div className="stock-picker-head">
-                  <div>
-                    <strong>Brincos lidos nesta venda</strong>
-                    <span>
-                      {tags.length} {tags.length === 1 ? "brinco" : "brincos"} · leitura
-                      exclusiva por código de barras
-                    </span>
-                  </div>
-                  {tags.length > 0 && (
-                    <button className="text-btn muted-action" onClick={() => setTags([])}>
-                      Limpar
-                    </button>
-                  )}
-                </div>
-                {tags.length === 0 ? (
-                  <div className="stock-picker-empty">
-                    <Icon name="scan" size={22} />
-                    <span>
-                      Nenhum brinco lido — a composição da venda é exclusivamente por
-                      leitura de código de barras (RN-015).
-                    </span>
-                  </div>
-                ) : (
-                  <div className="stock-item-table">
-                    <div className="stock-item-picker-header read-header">
-                      <span />
-                      <span>Brinco lido</span>
-                      <span>Faixa</span>
-                      <span>Situação</span>
-                    </div>
-                    <div className="stock-item-picker">
-                      {tags.map((tag) => (
-                        <div className="read-row" key={tag}>
-                          <span className="read-check">
-                            <Icon name="check" size={13} />
-                          </span>
-                          <span className="stock-item-number">{formatarCodigoRecebimento(tag)}</span>
-                          <span className="stock-item-range">{rangeIdOf(tag) ?? "—"}</span>
-                          <Badge tone="green">Lido</Badge>
-                          <button
-                            className="read-remove"
-                            onClick={() => toggleTag(tag)}
-                            aria-label="Remover brinco lido"
-                          >
-                            <Icon name="close" size={13} />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </>
-            ) : (
-              <>
-                <label
-                  className={`scan-input compact ${error ? "has-error" : ""}`}
-                >
-                  <span>LER CÓDIGO DE BARRAS DA CAIXA (INÍCIO + FIM)</span>
-                  <div>
-                    <Icon name="scan" />
-                    <input
-                      value={rangeScan}
-                      onChange={(e) => setRangeScan(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && readRange()}
-                      placeholder="Leia o código da caixa — 30 dígitos (início + fim)"
-                    />
-                    <button
-                      onClick={() => {
-                        const nextRange = stockRanges.find(
-                          (range) => !selectedRangeIds.includes(range.id),
-                        );
-                        readRange(nextRange ? `${nextRange.start}${nextRange.end}` : "");
-                      }}
-                    >
-                      Simular leitura
-                    </button>
-                  </div>
-                  {error && (
-                    <small>
-                      <Icon name="alert" size={14} />
-                      {error}
-                    </small>
-                  )}
-                </label>
-                <div className="stock-picker-head">
-                  <div>
-                    <strong>Faixas lidas nesta venda</strong>
-                    <span>
-                      {selectedRangeIds.length}{" "}
-                      {selectedRangeIds.length === 1 ? "faixa" : "faixas"} ·{" "}
-                      {tags.length} brincos
-                    </span>
-                  </div>
-                  {selectedRangeIds.length > 0 && (
-                    <button
-                      className="text-btn muted-action"
-                      onClick={() => {
-                        setSelectedRangeIds([]);
-                        setTags([]);
-                      }}
-                    >
-                      Limpar
-                    </button>
-                  )}
-                </div>
-                {selectedRangeIds.length === 0 ? (
-                  <div className="stock-picker-empty">
-                    <Icon name="scan" size={22} />
-                    <span>
-                      Nenhuma faixa lida — a seleção por faixa é exclusivamente por
-                      leitura do código de barras da caixa (RN-015).
-                    </span>
-                  </div>
-                ) : (
-                  <div className="stock-item-table">
-                    <div className="stock-item-picker-header read-header">
-                      <span />
-                      <span>Faixa lida</span>
-                      <span>Brincos</span>
-                      <span>Situação</span>
-                    </div>
-                    <div className="stock-item-picker">
-                      {stockRanges
-                        .filter((range) => selectedRangeIds.includes(range.id))
-                        .map((range) => (
-                          <div className="read-row" key={range.id}>
-                            <span className="read-check">
-                              <Icon name="check" size={13} />
-                            </span>
-                            <span className="read-range-cell">
-                              <small>
-                                {range.id} · Entrada em {range.received}
-                              </small>
-                              <strong>
-                                {formatarCodigoRecebimento(range.start)} <i>a</i> {formatarCodigoRecebimento(range.end)}
-                              </strong>
-                            </span>
-                            <span className="stock-item-range">{range.quantity}</span>
-                            <Badge tone="green">Lida</Badge>
-                            <button
-                              className="read-remove"
-                              onClick={() => removeRange(range.id)}
-                              aria-label="Remover faixa lida"
-                            >
-                              <Icon name="close" size={13} />
-                            </button>
-                          </div>
-                        ))}
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        </section>
-        </>
-        )}
-      </div>
-      <aside className="sale-summary">
-        <div className="summary-head">
-          <Icon name="sale" />
-          <h2>Resumo da venda</h2>
-        </div>
-        <dl>
-          <div>
-            <dt>Comprador</dt>
-            <dd>{selectedProducer?.name || "Não selecionado"}</dd>
-          </div>
-          <div>
-            <dt>Brincos lidos</dt>
-            <dd className="big">{tags.length}</dd>
-          </div>
-          <div>
-            <dt>Método de leitura</dt>
-            <dd>
-              {saleMode === "unit"
-                ? "Código de barras — unitária"
-                : "Código de barras — faixa"}
-            </dd>
-          </div>
-          <div>
-            <dt>Situação</dt>
-            <dd>
-              <Badge tone={tags.length ? "green" : "neutral"}>
-                {tags.length ? "Validado" : "Aguardando"}
-              </Badge>
-            </dd>
-          </div>
-        </dl>
-        <div className="definitive-note">
-          <Icon name="alert" />
-          <p>
-            <strong>Venda definitiva</strong>Após confirmar, os brincos serão creditados
-            imediatamente ao comprador.
-          </p>
-        </div>
-        <button
-          className="btn primary full"
-          disabled={!selectedProducer || !tags.length}
-          onClick={() => selectedProducer && onConfirm(tags, selectedProducer.name)}
-        >
-          Revisar e declarar venda
-        </button>
-      </aside>
     </div>
   );
 }
@@ -9534,9 +9033,9 @@ function perfilRulesSeed(): Record<string, Record<string, { origem: RegraFluxo; 
   // opera em modo leitor (entrada manual bloqueada). Demais perfis (demo): fluxo manual de sempre.
   base["LOJA_AGROPECUARIA"]["Abastecimento"].destino = { tipo: "LIVRE", exigeLeitor: true };
   // Flag ORIGEM (lado Enviar — CR-033): o envio da Loja por Transferência exige leitura — a
-  // declaração do envio opera em modo leitor (tela Enviar brincos e telas dedicadas; a regra
-  // da matriz não pode ser contornada pela tela dedicada). Cobertura demo dos DOIS lados:
-  // a ORIGEM sinalizada aqui, a DESTINO no Abastecimento acima.
+  // declaração do envio opera em modo leitor (tela Enviar brincos, única superfície de
+  // declaração desde 09/12 — as telas dedicadas de envio foram removidas). Cobertura demo
+  // dos DOIS lados: a ORIGEM sinalizada aqui, a DESTINO no Abastecimento acima.
   base["LOJA_AGROPECUARIA"]["Transferência"].origem = { tipo: "LIVRE", exigeLeitor: true };
   return base;
 }
@@ -9609,7 +9108,7 @@ function badgeRegraFluxo(regra: RegraFluxo, side?: "origem" | "destino") {
         key="leitor"
         title={
           side === "origem"
-            ? "O envio deste perfil exige leitura do brinco pelo leitor — entrada manual desabilitada na declaração do envio (tela Enviar brincos e telas dedicadas)"
+            ? "O envio deste perfil exige leitura do brinco pelo leitor — entrada manual desabilitada na declaração do envio (tela Enviar brincos)"
             : "O recebimento deste perfil exige leitura do brinco pelo leitor — entrada manual desabilitada na tela de Recebimento"
         }
       >
@@ -11323,15 +10822,16 @@ function ProfilesPanel({
       }
     }
     if (editor.movement === "Venda") {
-      // Compradores da venda — select derivado da matriz (mesma consulta da tela — RN-033/CR-026)
+      // Compradores da venda — passo "Comprador" do Enviar brincos derivado da matriz
+      // (mesma consulta — RN-033/CR-026; 09/12: a venda é inline, sem tela dedicada)
       const vendaAntes = consultaVendaDaLoja(rules, profiles);
       const vendaDepois = consultaVendaDaLoja(regrasDraft, profiles);
       if (vendaAntes.bloqueada !== vendaDepois.bloqueada)
         sup.push({
-          tela: "Venda",
+          tela: "Enviar brincos",
           icone: "sale",
           acao: vendaDepois.bloqueada ? `venda desabilitada` : `venda volta a habilitar`,
-          detalhe: `Venda · papel Loja: a venda ${
+          detalhe: `Enviar brincos · papel Loja: a venda ${
             vendaDepois.bloqueada
               ? "fica desabilitada — nenhum comprador elegível pela interseção (RN-033)"
               : "volta a ficar habilitada (RN-033)"
@@ -11345,17 +10845,17 @@ function ProfilesPanel({
       );
       if (saem.length > 0)
         sup.push({
-          tela: "Venda",
+          tela: "Enviar brincos",
           icone: "sale",
           acao: `compradores: ${saem.map((c) => c.label).join(", ")} ${saem.length === 1 ? "sai" : "saem"}`,
-          detalhe: `Venda · papel Loja: ${saem.map((c) => c.label).join(", ")} ${saem.length === 1 ? "sai" : "saem"} do select de tipo de comprador (RN-033/CR-026).`,
+          detalhe: `Enviar brincos · papel Loja: ${saem.map((c) => c.label).join(", ")} ${saem.length === 1 ? "sai" : "saem"} do passo "Comprador" (RN-033/CR-026).`,
         });
       if (entram.length > 0)
         sup.push({
-          tela: "Venda",
+          tela: "Enviar brincos",
           icone: "sale",
           acao: `compradores: ${entram.map((c) => c.label).join(", ")} ${entram.length === 1 ? "entra" : "entram"}`,
-          detalhe: `Venda · papel Loja: ${entram.map((c) => c.label).join(", ")} ${entram.length === 1 ? "entra" : "entram"} no select de tipo de comprador (RN-033/CR-026).`,
+          detalhe: `Enviar brincos · papel Loja: ${entram.map((c) => c.label).join(", ")} ${entram.length === 1 ? "entra" : "entram"} no passo "Comprador" (RN-033/CR-026).`,
         });
     }
     if (editor.movement === "Abastecimento" && editor.side === "destino") {
@@ -12123,7 +11623,7 @@ function ProfilesPanel({
                       {editor.movement === "Venda" && editor.side === "origem"
                         ? "Redundante neste lançamento: a venda já exige a leitura individual de cada brinco (RN-009). O checkbox fica disponível por uniformidade da matriz (RN-012) — marcá-lo não muda a operação."
                         : editor.side === "origem"
-                          ? "A declaração do envio deste perfil exige a leitura do brinco eletrônico — a entrada manual fica desabilitada na declaração (tela Enviar brincos e telas dedicadas de envio) (RN-012)."
+                          ? "A declaração do envio deste perfil exige a leitura do brinco eletrônico — a entrada manual fica desabilitada na declaração (tela Enviar brincos) (RN-012)."
                           : "O recebimento deste perfil exige a leitura do brinco eletrônico pelo leitor de código de barras — a entrada manual fica desabilitada na tela de Recebimento do perfil (RN-012). Excludente com a aprovação no destino (CR-040): o recebimento tem um modo de conclusão — decisão OU leitura; com aprovação, a decisão substitui a conferência física."}
                     </span>
                   </div>
@@ -21880,59 +21380,6 @@ function LossModal({
           onClick={() => finish("Perda registrada com justificativa na trilha de auditoria.")}
         >
           Confirmar registro de perda
-        </button>
-      </div>
-    </ModalShell>
-  );
-}
-
-function SaleConfirmModal({
-  close,
-  finish,
-  count,
-  producer,
-}: {
-  close: () => void;
-  finish: () => void;
-  count: number;
-  producer: string;
-}) {
-  return (
-    <ModalShell
-      title="Declarar venda de brincos"
-      subtitle="Revise os dados antes de concluir."
-      onClose={close}
-    >
-      <div className="modal-body">
-        <div className="sale-final">
-          <div>
-            <span>COMPRADOR</span>
-            <strong>{producer}</strong>
-            <small>Comprador selecionado e regular</small>
-          </div>
-          <div>
-            <span>QUANTIDADE</span>
-            <strong>{count || 1} brincos</strong>
-            <small>Validados e disponíveis</small>
-          </div>
-        </div>
-        <div className="danger-banner amber">
-          <Icon name="alert" />
-          <div>
-            <strong>A venda é definitiva</strong>
-            <span>
-              Os brincos serão creditados ao comprador agora. Após declarar, a saída será apenas
-              por devolução.
-            </span>
-          </div>
-        </div>
-      </div>
-      <div className="modal-actions">
-        <button className="btn secondary" onClick={close}>
-          Voltar e revisar
-        </button>
-        <button className="btn primary" onClick={finish}>
-          Confirmar e declarar venda
         </button>
       </div>
     </ModalShell>
