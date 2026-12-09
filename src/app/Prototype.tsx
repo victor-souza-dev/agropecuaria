@@ -9703,6 +9703,7 @@ function PainelAtendentes({
   onHabilitar,
   idAncora = "painel-atendentes",
   textoVazio = "Nenhum atendente habilitado — habilite o primeiro vínculo por CPF.",
+  ocultarCabecalho = false,
 }: {
   lista: Atendente[];
   desativando: string | null;
@@ -9712,9 +9713,14 @@ function PainelAtendentes({
   onHabilitar: () => void;
   idAncora?: string;
   textoVazio?: string;
+  // Esconde o cabeçalho do card (título/botão) — usado pela LOJA ("Meus atendentes"),
+  // que já tem o botão verde no header da página; fichas de estocador e de fábrica
+  // mantêm o cabeçalho (a entrada do fluxo inline é o botão do panel-head).
+  ocultarCabecalho?: boolean;
 }) {
   return (
     <section className="panel tag-info-panel atendentes-painel" id={idAncora}>
+      {!ocultarCabecalho && (
       <div className="panel-head">
         <div>
           <h2>Atendentes</h2>
@@ -9729,6 +9735,7 @@ function PainelAtendentes({
           </button>
         </div>
       </div>
+      )}
       {lista.length === 0 ? (
         <p className="modal-copy" style={{ padding: "0 20px 14px" }}>
           {textoVazio}
@@ -9832,6 +9839,7 @@ function MeusAtendentesPage() {
         onReativar={reativarAtendente}
         onHabilitar={() => navigate(`/${role}/meus-atendentes/novo`)}
         textoVazio="Nenhum atendente habilitado — use o botão acima."
+        ocultarCabecalho
       />
     </div>
   );
