@@ -8294,6 +8294,19 @@ button.filter-select .chev {
   max-height: 320px;
   overflow-y: auto;
 }
+/* ===== Loja "Meus atendentes" — versão FLAT do painel (08/12/2026): sem o card
+   encapsulador, mesmo padrão visual da Gestão de numeração (NumberingPage) — o toggle,
+   os cards e a tabela "sentam" direto no page-container, abaixo do header, sem caixa
+   externa nem scroll interno (a página cresce como na numeracao). Wrapper neutro
+   .atendentes-flat; as fichas de estocador e de fábrica seguem com .atendentes-painel. ===== */
+.atendentes-flat .panel-tools {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 0 14px;
+}
+.atendentes-flat .attendants {
+  padding: 0;
+}
 .attendant-cell {
   display: flex;
   align-items: center;

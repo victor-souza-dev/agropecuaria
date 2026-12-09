@@ -9696,6 +9696,10 @@ function InfoTip({ texto }: { texto: string }) {
 // chips de confirmação + reativação DIRETA na própria linha/card (ação segura — sem diálogo;
 // o desativar é que confirma). O vínculo fica por conta do chamador (página dedicada na
 // Habilitação/fábrica; página dedicada /meus-atendentes/novo na loja).
+// Na LOJA (ocultarCabecalho) o conteúdo renderiza FLAT, sem o card encapsulador — mesmo
+// padrão visual da Gestão de numeração (NumberingPage): toggle, lista/tabela e rodapé
+// "sentam" direto no page-container (wrapper neutro .atendentes-flat). Nas FICHAS o card
+// permanece — faz sentido dentro da ficha (panel + cabeçalho + botão).
 function PainelAtendentes({
   lista,
   desativando,
@@ -9748,8 +9752,18 @@ function PainelAtendentes({
       </button>
     </div>
   );
+  // Na loja o wrapper é neutro (.atendentes-flat — sem borda/fundo de card): o conteúdo
+  // senta direto no page-container, como a numeracao. Nas fichas segue o section.panel.
+  // (Wrapper capitalizado para o JSX tratar como expressão, não como tag literal.)
+  const Wrapper = ocultarCabecalho ? "div" : "section";
+  const wrapperClass = ocultarCabecalho
+    ? "atendentes-flat"
+    : "panel tag-info-panel atendentes-painel";
+  // O padding lateral de 20px era o respiho INTERNO do card; sem o card (loja), o conteúdo
+  // alinha com o resto da página (0 lateral).
+  const padLateral = ocultarCabecalho ? 0 : 20;
   return (
-    <section className="panel tag-info-panel atendentes-painel" id={idAncora}>
+    <Wrapper className={wrapperClass} id={idAncora}>
       {!ocultarCabecalho && (
       <div className="panel-head">
         <div>
@@ -9771,7 +9785,7 @@ function PainelAtendentes({
         <div className="panel-tools">{toggleVisao}</div>
       )}
       {lista.length === 0 ? (
-        <p className="modal-copy" style={{ padding: "0 20px 14px" }}>
+        <p className="modal-copy" style={{ padding: `0 ${padLateral}px 14px` }}>
           {textoVazio}
         </p>
       ) : viewMode === "lista" ? (
@@ -9870,11 +9884,11 @@ function PainelAtendentes({
           ))}
         </div>
       )}
-      <p className="modal-copy" style={{ padding: "0 20px 18px" }}>
+      <p className="modal-copy" style={{ padding: `0 ${padLateral}px 18px` }}>
         A desativação é lógica — a pessoa permanece no cadastro; para voltar a operar, use
         Reativar na própria linha; para vincular, use Habilitar atendente.
       </p>
-    </section>
+    </Wrapper>
   );
 }
 
