@@ -203,7 +203,14 @@ type PrototypeContext = {
   role: Role;
   producerAdded: string[];
   openModal: (modal: Modal) => void;
-  completeReceipt: (message: string, quantity: number) => void;
+  // opts.fabricaIds — CR-041: quando o recebimento confirmou lançamentos da FÁBRICA, o
+  // lançamento na trilha é registrado por receberEnviosFabrica (fechar+abrir, origem =
+  // fábrica de origem) — o movimento genérico do seed é suprimido para não duplicar linha.
+  completeReceipt: (
+    message: string,
+    quantity: number,
+    opts?: { fabricaIds?: number[] },
+  ) => void;
   startSale: (tags: string[], producer: string) => void;
   saleReset: number;
   moves: typeof initialMoves;
@@ -286,6 +293,19 @@ type PrototypeContext = {
   setConferenciaRecebimento: React.Dispatch<React.SetStateAction<CaixaConferencia[]>>;
   enviosTransito: EnvioTransito[];
   setEnviosTransito: React.Dispatch<React.SetStateAction<EnvioTransito[]>>;
+  // CR-041 (D-6a/D-7a) — recusa pós-envio do envio da FÁBRICA: pelo destinatário na chegada
+  // (conferência §7 / tab §5) ou pela SEAPI em trânsito (tab §13), com motivo obrigatório
+  // (ERR-064); só envio em trânsito recusa (ERR-065); quem recusa segue a origem informada
+  // (ERR-066 — destinatário × SEAPI). Devolve os brincos ao estoque da fábrica (Disponível).
+  recusarEnviosFabrica: (
+    ids: number[],
+    motivo: string,
+    origem: "DESTINATARIO" | "SEAPI",
+  ) => { ok: boolean; erro?: string };
+  // CR-041 (fechar+abrir — §A.2): recebimento confirmado dos lançamentos em trânsito da
+  // fábrica fecha a custódia reservada na fábrica e abre a custódia Disponível no destino
+  // (os envios comuns do seed seguem o caminho de antes — sem crédito novo).
+  receberEnviosFabrica: (ids: number[], role: Role) => void;
 };
 
 type NumSolicitacao = {
@@ -367,6 +387,10 @@ type SegmentoProduzido = {
   fim: string;
   qty: number;
   data: string;
+  // CR-041/D-7a: segmento REINTEGRADO por recusa pós-envio/devolução — volta a contar nos
+  // prontos (prontoTotalSegmentos); o saldo produzido da faixa usa a marca d'água
+  // (produzidoFaixa), que não o conta duplo (os brincos nunca deixaram de existir).
+  reintegrado?: boolean;
 };
 
 // Offset sobre a sequência do brinco (cru, só dígitos) — soma exata por BigInt com reposição
@@ -376,9 +400,23 @@ function somarSeqBrinco(seq: string, delta: number): string {
   return String(BigInt(seq) + BigInt(delta)).padStart(seq.length, "0");
 }
 
-// Σ de brincos já produzidos de uma faixa — pelo ref faixaStart (chave estável do intervalo)
+// Σ de brincos já produzidos de uma faixa — MARCA D'ÁGUA do maior fim já emitido (CR-041):
+// considera os segmentos correntes E todas as pieces de custódia geradas da faixa
+// (disponíveis, reservadas e já recebidas por destinatários — todas carregam faixaStart).
+// O envio consome o segmento, mas os números enviados continuam PRODUZIDOS — sem a marca
+// d'água, a próxima produção regrediria o ini e sobreporia intervalos já emitidos. Base do
+// saldo restante da faixa (saldoRestanteFaixa) e do ini da próxima produção.
 function produzidoFaixa(faixaStart: string, segmentos: SegmentoProduzido[]): number {
-  return segmentos.reduce((t, s) => (s.faixaStart === faixaStart ? t + s.qty : t), 0);
+  let maior = 0;
+  for (const s of segmentos) {
+    if (s.faixaStart === faixaStart) maior = Math.max(maior, Number(s.fim));
+  }
+  for (const pieces of Object.values(faixaPieces)) {
+    for (const p of pieces) {
+      if (p.faixaStart === faixaStart) maior = Math.max(maior, Number(p.s2));
+    }
+  }
+  return maior > 0 ? maior - Number(faixaStart) + 1 : 0;
 }
 
 // Saldo restante NÃO produzido da faixa concedida — base da guarda da produção por faixa
@@ -693,6 +731,9 @@ type PedidoFabrica = {
   date: string;
   situacao: "PENDENTE" | "EM_PRODUCAO" | "ENVIADO" | "CONCLUIDO" | "RECUSADO";
   motivoRecusa?: string;
+  // CR-041/D-6a: origem da recusa pós-envio — o destinatário recusa na chegada (conferência)
+  // ou a SEAPI recusa em trânsito — estado honesto de quem recusou, exibido na trilha
+  recusaOrigem?: "DESTINATARIO" | "SEAPI";
   destinoSede: boolean;
 };
 
@@ -948,7 +989,7 @@ const PERFIS_INICIAIS: PerfilCatalogo[] = [
   { code: "INSPETORIA", desc: "Unidade da Defesa Agropecuária no município-sede: serviço veterinário oficial com estoque próprio", holders: 0 },
   { code: "POSTO", desc: "Unidade de atendimento da Defesa Agropecuária, vinculada a uma Inspetoria (IDA): atende o produtor na região e se abastece pela IDA de origem", holders: 0 },
   { code: "SEAPI", desc: "Estoque central da Secretaria: mantém o estoque oficial e governa as regras da cadeia de custódia", holders: 1 },
-  { code: "FABRICA", desc: "Produz os brincos e declara o envio — nunca tem posse: a custódia abre direto no destinatário", holders: 1 },
+  { code: "FABRICA", desc: "Produz os brincos e declara o envio — o produzido nasce sob CUSTÓDIA da fábrica (CR-041/D-3): Disponível para envio ou Reservado em trânsito até o recebimento", holders: 1 },
   { code: "PRODUTOR", desc: "Fim da linha da custódia: recebe os brincos para aplicar nos animais da produção rural", holders: 1 },
 ];
 
@@ -1159,7 +1200,25 @@ const producerStock = [
 // SISBOV: custódias 14 dígitos, partição da faixa 10543005700501-2200 (sem sobreposição entre titulares);
 // INTERNACIONAL (0762100772…): os brincos produzidos pela fábrica foram distribuídos aos titulares —
 // a custódia dos BRINCOS fica com eles (a FAIXA teve destino a fábrica — CR-021)
-const faixaPieces: Record<string, { titular: string; s1: string; s2: string; qty: number; note: string }[]> = {
+// CR-041 (D-3/D-4): a fábrica TEM custódia do produzido — pieces novas com campos OPCIONAIS
+// (sobrevivem ao F5 via clonarProfundo; o seed não ganha pieces de fábrica — a custódia da
+// fábrica nasce VAZIA e se povoa pela produção na demo). `reservada` é a marca de reserva
+// em trânsito (linha aberta marcada — não-disponível, padrão RN-033), com a trilha em
+// `reserva` (pedido, destino, desde); `data`/`faixaStart` amarram a piece ao segmento
+// produzido de origem (fonte da reintegração na recusa/devolução — D-7a).
+type PecaCustodia = {
+  titular: string;
+  s1: string;
+  s2: string;
+  qty: number;
+  note: string;
+  data?: string;
+  faixaStart?: string;
+  reservada?: boolean;
+  reserva?: { pedidoId: number; destino: string; desde: string };
+};
+
+const faixaPieces: Record<string, PecaCustodia[]> = {
   "10543005700501": [
     { titular: "Depósito central SEAPI", s1: "10543005700501", s2: "10543005701100", qty: 600, note: "abastecida 03/06" },
     { titular: "Depósito central SEAPI", s1: "10543005701101", s2: "10543005701300", qty: 200, note: "abastecida 05/06" },
@@ -1187,11 +1246,194 @@ const faixaPieces: Record<string, { titular: string; s1: string; s2: string; qty
 
 // Restaura os pedaços persistidos NO objeto-módulo (mutação in place — as telas leem
 // faixaPieces por referência durante o render; chamada na hidratação, seguida de re-render)
-function restaurarFaixaPieces(
-  pedacos: Record<string, { titular: string; s1: string; s2: string; qty: number; note: string }[]>,
-) {
+function restaurarFaixaPieces(pedacos: Record<string, PecaCustodia[]>) {
   for (const chave of Object.keys(faixaPieces)) delete faixaPieces[chave];
   for (const [chave, pedacosChave] of Object.entries(pedacos)) faixaPieces[chave] = pedacosChave;
+}
+
+// ── CR-041 — custódia da fábrica (D-3/D-4/D-6a/D-7a) ─────────────────────────────
+// O titular de custódia da fábrica logada (catálogo dominio.ts — os pieces novos usam o
+// nome exato; casamento por primeira palavra do contagemEstoqueAtor não colide com os
+// seeds "Identifica Brasil S.A."/"Brinco Sul Indústria").
+const FABRICA_CUSTODIA = atorPorRole.fabrica;
+
+const hojeCurto = () => new Date().toLocaleDateString("pt-BR");
+
+// Rótulo de destino do lançamento em trânsito da fábrica (D-4): produção para a sede entra
+// na custódia central da SEAPI ("Depósito central SEAPI" — mesmo titular do estoque central
+// no estado único); envio direto segue ao solicitante do pedido.
+function destinoDoEnvio(order: PedidoFabrica): string {
+  return order.destinoSede ? "Depósito central SEAPI" : order.store;
+}
+
+// Produção abre a custódia de cada brinco NA FÁBRICA (D-3 — modelo uniforme: produzir =
+// entrar na fábrica, inclusive produção para estoque próprio sem pedido). Piece Disponível,
+// amarrada ao segmento produzido (faixaStart) para reintegração e para a tabela §6.1.
+function abrirCustodiaFabrica(
+  faixaStart: string,
+  ini: string,
+  fim: string,
+  qty: number,
+  vinculo: string,
+) {
+  const data = hojeCurto();
+  (faixaPieces[faixaStart] ??= []).push({
+    titular: FABRICA_CUSTODIA,
+    s1: ini,
+    s2: fim,
+    qty,
+    note: `produção em ${data} — custódia da fábrica (${vinculo})`,
+    data,
+    faixaStart,
+  });
+}
+
+// Declaração de envio = LANÇAMENTO com reserva (D-4): o trecho [ini..fim] sai da
+// disponibilidade da custódia da fábrica e fica MARCADO em trânsito — a linha fica aberta
+// com a marca (mesmo modelo da reserva RN-023). O trecho enviado pode atravessar MAIS DE
+// UMA piece disponível (cortes parciais + reintegrações deixam pieces contíguas vizinhas) —
+// cada sub-trecho intersectado vira uma piece reservada do mesmo pedido; a liberação
+// (pedidoId) e a transferência (fechar+abrir) trabalham sobre o conjunto.
+function reservarCustodiaFabrica(
+  ini: string,
+  fim: string,
+  pedidoId: number,
+  destino: string,
+): void {
+  const desde = hojeCurto();
+  const nomeFabrica = FABRICA_CUSTODIA.split(" ")[0];
+  for (const pieces of Object.values(faixaPieces)) {
+    const alvos = pieces
+      .filter(
+        (p) =>
+          !p.reservada &&
+          p.titular.split(" ")[0] === nomeFabrica &&
+          p.s1 <= fim &&
+          ini <= p.s2,
+      )
+      .sort((a, b) => (a.s1 < b.s1 ? -1 : a.s1 > b.s1 ? 1 : 0));
+    for (const p of alvos) {
+      const trechoIni = p.s1 < ini ? ini : p.s1;
+      const trechoFim = p.s2 > fim ? fim : p.s2;
+      if (Number(trechoFim) < Number(trechoIni)) continue;
+      const partes: PecaCustodia[] = [];
+      if (p.s1 < trechoIni) {
+        partes.push({
+          titular: p.titular,
+          s1: p.s1,
+          s2: somarSeqBrinco(trechoIni, -1),
+          qty: Number(trechoIni) - Number(p.s1),
+          note: p.note,
+          data: p.data,
+          faixaStart: p.faixaStart,
+        });
+      }
+      partes.push({
+        titular: p.titular,
+        s1: trechoIni,
+        s2: trechoFim,
+        qty: Number(trechoFim) - Number(trechoIni) + 1,
+        note: `${p.note} — reservada em trânsito (pedido #${pedidoId})`,
+        data: p.data,
+        faixaStart: p.faixaStart,
+        reservada: true,
+        reserva: { pedidoId, destino, desde },
+      });
+      if (trechoFim < p.s2) {
+        partes.push({
+          titular: p.titular,
+          s1: somarSeqBrinco(trechoFim, 1),
+          s2: p.s2,
+          qty: Number(p.s2) - Number(trechoFim),
+          note: p.note,
+          data: p.data,
+          faixaStart: p.faixaStart,
+        });
+      }
+      pieces.splice(pieces.indexOf(p), 1, ...partes);
+    }
+  }
+}
+
+// Recusa pós-envio (D-6a) — remove a marca de reserva dos brincos do pedido: a piece volta
+// à DISPONIBILIDADE da fábrica com note de histórico (motivo + quem recusou — trilha D-7a).
+// Devolve as pieces liberadas (faixaStart/intervalo) para a reintegração do segmento.
+function liberarReservaFabrica(pedidoId: number, quem: string, motivo: string): PecaCustodia[] {
+  const liberadas: PecaCustodia[] = [];
+  for (const pieces of Object.values(faixaPieces)) {
+    for (const p of pieces) {
+      if (p.reservada && p.reserva?.pedidoId === pedidoId) {
+        p.reservada = false;
+        p.reserva = undefined;
+        p.note = `${p.note.replace(/ — reservada em trânsito \(pedido #\d+\)/, "")} — RECUSADO por ${quem} em ${hojeCurto()} (motivo: ${motivo})`;
+        liberadas.push(p);
+      }
+    }
+  }
+  return liberadas;
+}
+
+// Recebimento confirmado — fechar+abrir (§A.2): a custódia marcada da fábrica fecha e a
+// custódia do destinatário abre Disponível no mesmo intervalo (a linha do titular sai).
+// A transferência é POR LANÇAMENTO EM TRÂNSITO (intervalo [ini..fim] da linha concluída):
+// um pedido pode ter vários lançamentos em trânsito — receber uma caixa conclui só a linha
+// correspondente, e o restante do pedido segue reservado na fábrica.
+function transferirCustodiaRecebida(
+  pedidoId: number,
+  destinatario: string,
+  ini: string,
+  fim: string,
+): number {
+  let qty = 0;
+  for (const [chave, pieces] of Object.entries(faixaPieces)) {
+    const alvos = pieces.filter(
+      (p) =>
+        p.reservada &&
+        p.reserva?.pedidoId === pedidoId &&
+        p.s1 >= ini &&
+        p.s2 <= fim,
+    );
+    for (const p of alvos) {
+      qty += p.qty;
+      pieces.splice(pieces.indexOf(p), 1);
+      (faixaPieces[chave] ??= []).push({
+        titular: destinatario,
+        s1: p.s1,
+        s2: p.s2,
+        qty: p.qty,
+        note: `abastecida em ${hojeCurto()} — recebida da fábrica (pedido #${pedidoId})`,
+        data: hojeCurto(),
+        faixaStart: p.faixaStart,
+      });
+    }
+  }
+  return qty;
+}
+
+// Reintegração do segmento (detalhe de implementação — D-7a): recusa/devolução devolvem os
+// brincos ao disponível da fábrica, e os PRONTOS precisam cobri-los de novo (ERR-055
+// derivado do estado). O segmento reintegrado carrega `reintegrado` — o saldo restante da
+// faixa (saldoRestanteFaixa) o desconsidera, senão a faixa concedida teria saldo negativo.
+function reintegrarSegmento(
+  segmentos: SegmentoProduzido[],
+  faixaStart: string | undefined,
+  ini: string,
+  fim: string,
+): SegmentoProduzido[] {
+  if (!faixaStart) return segmentos;
+  return [
+    ...segmentos,
+    {
+      id: Math.max(0, ...segmentos.map((s) => s.id)) + 1,
+      faixaStart,
+      tipo: (faixaStart.startsWith("105") ? "SISBOV" : "INTERNACIONAL") as SegmentoProduzido["tipo"],
+      ini,
+      fim,
+      qty: Number(fim) - Number(ini) + 1,
+      data: hojeCurto(),
+      reintegrado: true,
+    },
+  ];
 }
 
 const numberingRanges = [
@@ -2514,8 +2756,9 @@ export default function Prototype() {
               role,
               producerAdded,
               openModal: setModal,
-              completeReceipt: (message: string, quantity: number) => {
+              completeReceipt: (message: string, quantity: number, opts) => {
                 notify(message);
+                if (opts?.fabricaIds?.length) return; // trilha registrada por receberEnviosFabrica
                 setMoves((prev) => [
                   {
                     id: 1847,
@@ -2532,6 +2775,101 @@ export default function Prototype() {
                   },
                   ...prev,
                 ]);
+              },
+              // CR-041/D-6a — recusa pós-envio: motivo obrigatório (ERR-064), só trânsito
+              // recusa (ERR-065 — a linha deixa de existir na conclusão/recusa) e a origem
+              // da recusa vem do chamador (ERR-066 — destinatário §5/§7 × SEAPI §13). Os
+              // brincos do pedido voltam à DISPONIBILIDADE da fábrica (a marca de reserva é
+              // removida com note de histórico) e o segmento é REINTEGRADO nos prontos
+              // (D-7a — detalhe de implementação); o pedido vai a RECUSADO com o motivo.
+              recusarEnviosFabrica: (ids, motivo, origem) => {
+                const texto = motivo.trim();
+                if (!texto)
+                  return {
+                    ok: false,
+                    erro: "ERR-064 — motivo obrigatório na recusa pós-envio.",
+                  };
+                const alvos = enviosTransito.filter((e) => ids.includes(e.id) && e.daFabrica);
+                if (alvos.length === 0)
+                  return {
+                    ok: false,
+                    erro: "ERR-065 — recusa permitida apenas com o envio em trânsito (ENVIADO): envio concluído ou já recusado não recusa.",
+                  };
+                const quem = origem === "SEAPI" ? "SEAPI (em trânsito)" : "destinatário (na chegada)";
+                for (const e of alvos) {
+                  if (e.pedidoId != null) {
+                    const liberadas = liberarReservaFabrica(e.pedidoId, quem, texto);
+                    // Reintegração do segmento (D-7a — detalhe de implementação): cada piece
+                    // liberada volta aos PRONTOS com `reintegrado` (não conta no saldo
+                    // produzido da faixa — ver produzidoFaixa), para o envio poder reenviar.
+                    for (const p of liberadas) {
+                      setSegmentosProduzidos((cur) =>
+                        reintegrarSegmento(cur, p.faixaStart, p.s1, p.s2),
+                      );
+                    }
+                    setPedidosFabrica((current) =>
+                      current.map((o) =>
+                        o.id === e.pedidoId
+                          ? {
+                              ...o,
+                              situacao: "RECUSADO",
+                              motivoRecusa: texto,
+                              recusaOrigem: origem,
+                            }
+                          : o,
+                      ),
+                    );
+                  }
+                }
+                setEnviosTransito((current) => current.filter((x) => !ids.includes(x.id)));
+                notify(
+                  `Envio recusado por ${quem} — motivo registrado na trilha; os brincos voltaram ao estoque da fábrica como Disponível (CR-041/D-6a).`,
+                );
+                return { ok: true };
+              },
+              // CR-041 — fechar+abrir (§A.2): o recebimento confirmado de CADA lançamento em
+              // trânsito da fábrica fecha a custódia reservada do SEU intervalo e abre a
+              // custódia Disponível no destino, com o lançamento Abastecimento na trilha
+              // (from = fábrica de origem). O restante do pedido segue reservado.
+              receberEnviosFabrica: (ids, papelRole) => {
+                const alvos = enviosTransito.filter((e) => ids.includes(e.id) && e.daFabrica);
+                if (alvos.length === 0) return;
+                const destinatario = atorPorRole[papelRole];
+                let qtyTotal = 0;
+                const origens = new Set<string>();
+                for (const e of alvos) {
+                  if (e.pedidoId == null) continue;
+                  qtyTotal += transferirCustodiaRecebida(
+                    e.pedidoId,
+                    destinatario,
+                    e.inicio,
+                    e.fim,
+                  );
+                  origens.add(e.origem);
+                  // Reintegração NÃO acontece aqui — os brincos deixaram a fábrica de vez
+                  // (o saldo restante da faixa permanece; a custódia abre no destinatário).
+                }
+                if (qtyTotal > 0) {
+                  setMoves((prev) => [
+                    {
+                      id: Math.max(0, ...prev.map((m) => m.id)) + 1,
+                      date: new Date().toLocaleDateString("pt-BR"),
+                      time: new Date().toLocaleTimeString("pt-BR", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      }),
+                      type: "Abastecimento",
+                      from: [...origens].join(", "),
+                      to: destinatario,
+                      qty: qtyTotal,
+                      read: "2 códigos/caixa",
+                      state: "Concluído",
+                      used: false,
+                      items: alvos.map((e) => `${e.inicio} a ${e.fim}`).join(", "),
+                    },
+                    ...prev,
+                  ]);
+                }
               },
               startSale: (tags: string[], producer: string) => {
                 setPendingSale(tags);
@@ -2755,11 +3093,13 @@ export function ModulePage({ page }: { page: Page }) {
           regras={context.regras}
           moves={context.moves}
           notify={context.notify}
+          setSegmentosProduzidos={context.setSegmentosProduzidos}
         />
       );
     case "estoque": {
-      // Fábrica não tem estoque sob custódia (ADR-030 — nunca tem posse): /fabrica/estoque
-      // é o estoque do DOMÍNIO dela — brincos prontos e numeração concedida (read-only).
+      // Fábrica: /fabrica/estoque é o estoque do DOMÍNIO dela — CUSTÓDIA DO PRODUZIDO
+      // (CR-041/D-3: a premissa "nunca tem posse" caiu), brincos prontos e numeração
+      // concedida (read-only).
       if (context.role === "fabrica") {
         return (
           <FabricaEstoquePage
@@ -2803,6 +3143,8 @@ export function ModulePage({ page }: { page: Page }) {
           setBoxes={context.setConferenciaRecebimento}
           envios={context.enviosTransito}
           setEnvios={context.setEnviosTransito}
+          recusarEnviosFabrica={context.recusarEnviosFabrica}
+          receberFabrica={context.receberEnviosFabrica}
         />
       );
     case "venda":
@@ -2988,6 +3330,7 @@ export function ModulePage({ page }: { page: Page }) {
           faixas={context.faixas}
           segmentosProduzidos={context.segmentosProduzidos}
           setSegmentosProduzidos={context.setSegmentosProduzidos}
+          setEnviosTransito={context.setEnviosTransito}
         />
       );
     case "numeracao-solicitada":
@@ -3008,6 +3351,7 @@ export function ModulePage({ page }: { page: Page }) {
           onCreate={context.createRequest}
           envios={context.enviosTransito}
           boxes={context.conferenciaRecebimento}
+          recusarEnviosFabrica={context.recusarEnviosFabrica}
         />
       );
   }
@@ -4940,6 +5284,29 @@ function mesmoTitular(a: string, b: string): boolean {
   return ta[0] === tb[0] && ta[ta.length - 1] === tb[tb.length - 1];
 }
 
+// CR-041/D-4: lançamentos em trânsito da FÁBRICA destinados ao titular do papel — fonte NOVA
+// das tabs Recebimentos (§5/§13: "a cara fica, a fonte muda" — o componente compartilhado
+// lê o lançamento em trânsito da fábrica, que nasce da marca de reserva dos brincos
+// produzidos). A SEAPI enxerga os destinos da sede ("Depósito central SEAPI" — o rótulo do
+// estoque central é a mesma custódia); os demais casam pelo nome tolerante.
+function enviosFabricaDoTitular(envios: EnvioTransito[], role: Role): EnvioTransito[] {
+  const alvo = atorPorRole[role];
+  return envios.filter((e) => {
+    if (!e.daFabrica) return false;
+    const destino = e.destino ?? "";
+    if (role === "seapi") return /central|seapi/i.test(destino);
+    return mesmoTitular(destino, alvo);
+  });
+}
+
+// Perfil da matriz de um ator pelo nome (D-7a — devolução lê a célula do ator anterior):
+// casa pelo catálogo único (dominio.ts) com casamento tolerante. Fora do catálogo → null
+// (a checagem não trava: ator sem perfil conhecido segue elegível como antes — regressão).
+function perfilDeAtor(nome: string): string | null {
+  const tipo = TIPOS_ATOR.find((t) => mesmoTitular(t.ator, nome));
+  return tipo ? tipo.perfil : null;
+}
+
 // candidatosDestino vive em dominio.ts (fonte única, importado) — interseção dos dois lados
 // da matriz (RN-033), call sites preservados.
 
@@ -5003,11 +5370,15 @@ function EnviarBrincosPage({
   regras,
   moves,
   notify,
+  setSegmentosProduzidos,
 }: {
   role: Role;
   regras: Record<string, PerfilRegras>;
   moves: typeof initialMoves;
   notify: (m: string) => void;
+  // CR-041/D-7a: a devolução de brincos recebidos da fábrica REINTEGRA o segmento nos
+  // prontos da fábrica (fatia de mundo — os brincos existem de novo no disponível dela)
+  setSegmentosProduzidos: React.Dispatch<React.SetStateAction<SegmentoProduzido[]>>;
 }) {
   // Contexto do papel centralizado no hook (fonte: dominio.ts) — perfil, ator titular,
   // movimentos de envio, leitor e candidatos derivam da matriz vigente (RN-033)
@@ -5095,6 +5466,11 @@ function EnviarBrincosPage({
 
   // Devolução: escolher o lançamento RECEBIDO a devolver — só o que entrou para a custódia
   // do logado com brincos ainda não aplicados (RN-005); o modelo do modal existente (§11).
+  // CR-041/D-7a: a devolução alcança o ENVIO DA FÁBRICA e vai SEMPRE ao ator anterior,
+  // condicionada à célula Devolução · Receber do ATOR ANTERIOR autorizar receber de quem
+  // devolve (RN-005/012) — lê a MATRIZ vigente, sem trava de código: célula BLOQUEIO deixa
+  // o candidato fora (fluxo indisponível de forma honesta) e a SEAPI reabre no editor da
+  // matriz (efeito prospectivo — RN-029).
   const recebidos =
     tipo === "Devolução"
       ? moves.filter(
@@ -5105,7 +5481,17 @@ function EnviarBrincosPage({
             ["Abastecimento", "Venda", "Transferência"].includes(m.type),
         )
       : [];
-  const lancamentoEscolhido = recebidos.find((m) => m.id === lancamentoId) ?? null;
+  function devolucaoAutorizadaPelaMatriz(from: string): boolean {
+    const perfilOrigem = perfilDeAtor(from);
+    if (!perfilOrigem) return true; // ator sem perfil conhecido — não trava (regressão)
+    const destino = regras[perfilOrigem]?.["Devolução"]?.destino;
+    if (!destino || destino.tipo === "LIVRE") return true;
+    if (destino.tipo === "BLOQUEIO") return false;
+    return (destino.alvos ?? []).includes(perfil);
+  }
+  const recebidosBloqueados = recebidos.filter((m) => !devolucaoAutorizadaPelaMatriz(m.from));
+  const recebidosElegiveis = recebidos.filter((m) => devolucaoAutorizadaPelaMatriz(m.from));
+  const lancamentoEscolhido = recebidosElegiveis.find((m) => m.id === lancamentoId) ?? null;
 
   // Candidatos do destino em dois níveis (variante detalhada — code+label, dominio.ts):
   // a interseção RN-033 de sempre, agora casando o tipo escolhido com o catálogo de atores.
@@ -5338,11 +5724,87 @@ function EnviarBrincosPage({
       // rótulo do perfil) — a custódia muda entre titulares concretos.
       notify(`${qtd} brincos transferidos para ${destino} — lançamento registrado na cadeia de custódia.`);
     } else if (tipo === "Devolução") {
-      notify(`Devolução registrada — ${qtd} brincos retornam ao estoque de origem, vinculados ao lançamento #${lancamentoEscolhido?.id}.`);
+      // CR-041/D-7a: devolução de brincos recebidos do ENVIO DA FÁBRICA — o brinco volta à
+      // custódia do ator anterior (a fábrica) como Disponível, e o segmento é reintegrado
+      // nos prontos da fábrica (detalhe de implementação — os brincos existem de novo lá).
+      const faixaLida = modoUnidade ? null : { ini: inicio, fim: fim, qtd: faixaQtd };
+      if (
+        lancamentoEscolhido &&
+        perfilDeAtor(lancamentoEscolhido.from) === "FABRICA" &&
+        faixaLida &&
+        faixaLida.qtd > 0
+      ) {
+        devolverCustodiaFabrica(lancamentoEscolhido.from, faixaLida.ini, faixaLida.fim, faixaLida.qtd);
+        notify(
+          `Devolução registrada — ${qtd} brincos retornam à custódia da fábrica (${lancamentoEscolhido.from}) como Disponível, vinculados ao lançamento #${lancamentoEscolhido.id} (CR-041/D-7a — célula Devolução · Receber da matriz).`,
+        );
+      } else {
+        notify(`Devolução registrada — ${qtd} brincos retornam ao estoque de origem, vinculados ao lançamento #${lancamentoEscolhido?.id}.`);
+      }
     } else {
       notify(`Perda registrada com justificativa na trilha de auditoria — ${qtd} brincos saem de circulação.`);
     }
     resetarFluxo();
+  }
+
+  // CR-041/D-7a — retorno de custódia: remove o trecho [ini..fim] da custódia do logado
+  // (partindo a piece) e abre o trecho na custódia do ator anterior (a fábrica) como
+  // Disponível, com note de histórico; o segmento correspondente é REINTEGRADO nos prontos
+  // da fábrica (não conta no saldo produzido da faixa — ver produzidoFaixa).
+  function devolverCustodiaFabrica(
+    fabrica: string,
+    ini: string,
+    fim: string,
+    qtd: number,
+  ) {
+    let faixaStart: string | undefined;
+    for (const pieces of Object.values(faixaPieces)) {
+      const idx = pieces.findIndex(
+        (p) =>
+          !p.reservada &&
+          p.titular.split(" ")[0] === ator.split(" ")[0] &&
+          p.s1 <= ini &&
+          fim <= p.s2,
+      );
+      if (idx === -1) continue;
+      const p = pieces[idx];
+      faixaStart = p.faixaStart;
+      const partes: PecaCustodia[] = [];
+      if (p.s1 < ini) {
+        partes.push({
+          titular: p.titular,
+          s1: p.s1,
+          s2: somarSeqBrinco(ini, -1),
+          qty: Number(ini) - Number(p.s1),
+          note: p.note,
+          data: p.data,
+          faixaStart: p.faixaStart,
+        });
+      }
+      if (fim < p.s2) {
+        partes.push({
+          titular: p.titular,
+          s1: somarSeqBrinco(fim, 1),
+          s2: p.s2,
+          qty: Number(p.s2) - Number(fim),
+          note: p.note,
+          data: p.data,
+          faixaStart: p.faixaStart,
+        });
+      }
+      pieces.splice(idx, 1, ...partes);
+      break;
+    }
+    (faixaPieces[faixaStart ?? ini] ??= []).push({
+      titular: fabrica,
+      s1: ini,
+      s2: fim,
+      qty: qtd,
+      note: `devolução em ${hojeCurto()} — recebida de volta do comprador (CR-041/D-7a)`,
+      data: hojeCurto(),
+      faixaStart,
+    });
+    setSegmentosProduzidos((cur) => reintegrarSegmento(cur, faixaStart, ini, fim));
   }
 
   const cab2 = (tipo && passo2Cabecalho[tipo]) ?? ["", ""];
@@ -5623,17 +6085,29 @@ function EnviarBrincosPage({
                           }}
                         >
                           <option value="">Selecione o lançamento recebido...</option>
-                          {recebidos.map((m) => (
+                          {recebidosElegiveis.map((m) => (
                             <option key={m.id} value={m.id}>
                               #{m.id} · {m.type} de {m.from} · {m.qty} brincos · {m.date}
                             </option>
                           ))}
                         </select>
                       </label>
-                      {recebidos.length === 0 && (
+                      {recebidosBloqueados.length > 0 && (
+                        <p className="modal-copy">
+                          {recebidosBloqueados.length} lançamento(s) recebido(s){" "}
+                          {recebidosBloqueados.length === 1 ? "fica" : "ficam"} fora da devolução: a
+                          célula <strong>Devolução · Receber</strong> do ator anterior (
+                          {[...new Set(recebidosBloqueados.map((m) => m.from))].join(", ")}) está em{" "}
+                          <Badge tone="red">Bloqueio</Badge> na matriz (RN-012 — D-7a: devolução é
+                          sempre para o ator anterior). A SEAPI pode reabrir editando a matriz em
+                          Perfis e regras de fluxo — o efeito é prospectivo.
+                        </p>
+                      )}
+                      {recebidosElegiveis.length === 0 && (
                         <p className="modal-copy">
                           Nenhum lançamento recebido elegível para devolução — só é devolvível o que
-                          entrou para a sua custódia com brincos ainda não aplicados.
+                          entrou para a sua custódia com brincos ainda não aplicados, com a célula
+                          Devolução · Receber do ator anterior aberta na matriz (CR-041/D-7a).
                         </p>
                       )}
                     </>
@@ -6000,6 +6474,13 @@ type EnvioTransito = {
   inicio: string;
   fim: string;
   dataEnvio: string;
+  // CR-041 (D-4/D-6a): lançamento em trânsito da FÁBRICA — campos opcionais (seeds antigos
+  // seguem válidos). `daFabrica` marca a fonte nova; `pedidoId` amarra o lançamento ao
+  // pedido da fila (reserva na custódia, recusa, fila); `destino` permite a tab Recebimentos
+  // separar o que vem para a custódia de quem vê (antes a lista era global — demo).
+  daFabrica?: boolean;
+  pedidoId?: number;
+  destino?: string;
 };
 
 const enviosTransitoSeed: EnvioTransito[] = [
@@ -6016,14 +6497,32 @@ function ReceivingPage({
   setBoxes,
   envios,
   setEnvios,
+  recusarEnviosFabrica,
+  receberFabrica,
 }: {
   role: Role;
   regras: Record<string, PerfilRegras>;
-  onSuccess: (message: string, quantity: number) => void;
+  // CR-041: opts.fabricaIds suprime o movimento genérico do seed — a trilha do recebimento
+  // da fábrica é registrada por receberFabrica (fechar+abrir, from = fábrica de origem)
+  onSuccess: (
+    message: string,
+    quantity: number,
+    opts?: { fabricaIds?: number[] },
+  ) => void;
   boxes: CaixaConferencia[];
   setBoxes: React.Dispatch<React.SetStateAction<CaixaConferencia[]>>;
   envios: EnvioTransito[];
   setEnvios: React.Dispatch<React.SetStateAction<EnvioTransito[]>>;
+  // CR-041/D-6a: recusa pós-envio na chegada — motivo obrigatório (ERR-064), só trânsito
+  // recusa (ERR-065); recusar descarta a conferência do pedido recusado.
+  recusarEnviosFabrica: (
+    ids: number[],
+    motivo: string,
+    origem: "DESTINATARIO" | "SEAPI",
+  ) => { ok: boolean; erro?: string };
+  // CR-041: fechar+abrir — recebimento confirmado do envio da fábrica abre a custódia no
+  // destinatário (os envios comuns do seed seguem o caminho de antes).
+  receberFabrica: (ids: number[], role: Role) => void;
 }) {
   // Modularização pela matriz (RN-033/PERFIS §3.3): a tela valida a célula de Recebimento
   // (Abastecimento · lado Receber/DESTINO) do PERFIL do logado — BLOQUEIO → recebimento
@@ -6064,6 +6563,34 @@ function ReceivingPage({
   const [modoLeitura, setModoLeitura] = useState<"faixa" | "unidade">("faixa");
   const [unitCode, setUnitCode] = useState("");
   const refUnit = useRef<HTMLInputElement | null>(null);
+
+  // ── CR-041/D-6a — recusa pós-envio na chegada ────────────────────────────────
+  // Envios da FÁBRICA em conferência (com ao menos uma caixa/unidade vinculada): o botão
+  // "Recusar envio" fica ao lado de Confirmar e abre modal com motivo OBRIGATÓRIO
+  // (ERR-064 — sem motivo, confirmar segue desabilitado). Recusar descarta a conferência
+  // do pedido recusado e devolve os brincos ao estoque da fábrica (Disponível).
+  const [recusaAberta, setRecusaAberta] = useState(false);
+  const [motivoRecusa, setMotivoRecusa] = useState("");
+  const [erroRecusa, setErroRecusa] = useState("");
+  const fabricaEmConferencia = envios.filter(
+    (e) => e.daFabrica && boxes.some((b) => b.envioId === e.id),
+  );
+  function confirmarRecusa() {
+    const texto = motivoRecusa.trim();
+    if (!texto) return; // ERR-064 — motivo obrigatório
+    const ids = fabricaEmConferencia.map((e) => e.id);
+    const r = recusarEnviosFabrica(ids, texto, "DESTINATARIO");
+    if (!r.ok) {
+      setErroRecusa(r.erro ?? "Não foi possível recusar o envio.");
+      return;
+    }
+    // A conferência do pedido recusado é DESCARTADA — as demais caixas seguem na lista.
+    const idsSet = new Set(ids);
+    setBoxes((current) => current.filter((b) => !idsSet.has(b.envioId ?? -1)));
+    setRecusaAberta(false);
+    setMotivoRecusa("");
+    setErroRecusa("");
+  }
 
   // Envios em trânsito para este titular ELEVADOS ao PrototypeContext (fatia `enviosTransito`
   // — persistida; seed em `enviosTransitoSeed`): chegam via props, sem useState local — F5
@@ -6720,29 +7247,123 @@ function ReceivingPage({
                 ? "Ao confirmar, os brincos das leituras acumuladas (caixas por faixa e brincos a unidade) serão creditados no seu estoque e os envios correspondentes serão concluídos — brincos sem vínculo ficam de fora do crédito."
                 : "Ao confirmar, os brincos das caixas lidas serão creditados no seu estoque e os envios correspondentes serão concluídos."}
             </span>
-            <button
-              className="btn primary"
-              disabled={!boxes.length}
-              onClick={() => {
-                const concluidos = [
-                  ...new Set(boxes.map((b) => b.envioId).filter((id): id is number => id !== null)),
-                ];
-                onSuccess(
-                  concluidos.length > 0
-                    ? `Brincos recebidos — estoque creditado e ${concluidos.length} ${
-                        concluidos.length === 1 ? "envio concluído" : "envios concluídos"
-                      }.`
-                    : "Brincos recebidos — estoque creditado.",
-                  qtyCreditada,
-                );
-                setEnvios((current) => current.filter((e) => !concluidos.includes(e.id)));
-                setBoxes([]);
-              }}
-            >
-              <Icon name="check" /> Confirmar recebimento
-            </button>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button
+                className="btn danger"
+                disabled={fabricaEmConferencia.length === 0}
+                title={
+                  fabricaEmConferencia.length > 0
+                    ? "Recusar o envio da fábrica em conferência — motivo obrigatório; os brincos voltam ao estoque da fábrica (CR-041/D-6a)"
+                    : "Disponível quando houver envio da fábrica em conferência"
+                }
+                onClick={() => {
+                  setErroRecusa("");
+                  setMotivoRecusa("");
+                  setRecusaAberta(true);
+                }}
+              >
+                <Icon name="alert" /> Recusar envio
+              </button>
+              <button
+                className="btn primary"
+                disabled={!boxes.length}
+                onClick={() => {
+                  const concluidos = [
+                    ...new Set(boxes.map((b) => b.envioId).filter((id): id is number => id !== null)),
+                  ];
+                  // CR-041: lançamentos da FÁBRICA concluídos — fechar+abrir (a reserva na
+                  // fábrica fecha e a custódia abre Disponível aqui); os envios comuns do
+                  // seed seguem o comportamento de antes.
+                  const fabricaConcluidos = concluidos.filter((id) =>
+                    envios.find((e) => e.id === id)?.daFabrica,
+                  );
+                  onSuccess(
+                    concluidos.length > 0
+                      ? `Brincos recebidos — estoque creditado e ${concluidos.length} ${
+                          concluidos.length === 1 ? "envio concluído" : "envios concluídos"
+                        }.`
+                      : "Brincos recebidos — estoque creditado.",
+                    qtyCreditada,
+                    { fabricaIds: fabricaConcluidos },
+                  );
+                  receberFabrica(fabricaConcluidos, role);
+                  setEnvios((current) => current.filter((e) => !concluidos.includes(e.id)));
+                  setBoxes([]);
+                }}
+              >
+                <Icon name="check" /> Confirmar recebimento
+              </button>
+            </div>
           </div>
         </section>
+        {recusaAberta && (
+          <ModalShell
+            title="Recusar envio"
+            subtitle="O pedido volta RECUSADO para a fila da fábrica e os brincos retornam ao estoque da fábrica (CR-041/D-6a — ERR-064: motivo obrigatório)."
+            onClose={() => {
+              setRecusaAberta(false);
+              setMotivoRecusa("");
+              setErroRecusa("");
+            }}
+          >
+            <div className="modal-body form-grid">
+              <div className="allocation-note">
+                <Icon name="box" />
+                <div>
+                  <span>ENVIO DA FÁBRICA EM CONFERÊNCIA</span>
+                  <strong>
+                    {fabricaEmConferencia.length === 1
+                      ? `#${fabricaEmConferencia[0].id} — ${fabricaEmConferencia[0].origem}`
+                      : `${fabricaEmConferencia.length} lançamentos da fábrica`}
+                  </strong>
+                  <small>
+                    {fabricaEmConferencia
+                      .map(
+                        (e) =>
+                          `${formatarCodigoRecebimento(e.inicio)} a ${formatarCodigoRecebimento(e.fim)} · ${e.quantidade} brincos`,
+                      )
+                      .join(" · ")}
+                  </small>
+                </div>
+              </div>
+              <label className="scan-input compact">
+                <span>MOTIVO DA RECUSA *</span>
+                <textarea
+                  autoFocus
+                  value={motivoRecusa}
+                  maxLength={300}
+                  placeholder="Descreva o motivo da recusa — registrado na trilha do pedido (ERR-064)"
+                  onChange={(e) => setMotivoRecusa(e.target.value)}
+                />
+              </label>
+              {erroRecusa && (
+                <p className="dual-reader-error">
+                  <Icon name="alert" size={14} /> {erroRecusa}
+                </p>
+              )}
+            </div>
+            <div className="modal-actions">
+              <button
+                className="btn secondary"
+                onClick={() => {
+                  setRecusaAberta(false);
+                  setMotivoRecusa("");
+                  setErroRecusa("");
+                }}
+              >
+                Cancelar
+              </button>
+              <button
+                className="btn danger"
+                disabled={!motivoRecusa.trim()}
+                title={!motivoRecusa.trim() ? "ERR-064 — informe o motivo da recusa" : undefined}
+                onClick={confirmarRecusa}
+              >
+                Confirmar recusa
+              </button>
+            </div>
+          </ModalShell>
+        )}
     </div>
   );
 }
@@ -7355,36 +7976,61 @@ function SalePage({
 // (loja/prefeitura/cooperativa e SEAPI; 07/12/2026 — saiu da aba Pendências dos Lançamentos:
 // o índice pertence à camada de demanda). NÃO decidível: a ação única é "Ir para o leitor" —
 // a confirmação acontece pela leitura dos códigos na tela de Recebimento.
+// Tab "Recebimentos" — componente compartilhado das telas de Pedidos (§5 solicitante PJ ×
+// §13 SEAPI). CR-041 fase A (D-4): a FONTE mudou — a aba lê o LANÇAMENTO EM TRÂNSITO DA
+// FÁBRICA (da marca de reserva dos brincos produzidos, filtrado para o titular logado via
+// enviosFabricaDoTitular) em vez da fatia própria de envios a caminho — a cara fica, a
+// fonte muda. Com `recusar`, a linha ganha a ação NOVA "Recusar envio" (D-6a — o
+// destinatário recusa na chegada ou a SEAPI recusa em trânsito, motivo obrigatório ERR-064;
+// só trânsito recusa — ERR-065; quem recusa segue o papel do logado — ERR-066).
 function SecaoRecebimentosLeitura({
   role,
   envios,
   boxes,
+  recusar,
 }: {
   role: Role;
   envios: EnvioTransito[];
   boxes: CaixaConferencia[];
+  recusar?: (envioId: number, motivo: string) => { ok: boolean; erro?: string };
 }) {
+  const [recusando, setRecusando] = useState<EnvioTransito | null>(null);
+  const [motivoRecusa, setMotivoRecusa] = useState("");
+  const [erroRecusa, setErroRecusa] = useState("");
+  function confirmarRecusa() {
+    if (!recusando || !motivoRecusa.trim()) return; // ERR-064 — motivo obrigatório
+    const r = recusar?.(recusando.id, motivoRecusa.trim());
+    if (r && !r.ok) {
+      setErroRecusa(r.erro ?? "Não foi possível recusar o envio.");
+      return;
+    }
+    setRecusando(null);
+    setMotivoRecusa("");
+    setErroRecusa("");
+  }
   return (
     <section className="panel">
       <div className="panel-head">
         <div>
-          <h2>Recebimentos aguardando leitura</h2>
+          <h2>Lançamentos em trânsito da fábrica</h2>
           <p>
-            Envios a caminho da sua custódia — a numeração lida identifica o pedido de
-            origem automaticamente no leitor.
+            Envios da fábrica a caminho da sua custódia (CR-041/D-4) — os brincos seguem
+            RESERVADOS na custódia da fábrica até a leitura dos códigos confirmar a chegada e
+            abrir a custódia no destino.
           </p>
         </div>
-        <Badge tone="purple">{envios.length} aguardando leitura</Badge>
+        <Badge tone="purple">{envios.length} em trânsito</Badge>
       </div>
       {envios.length === 0 ? (
         <div className="empty" style={{ padding: "10px 20px 22px" }}>
           <div>
             <Icon name="check" size={27} />
           </div>
-          <strong>Nenhum envio a caminho</strong>
+          <strong>Nenhum lançamento em trânsito da fábrica</strong>
           <span>
-            Quando alguém enviar brincos para você, ele aparece aqui — e a leitura dos
-            códigos confirma a chegada.
+            Quando a fábrica declarar um envio para você, ele aparece aqui — os brincos ficam
+            reservados na custódia da fábrica e a leitura dos códigos confirma a chegada
+            (CR-041/D-4).
           </span>
         </div>
       ) : (
@@ -7392,8 +8038,9 @@ function SecaoRecebimentosLeitura({
           <table className="data-table">
             <thead>
               <tr>
-                <th>Envio</th>
-                <th>Origem (enviador)</th>
+                <th>Lançamento</th>
+                <th>Origem (fábrica)</th>
+                <th>Destino</th>
                 <th>Enviado em</th>
                 <th>Quantidade</th>
                 <th>Faixa esperada</th>
@@ -7411,13 +8058,17 @@ function SecaoRecebimentosLeitura({
                   <tr key={env.id}>
                     <td>
                       <span className="receb-chip">#{env.id}</span>{" "}
-                      <Badge tone={env.tipo === "abastecimento" ? "yellow" : "blue"}>
-                        {env.tipo === "abastecimento" ? "Abastecimento" : "Transferência"}
-                      </Badge>
+                      <Badge tone="yellow">Abastecimento — fábrica</Badge>
+                      {env.pedidoId != null && (
+                        <small style={{ display: "block", color: "#84909e" }}>
+                          pedido # {env.pedidoId}
+                        </small>
+                      )}
                     </td>
                     <td>
                       <strong>{env.origem}</strong>
                     </td>
+                    <td>{env.destino ?? "—"}</td>
                     <td>{env.dataEnvio}</td>
                     <td>
                       <strong>{env.quantidade.toLocaleString("pt-BR")}</strong> brincos
@@ -7434,13 +8085,28 @@ function SecaoRecebimentosLeitura({
                           {Math.min(100, Math.round((recebidos / env.quantidade) * 100))}%)
                         </Badge>
                       ) : (
-                        <Badge tone="purple">Aguarda leitura</Badge>
+                        <Badge tone="purple">Reservado — aguarda leitura</Badge>
                       )}
                     </td>
                     <td>
-                      <Link className="text-btn" to={`/${role}/recebimento`}>
-                        Ir para o leitor
-                      </Link>
+                      <div className="action-cell">
+                        <Link className="text-btn" to={`/${role}/recebimento`}>
+                          Ir para o leitor
+                        </Link>
+                        {recusar && (
+                          <button
+                            className="text-btn danger-link"
+                            title="Recusar o envio em trânsito — motivo obrigatório; os brincos voltam ao estoque da fábrica (CR-041/D-6a)"
+                            onClick={() => {
+                              setErroRecusa("");
+                              setMotivoRecusa("");
+                              setRecusando(env);
+                            }}
+                          >
+                            Recusar envio
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -7452,9 +8118,75 @@ function SecaoRecebimentosLeitura({
       <div className="panel-foot">
         <span>
           A confirmação acontece pela leitura dos códigos na tela de Recebimento — esta aba
-          só aponta e não executa.
+          aponta e recusa (D-6a), mas não conclui.
         </span>
       </div>
+      {recusando && (
+        <ModalShell
+          title="Recusar envio"
+          subtitle={
+            role === "seapi"
+              ? "A SEAPI recusa o envio em trânsito — o pedido volta RECUSADO para a fila da fábrica e os brincos retornam ao estoque da fábrica (CR-041/D-6a)."
+              : "O destinatário recusa o envio — o pedido volta RECUSADO para a fila da fábrica e os brincos retornam ao estoque da fábrica (CR-041/D-6a)."
+          }
+          onClose={() => {
+            setRecusando(null);
+            setMotivoRecusa("");
+            setErroRecusa("");
+          }}
+        >
+          <div className="modal-body form-grid">
+            <div className="allocation-note">
+              <Icon name="box" />
+              <div>
+                <span>LANÇAMENTO EM TRÂNSITO</span>
+                <strong>
+                  #{recusando.id} — {recusando.origem} → {recusando.destino ?? "—"}
+                </strong>
+                <small>
+                  {formatarCodigoRecebimento(recusando.inicio)} a{" "}
+                  {formatarCodigoRecebimento(recusando.fim)} · {recusando.quantidade} brincos
+                </small>
+              </div>
+            </div>
+            <label className="scan-input compact">
+              <span>MOTIVO DA RECUSA *</span>
+              <textarea
+                autoFocus
+                value={motivoRecusa}
+                maxLength={300}
+                placeholder="Descreva o motivo da recusa — registrado na trilha do pedido (ERR-064)"
+                onChange={(e) => setMotivoRecusa(e.target.value)}
+              />
+            </label>
+            {erroRecusa && (
+              <p className="dual-reader-error">
+                <Icon name="alert" size={14} /> {erroRecusa}
+              </p>
+            )}
+          </div>
+          <div className="modal-actions">
+            <button
+              className="btn secondary"
+              onClick={() => {
+                setRecusando(null);
+                setMotivoRecusa("");
+                setErroRecusa("");
+              }}
+            >
+              Cancelar
+            </button>
+            <button
+              className="btn danger"
+              disabled={!motivoRecusa.trim()}
+              title={!motivoRecusa.trim() ? "ERR-064 — informe o motivo da recusa" : undefined}
+              onClick={confirmarRecusa}
+            >
+              Confirmar recusa
+            </button>
+          </div>
+        </ModalShell>
+      )}
     </section>
   );
 }
@@ -17752,8 +18484,13 @@ function PedidosSdaPage({
       {abaPedidos === "recebimentos" && (
         <SecaoRecebimentosLeitura
           role={context.role}
-          envios={context.enviosTransito}
+          // CR-041/D-4 — fonte NOVA: o lançamento em trânsito da FÁBRICA destinado à SEAPI
+          // (antes: fatia própria de envios a caminho). A SEAPI recusa em trânsito (D-6a).
+          envios={enviosFabricaDoTitular(context.enviosTransito, context.role)}
           boxes={context.conferenciaRecebimento}
+          recusar={(envioId, motivo) =>
+            context.recusarEnviosFabrica([envioId], motivo, "SEAPI")
+          }
         />
       )}
     </div>
@@ -18597,23 +19334,45 @@ const situacaoFabricaLabel: Record<PedidoFabrica["situacao"], string> = {
   CONCLUIDO: "Concluído",
   RECUSADO: "Recusado",
 };
-function situacaoFabricaBadge(s: PedidoFabrica["situacao"]) {
-  if (s === "PENDENTE") return <Badge tone="yellow">Pendente</Badge>;
-  if (s === "EM_PRODUCAO") return <Badge tone="blue">Em produção</Badge>;
-  if (s === "ENVIADO") return <Badge tone="green">Enviado</Badge>;
-  if (s === "CONCLUIDO") return <Badge tone="green">Concluído</Badge>;
-  return <Badge tone="red">Recusado</Badge>;
+// CR-041/D-4: a situação ENVIADO exibe o LANÇAMENTO EM TRÂNSITO (reservado na custódia da
+// fábrica); a recusa pós-envio (D-6a) leva o pedido a RECUSADO com a origem da recusa na
+// trilha — destinatário na chegada × SEAPI em trânsito.
+function situacaoFabricaBadge(o: PedidoFabrica) {
+  if (o.situacao === "PENDENTE") return <Badge tone="yellow">Pendente</Badge>;
+  if (o.situacao === "EM_PRODUCAO") return <Badge tone="blue">Em produção</Badge>;
+  if (o.situacao === "ENVIADO")
+    return (
+      <span title="Lançamento em trânsito (CR-041/D-4): brincos reservados na custódia da fábrica até o recebimento abrir a custódia no destino">
+        <Badge tone="blue">Em trânsito — reservado na fábrica</Badge>
+      </span>
+    );
+  if (o.situacao === "CONCLUIDO") return <Badge tone="green">Concluído</Badge>;
+  const quem =
+    o.recusaOrigem === "SEAPI"
+      ? "pela SEAPI em trânsito"
+      : o.recusaOrigem === "DESTINATARIO"
+        ? "pelo destinatário na chegada"
+        : "na recusa pré-produção";
+  return (
+    <span title={`Recusado ${quem}${o.motivoRecusa ? ` — motivo: ${o.motivoRecusa}` : ""} (trilha)`}>
+      <Badge tone="red">Recusado {o.recusaOrigem ? `(${o.recusaOrigem === "SEAPI" ? "SEAPI em trânsito" : "destinatário"})` : ""}</Badge>
+    </span>
+  );
 }
 
 // Tela "Meu estoque" da fábrica (ADR-030 — estoque do DOMÍNIO da fábrica, distinto do
-// estoque de brincos individuais dos estocadores — StockPage intocada): (1) brincos
-// prontos — os SEGMENTOS produzidos por faixa concedida (produção por faixa, redesign
-// 04/12/2026: cada produção cria um segmento ini–fim com os números concretos; total
-// derivado da soma — não há escalar); (2) numeração concedida — faixas do estado único
-// com concessão à fábrica (situacao "Distribuída" + destino = titular da fábrica — mesmo
-// recorte escrito pela concessão na NumeracaoFabricaPage) com o SALDO RESTANTE por faixa
-// (qty − Σ segmentos produzidos dela). Read-only: concessão é ato da SEAPI — nada é
-// editado aqui; produção acontece pela tela Pedidos (FactoryPage).
+// estoque de brincos individuais dos estocadores — StockPage intocada): (0) CUSTÓDIA DA
+// FÁBRICA — NOVA (CR-041 fase A): os brincos produzidos nascem JÁ sob custódia da fábrica
+// (D-3) com a situação Disponível × Reservado — em trânsito (D-4 — marca na piece); o
+// recebimento do destinatário fecha a custódia marcada e abre no destino; recusa/devolução
+// removem a marca (D-6a/D-7a); (1) brincos prontos — os SEGMENTOS produzidos por faixa
+// concedida (produção por faixa, redesign 04/12/2026: cada produção cria um segmento ini–fim
+// com os números concretos; total derivado da soma — não há escalar); (2) numeração
+// concedida — faixas do estado único com concessão à fábrica (situacao "Distribuída" +
+// destino = titular da fábrica — mesmo recorte escrito pela concessão na
+// NumeracaoFabricaPage) com o SALDO RESTANTE por faixa (qty − Σ segmentos produzidos dela).
+// Read-only: concessão é ato da SEAPI — nada é editado aqui; produção acontece pela tela
+// Pedidos (FactoryPage).
 function FabricaEstoquePage({
   role,
   faixas,
@@ -18624,6 +19383,21 @@ function FabricaEstoquePage({
   segmentosProduzidos: SegmentoProduzido[];
 }) {
   const fabrica = titularPorRole.fabrica;
+  // Custódia da fábrica (CR-041) — pieces do titular da fábrica logada (primeira palavra,
+  // padrão contagemEstoqueAtor — não colide com os seeds "Identifica Brasil S.A." /
+  // "Brinco Sul Indústria"): nasce VAZIA no seed e se povoa pela produção (D-3).
+  const pecasCustodia = Object.entries(faixaPieces)
+    .flatMap(([faixaStart, pieces]) =>
+      pieces
+        .filter((p) => p.titular.split(" ")[0] === FABRICA_CUSTODIA.split(" ")[0])
+        .map((p) => ({ ...p, faixaStart })),
+    )
+    .sort((a, b) => (a.s1 < b.s1 ? -1 : a.s1 > b.s1 ? 1 : 0));
+  const custodiaTotal = pecasCustodia.reduce((t, p) => t + p.qty, 0);
+  const custodiaReservada = pecasCustodia
+    .filter((p) => p.reservada)
+    .reduce((t, p) => t + p.qty, 0);
+  const custodiaDisponivel = custodiaTotal - custodiaReservada;
   // Faixas concedidas à fábrica — recorte canônico (helper compartilhado com a produção)
   const faixasDaFabrica = faixasConcedidasDaFabrica(faixas, fabrica);
   // Prontos agrupados pela faixa de origem (ordem da listagem de concedidas; segmentos
@@ -18656,12 +19430,107 @@ function FabricaEstoquePage({
       </section>
       <div className="dash-note">
         <span>
-          Estoque do domínio da fábrica: <strong>brincos prontos</strong> para envio e{" "}
-          <strong>numeração concedida</strong> para produzir — distinto do estoque de brincos
-          individuais dos estocadores (a fábrica nunca tem posse: a custódia abre direto no
-          destinatário).
+          Estoque do domínio da fábrica: <strong>custódia do produzido</strong> (CR-041 — brincos
+          fabricados ficam sob custódia da fábrica, Disponíveis ou Reservados em trânsito),{" "}
+          <strong>brincos prontos</strong> para envio e <strong>numeração concedida</strong> para
+          produzir — a custódia do destinatário abre no recebimento (fechar+abrir).
         </span>
       </div>
+      <section className="panel">
+        <div className="panel-head">
+          <div>
+            <h2>Custódia da fábrica</h2>
+            <p>
+              Brincos produzidos sob custódia da fábrica (CR-041/D-3) — a declaração de envio
+              marca o trecho como <strong>Reservado — em trânsito</strong> (D-4, não-disponível —
+              padrão RN-033) e não o deixa entrar em novo envio; recebimento, recusa ou devolução
+              fecham/movem a custódia
+            </p>
+          </div>
+          <Badge tone={custodiaTotal > 0 ? (custodiaReservada > 0 ? "yellow" : "green") : "neutral"}>
+            {custodiaTotal > 0
+              ? `${custodiaTotal.toLocaleString("pt-BR")} em custódia · ${custodiaDisponivel.toLocaleString("pt-BR")} disponíveis${custodiaReservada > 0 ? ` · ${custodiaReservada.toLocaleString("pt-BR")} reservados` : ""}`
+              : "custódia vazia"}
+          </Badge>
+        </div>
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Segmento em custódia</th>
+                <th>Brincos</th>
+                <th>Situação</th>
+                <th>Produção</th>
+                <th>Faixa de origem</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pecasCustodia.length === 0 ? (
+                <tr>
+                  <td colSpan={5}>
+                    <span className="aging-note" style={{ display: "block", padding: "12px 16px" }}>
+                      A custódia da fábrica nasce vazia (CR-041) — registre produção na tela{" "}
+                      <strong>Pedidos</strong> e os brincos fabricados entram aqui já sob custódia
+                      da fábrica, como Disponível (D-3).
+                    </span>
+                  </td>
+                </tr>
+              ) : (
+                pecasCustodia.map((p) => {
+                  const faixaOrigem = faixas.find((f) => f.start === p.faixaStart);
+                  return (
+                    <tr key={`${p.s1}-${p.s2}-${p.titular}`}>
+                      <td className="range-cell">
+                        <strong>
+                          <TagNumeroBrinco tipo={faixaOrigem?.tipo ?? "INTERNACIONAL"} valor={p.s1} />
+                        </strong>
+                        <span>
+                          até{" "}
+                          <TagNumeroBrinco
+                            tipo={faixaOrigem?.tipo ?? "INTERNACIONAL"}
+                            valor={p.s2}
+                          />
+                        </span>
+                      </td>
+                      <td>
+                        <strong>{p.qty.toLocaleString("pt-BR")}</strong>
+                      </td>
+                      <td>
+                        {p.reservada ? (
+                          <span
+                            title={`Reservado em trânsito (CR-041/D-4): brincos do pedido #${p.reserva?.pedidoId} a caminho de ${p.reserva?.destino ?? "—"} — não-disponível para novo envio (padrão RN-033)`}
+                          >
+                            <Badge tone="yellow">Reservado — em trânsito</Badge>
+                          </span>
+                        ) : (
+                          <Badge tone="green">Disponível</Badge>
+                        )}
+                      </td>
+                      <td>{p.data ?? "—"}</td>
+                      <td>
+                        {p.faixaStart && faixaOrigem ? (
+                          <span className="range-cell">
+                            <TagNumeroBrinco tipo={faixaOrigem.tipo} valor={faixaOrigem.start} />
+                          </span>
+                        ) : (
+                          <span className="aging-note">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="panel-foot">
+          <span>
+            Os Reservados NÃO entram na seleção de envio (como o reservado da RN-023 no estoque do
+            remetente): o trecho sai da disponibilidade na declaração e volta a ela na recusa
+            pós-envio ou na devolução (D-6a/D-7a).
+          </span>
+        </div>
+      </section>
       <section className="panel">
         <div className="panel-head">
           <div>
@@ -18869,6 +19738,7 @@ function FactoryPage({
   faixas,
   segmentosProduzidos,
   setSegmentosProduzidos,
+  setEnviosTransito,
 }: {
   notify: (m: string) => void;
   role: Role;
@@ -18879,6 +19749,9 @@ function FactoryPage({
   faixas: typeof numberingRanges;
   segmentosProduzidos: SegmentoProduzido[];
   setSegmentosProduzidos: React.Dispatch<React.SetStateAction<SegmentoProduzido[]>>;
+  // CR-041/D-4: a declaração de envio registra o lançamento em trânsito na tabela que o
+  // Recebimento e as tabs Recebimentos já leem (sem estrutura paralela)
+  setEnviosTransito: React.Dispatch<React.SetStateAction<EnvioTransito[]>>;
 }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [qtdEnvio, setQtdEnvio] = useState("");
@@ -19077,6 +19950,31 @@ function FactoryPage({
       qtd,
     );
     setSegmentosProduzidos(restantes);
+    // CR-041/D-4 — o envio vira LANÇAMENTO com reserva: os brincos enviados saem da
+    // disponibilidade da custódia da fábrica e ficam RESERVADOS EM TRÂNSITO (linha aberta
+    // marcada, padrão RN-033). A custódia do destinatário abre só no recebimento
+    // (fechar+abrir); a recusa pós-envio/devolução remove a marca (D-6a/D-7a).
+    for (const i of intervalos) {
+      reservarCustodiaFabrica(i.ini, i.fim, selectedOrder.id, destinoDoEnvio(selectedOrder));
+    }
+    // CR-041/D-4 — a fila de trânsito: cada intervalo vira um lançamento em trânsito na
+    // MESMA tabela que o Recebimento já lê (sem estrutura paralela) — é a fonte NOVA das
+    // tabs Recebimentos (§5/§13) e o alvo da recusa pós-envio (D-6a).
+    setEnviosTransito((current) => [
+      ...intervalos.map((i, idx) => ({
+        id: Math.max(0, ...current.map((e) => e.id)) + 1 + idx,
+        tipo: "abastecimento" as const,
+        origem: FABRICA_CUSTODIA,
+        quantidade: Number(i.fim) - Number(i.ini) + 1,
+        inicio: i.ini,
+        fim: i.fim,
+        dataEnvio: new Date().toLocaleDateString("pt-BR"),
+        daFabrica: true,
+        pedidoId: selectedOrder.id,
+        destino: destinoDoEnvio(selectedOrder),
+      })),
+      ...current,
+    ]);
     setOrders((current) =>
       current.map((o) => (o.id === selectedOrder.id ? { ...o, situacao: "ENVIADO" } : o)),
     );
@@ -19085,8 +19983,8 @@ function FactoryPage({
       .join(" · ");
     notify(
       selectedOrder.destinoSede
-        ? `Envio declarado dos segmentos selecionados — ${qtd.toLocaleString("pt-BR")} brincos seguem para o estoque central SDA; os intervalos foram registrados no estado único (${rotuloIntervalos}).`
-        : `Envio declarado dos segmentos selecionados — ${qtd.toLocaleString("pt-BR")} brincos seguem para ${selectedOrder.store}; os intervalos foram registrados no estado único (${rotuloIntervalos}).`,
+        ? `Envio declarado (lançamento com reserva — CR-041/D-4): ${qtd.toLocaleString("pt-BR")} brincos ficam RESERVADOS em trânsito na custódia da fábrica (${rotuloIntervalos}) até o estoque central confirmar pela leitura; a custódia do destino abre só no recebimento.`
+        : `Envio declarado (lançamento com reserva — CR-041/D-4): ${qtd.toLocaleString("pt-BR")} brincos ficam RESERVADOS em trânsito na custódia da fábrica (${rotuloIntervalos}) até ${selectedOrder.store} confirmar pela leitura; a custódia do destino abre só no recebimento.`,
     );
     setSelected(null);
     setQtdEnvio("");
@@ -19145,6 +20043,16 @@ function FactoryPage({
         data: new Date().toLocaleDateString("pt-BR"),
       },
     ]);
+    // CR-041/D-3 — a produção cria os brincos JÁ NA CUSTÓDIA DA FÁBRICA (modelo uniforme:
+    // vale também para produção para estoque próprio, sem pedido — o fabricante é fixado
+    // no ato). A piece nasce Disponível e é a fonte da tabela "Custódia da fábrica" (§6.1).
+    abrirCustodiaFabrica(
+      faixa.start,
+      ini,
+      fim,
+      qtd,
+      selectedOrder ? `pedido #${selectedOrder.id} — ${selectedOrder.store}` : "estoque próprio",
+    );
     notify(
       `Produção registrada — ${qtd.toLocaleString("pt-BR")} brincos prontos (${formatarNumeroBrinco(
         faixa.tipo,
@@ -19152,7 +20060,7 @@ function FactoryPage({
       )} a ${formatarNumeroBrinco(faixa.tipo, fim)}) da faixa concedida ${formatarNumeroBrinco(
         faixa.tipo,
         faixa.start,
-      )}.`,
+      )}. Os brincos entraram na custódia da fábrica como Disponível (CR-041/D-3).`,
     );
     setProducaoAberta(false);
     setQtdProducao("");
@@ -19188,6 +20096,14 @@ function FactoryPage({
       data: new Date().toLocaleDateString("pt-BR"),
     };
     setSegmentosProduzidos((cur) => [...cur, novoSeg]);
+    // CR-041/D-3 — o atalho do déficit também abre a custódia da fábrica (modelo uniforme).
+    abrirCustodiaFabrica(
+      alvo.faixa.start,
+      ini,
+      fim,
+      deficit,
+      `pedido #${selectedOrder.id} — ${selectedOrder.store}`,
+    );
     // A seleção manual acompanha o atalho (D5 reversível): re-sugere o FIFO já incluindo
     // o segmento recém-produzido — a escolha final segue do operador (desmarcar/trocar é
     // livre); sem isso a seleção pré-marcada ficaria cobrindo menos que a quantidade.
@@ -19201,7 +20117,7 @@ function FactoryPage({
       )} viraram prontos (${formatarNumeroBrinco(alvo.faixa.tipo, ini)} a ${formatarNumeroBrinco(
         alvo.faixa.tipo,
         fim,
-      )}); conclua o envio do pedido de ${selectedOrder.store}.`,
+      )}) e entraram na custódia da fábrica; conclua o envio do pedido de ${selectedOrder.store}.`,
     );
   }
   // Caminho 2 da insuficiência (CR-018): a concedida NÃO cobre o déficit → solicitação de
@@ -19329,7 +20245,9 @@ function FactoryPage({
                     <strong>{o.store}</strong>
                     <span>{o.city}</span>
                     {o.situacao === "RECUSADO" && o.motivoRecusa && (
-                      <span>Motivo da recusa: {o.motivoRecusa}</span>
+                      <span>
+                        Motivo da recusa ({o.recusaOrigem === "SEAPI" ? "SEAPI em trânsito" : o.recusaOrigem === "DESTINATARIO" ? "destinatário na chegada" : "pré-produção"}): {o.motivoRecusa}
+                      </span>
                     )}
                   </td>
                   <td>
@@ -19350,7 +20268,7 @@ function FactoryPage({
                   <td>
                     <strong>{o.qty.toLocaleString("pt-BR")} brincos</strong>
                   </td>
-                  <td>{situacaoFabricaBadge(o.situacao)}</td>
+                  <td>{situacaoFabricaBadge(o)}</td>
                   <td>
                     <div className="action-cell">
                       {o.situacao === "PENDENTE" && (
@@ -20128,12 +21046,19 @@ function PedidosSolicitantePage({
   onCreate,
   envios,
   boxes,
+  recusarEnviosFabrica,
 }: {
   role: Role;
   requests: RequestRecord[];
   onCreate: (quantity: number, factory: string, tipoBrinco?: string) => void;
   envios: EnvioTransito[];
   boxes: CaixaConferencia[];
+  // CR-041/D-6a: recusa pós-envio pelo destinatário (motivo obrigatório — ERR-064)
+  recusarEnviosFabrica: (
+    ids: number[],
+    motivo: string,
+    origem: "DESTINATARIO" | "SEAPI",
+  ) => { ok: boolean; erro?: string };
 }) {
   const [abaPedidos, setAbaPedidos] = useState<"pedidos" | "recebimentos">("pedidos");
   const podeReceber = temRecebimentoPapel(role);
@@ -20223,7 +21148,17 @@ function PedidosSolicitantePage({
       </section>
       )}
       {podeReceber && abaPedidos === "recebimentos" && (
-        <SecaoRecebimentosLeitura role={role} envios={envios} boxes={boxes} />
+        <SecaoRecebimentosLeitura
+          role={role}
+          // CR-041/D-4 — fonte NOVA: o lançamento em trânsito da FÁBRICA destinado ao
+          // titular logado (antes: fatia própria de envios a caminho). O destinatário
+          // recusa na chegada (D-6a — motivo obrigatório).
+          envios={enviosFabricaDoTitular(envios, role)}
+          boxes={boxes}
+          recusar={(envioId, motivo) =>
+            recusarEnviosFabrica([envioId], motivo, "DESTINATARIO")
+          }
+        />
       )}
 
       {novaAberta && (
