@@ -21328,6 +21328,30 @@ export function RequestDetailPage() {
 // Tela "Pedidos" do SOLICITANTE — COMPARTILHADA pelos papéis que pedem brincos (loja,
 // prefeitura, cooperativa): "Meus pedidos" em primeiro plano + "Novo pedido" em modal.
 // O titular/papel vem do contexto — cada ator vê os SEUS pedidos pela própria lente.
+// Rodada 09/12/2026: aba "Meus pedidos" no layout FLAT da casa (sem o card encapsulador
+// — padrão da Gestão de numeração e do Meus atendentes): filters-card (busca única por
+// destino/tipo do brinco — live filtering — + status, com Limpar e badge de filtros
+// ativos) e visão dupla cards × tabela com o toggle no header-actions (convenção da
+// numeracao). Cards no grid-card canônico com acento/badge por status (verde Atendida,
+// vermelho Recusada, amarelo Pendente) e chevron para o detalhe; tabela .data-table
+// canônica com as MESMAS ações nas duas visões. Filtros e visão são UI local — não
+// persistem (F5 volta ao padrão cards). A aba Recebimentos segue intocada
+// (SecaoRecebimentosLeitura — compartilhada com outras telas).
+// Acento e badge do card por status do pedido — mesmas cores dos tons de Badge da casa
+// (badge-green/badge-red/badge-yellow).
+const ACENTO_POR_STATUS: Record<RequestRecord["status"], string> = {
+  Atendida: "linear-gradient(90deg, #2e7d32, #66bb6a)",
+  Recusada: "linear-gradient(90deg, #aa393c, #e57373)",
+  Pendente: "linear-gradient(90deg, #e65100, #ffb74d)",
+};
+const BADGE_POR_STATUS: Record<
+  RequestRecord["status"],
+  { background: string; color: string }
+> = {
+  Atendida: { background: "#e8f5e9", color: "#2e7d32" },
+  Recusada: { background: "#fae5e5", color: "#aa393c" },
+  Pendente: { background: "#fff3e0", color: "#e65100" },
+};
 function PedidosSolicitantePage({
   role,
   requests,
@@ -21360,6 +21384,33 @@ function PedidosSolicitantePage({
     else onCreate(qty, destination, novoTipo);
     setNovaAberta(false);
   }
+  // Rodada 09/12/2026 — visão dupla (cards × tabela) + barra de filtros, copiadas da
+  // Gestão de numeração (NumberingPage) e do painel de atendentes: UI local — não
+  // persiste (F5 volta ao padrão cards). A busca ÚNICA casa o destino (fábrica/SEAPI) e
+  // o tipo do brinco; o select de status deriva os valores reais dos pedidos do papel
+  // ("Pendente" | "Atendida" | "Recusada"). O filtro aplica nas DUAS visões.
+  const [viewMode, setViewMode] = useState<"cards" | "lista">("cards");
+  const [filtersExpanded, setFiltersExpanded] = useState(true);
+  const [busca, setBusca] = useState("");
+  const [filtroStatus, setFiltroStatus] = useState("Todos os status");
+  const statusPedidos = Array.from(new Set(requests.map((r) => r.status)));
+  const pedidosFiltrados = requests.filter((r) => {
+    if (filtroStatus !== "Todos os status" && r.status !== filtroStatus) return false;
+    const q = busca.trim().toLowerCase();
+    if (q) {
+      const alvo = `${r.factory} ${r.tipoBrinco ? labelTipoBrinco(r.tipoBrinco) : ""}`.toLowerCase();
+      if (!alvo.includes(q)) return false;
+    }
+    return true;
+  });
+  const activeFilterCount = [
+    filtroStatus !== "Todos os status",
+    busca.trim() !== "",
+  ].filter(Boolean).length;
+  function limparFiltros() {
+    setBusca("");
+    setFiltroStatus("Todos os status");
+  }
   return (
     <div className="page-container">
       <section className="header">
@@ -21368,6 +21419,30 @@ function PedidosSolicitantePage({
           <button className="btn primary" onClick={() => setNovaAberta(true)}>
             <Icon name="plus" /> Novo pedido
           </button>
+          {abaPedidos === "pedidos" && (
+            <div className="layout-toggle">
+              <button
+                className={`layout-btn ${viewMode === "lista" ? "active" : ""}`}
+                onClick={() => setViewMode("lista")}
+                title="Tabela"
+                aria-label="Visualização em tabela"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
+                </svg>
+              </button>
+              <button
+                className={`layout-btn ${viewMode === "cards" ? "active" : ""}`}
+                onClick={() => setViewMode("cards")}
+                title="Cards"
+                aria-label="Visualização em cards"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>
+                </svg>
+              </button>
+            </div>
+          )}
         </div>
       </section>
       {podeReceber && (
@@ -21387,53 +21462,208 @@ function PedidosSolicitantePage({
         </div>
       )}
       {abaPedidos === "pedidos" && (
-      <section className="panel">
-        <div className="panel-head">
-          <div>
-            <h2>Meus pedidos</h2>
-            <p>Seus pedidos de brincos à fábrica ou à SEAPI — acompanhe o atendimento.</p>
+        <>
+          {/* Rodada 09/12/2026 — layout flat (sem o card encapsulador): o conteúdo senta
+              direto no page-container após as dash-tabs, como na numeracao. O h3 do header
+              + a aba já nomeiam a lista; a informação do antigo subtítulo vira dash-note. */}
+          <div className="dash-note">
+            <span>
+              Seus pedidos de brincos à fábrica ou à SEAPI — acompanhe o atendimento pelo status.
+            </span>
           </div>
-        </div>
-        <div className="request-list">
-          {requests.map((r) => (
-            <article key={r.id}>
-              <div className="request-icon">
-                <Icon name="request" />
+          {requests.length > 0 && (
+            <form className="filters-card" onSubmit={(e) => e.preventDefault()}>
+              <div className="filters-header">
+                <button type="button" className="filters-toggle" onClick={() => setFiltersExpanded((v) => !v)}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                    <path d={filtersExpanded ? "M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z" : "M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"}/>
+                  </svg>
+                  <span className="filters-title">Filtros</span>
+                  {activeFilterCount > 0 && <span className="filter-count-badge">{activeFilterCount}</span>}
+                </button>
+                <div className="filters-header-actions">
+                  <button type="button" className="btn-search" onClick={() => {}}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                    </svg>
+                    Pesquisar
+                  </button>
+                  <button type="button" className="btn-clear" onClick={limparFiltros}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                    </svg>
+                    Limpar
+                  </button>
+                </div>
               </div>
-              <div>
-                <Link to={`/${role}/solicitar/${r.id}`}>
-                  <strong>{r.factory}</strong>
-                </Link>
-                <span>
-                  {r.tipoBrinco
-                    ? labelTipoBrinco(r.tipoBrinco)
-                    : "Tipo definido pela SEAPI no atendimento"}
-                </span>
-                <small>Solicitado em {r.date}</small>
-              </div>
-              <div className="request-qty">
-                <strong>{r.quantity}</strong>
-                <span>brincos</span>
-              </div>
-              <Badge
-                tone={
-                  r.status === "Atendida" ? "green" : r.status === "Recusada" ? "red" : "yellow"
-                }
-              >
-                {r.status}
-              </Badge>
-              <Link
-                className="icon-btn"
-                to={`/${role}/solicitar/${r.id}`}
-                aria-label={`Ver detalhes da solicitação #PED-2026-${r.id}`}
-                title="Ver detalhes da solicitação"
-              >
-                <Icon name="chevron" size={16} />
-              </Link>
-            </article>
-          ))}
-        </div>
-      </section>
+              {filtersExpanded && (
+                <div className="filters-body">
+                  <div className="filter-row filter-row--full">
+                    <div className="search-field filter-field">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                      </svg>
+                      <input
+                        placeholder="Buscar por destino ou tipo de brinco..."
+                        value={busca}
+                        onChange={(e) => setBusca(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <div className="filter-row">
+                    <select
+                      className="filter-field"
+                      value={filtroStatus}
+                      onChange={(e) => setFiltroStatus(e.target.value)}
+                      aria-label="Filtrar por status do pedido"
+                    >
+                      <option>Todos os status</option>
+                      {statusPedidos.map((s) => (
+                        <option key={s}>{s}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+            </form>
+          )}
+          {requests.length === 0 ? (
+            // Lista sem pedidos — o texto orienta o Novo pedido (mesma regra do painel
+            // de atendentes: sem filtros quando não há o que filtrar).
+            <p className="modal-copy" style={{ padding: "0 0 14px" }}>
+              Nenhum pedido registrado — use o botão "Novo pedido" acima.
+            </p>
+          ) : pedidosFiltrados.length === 0 ? (
+            // Estado vazio HONESTO da busca — distinto do vazio de lista: há pedidos,
+            // mas nenhum casa com os filtros ativos.
+            <p className="modal-copy" style={{ padding: "0 0 14px" }}>
+              Nenhum pedido encontrado para a busca
+            </p>
+          ) : viewMode === "lista" ? (
+            <div className="table-container">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Pedido</th>
+                    <th>Destino</th>
+                    <th>Tipo</th>
+                    <th>Quantidade</th>
+                    <th>Solicitado em</th>
+                    <th>Status</th>
+                    <th className="th-actions">Ações</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pedidosFiltrados.map((r) => (
+                    <tr key={r.id}>
+                      <td>
+                        <strong>#PED-2026-{r.id}</strong>
+                      </td>
+                      <td>{r.factory}</td>
+                      <td>
+                        {r.tipoBrinco
+                          ? labelTipoBrinco(r.tipoBrinco)
+                          : "Definido pela SEAPI no atendimento"}
+                      </td>
+                      <td>{r.quantity.toLocaleString("pt-BR")}</td>
+                      <td>{r.date}</td>
+                      <td>
+                        <Badge
+                          tone={
+                            r.status === "Atendida"
+                              ? "green"
+                              : r.status === "Recusada"
+                                ? "red"
+                                : "yellow"
+                          }
+                        >
+                          {r.status}
+                        </Badge>
+                      </td>
+                      <td className="td-actions">
+                        <div className="action-cell">
+                          <Link
+                            className="icon-btn"
+                            to={`/${role}/solicitar/${r.id}`}
+                            aria-label={`Ver detalhes da solicitação #PED-2026-${r.id}`}
+                            title="Ver detalhes da solicitação"
+                          >
+                            <Icon name="chevron" size={16} />
+                          </Link>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            // Visão cards no padrão canônico da casa (.grid-cards > .grid-card, como a
+            // numeracao e o Meus atendentes): acento com gradiente + badge por status no
+            // header, título = destino, divider e info-rows com ícone (tipo, solicitação,
+            // quantidade); chevron no header navega ao detalhe.
+            <div className="grid-cards">
+              {pedidosFiltrados.map((r) => (
+                <div key={r.id} className="grid-card">
+                  <div
+                    className="grid-card-accent"
+                    style={{ background: ACENTO_POR_STATUS[r.status] }}
+                  />
+                  <div className="grid-card-body">
+                    <div className="grid-card-header">
+                      <span className="categoria-badge" style={BADGE_POR_STATUS[r.status]}>
+                        {r.status}
+                      </span>
+                      <Link
+                        className="grid-card-btn"
+                        to={`/${role}/solicitar/${r.id}`}
+                        aria-label={`Ver detalhes da solicitação #PED-2026-${r.id}`}
+                        title="Ver detalhes da solicitação"
+                      >
+                        <Icon name="chevron" size={18} />
+                      </Link>
+                    </div>
+                    <div className="grid-card-title">{r.factory}</div>
+                    <div className="grid-card-divider" />
+                    <div className="grid-card-info">
+                      <div className="grid-card-info-row">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.83z"/><line x1="7" y1="7" x2="7.01" y2="7"/>
+                        </svg>
+                        <span>
+                          Tipo:{" "}
+                          <strong>
+                            {r.tipoBrinco
+                              ? labelTipoBrinco(r.tipoBrinco)
+                              : "Definido pela SEAPI no atendimento"}
+                          </strong>
+                        </span>
+                      </div>
+                      <div className="grid-card-info-row">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>
+                        </svg>
+                        <span>Solicitado em: <strong>{r.date}</strong></span>
+                      </div>
+                      <div className="grid-card-info-row">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>
+                        </svg>
+                        <span>Quantidade: <strong>{r.quantity.toLocaleString("pt-BR")} brincos</strong></span>
+                      </div>
+                    </div>
+                    <div className="grid-card-footer">
+                      <div className="grid-card-tag">
+                        <span className="tag-label">Pedido</span>
+                        <span className="tag-value">#PED-2026-{r.id}</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
       )}
       {podeReceber && abaPedidos === "recebimentos" && (
         <SecaoRecebimentosLeitura
