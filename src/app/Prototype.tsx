@@ -5312,7 +5312,7 @@ const enviarIcone: Record<string, string> = {
 // tiposVisiveis o exclui sempre — identificação é ato de rastreabilidade do monolito).
 const enviarDescricaoCurta: Record<string, string> = {
   Venda:
-    "Venda ao comprador — tipo pela matriz (CR-026), leitura individual obrigatória (RN-009) e confirmação antes de concluir.",
+    "Venda ao comprador — compradores elegíveis pela matriz, leitura individual obrigatória e confirmação antes de concluir.",
   "Transferência": "Muda a custódia entre dois estocadores, sem venda — a exigência de leitura na declaração segue a regra do seu perfil na matriz.",
   "Devolução": "O brinco volta ao estoque de origem enquanto não foi aplicado a um animal.",
   Perda: "Brinco perdido, extraviado ou inutilizado — sai de circulação com justificativa.",
@@ -5336,7 +5336,7 @@ const passo2Cabecalho: Record<string, [string, string]> = {
   // com os compradores elegíveis derivados da matriz (CR-026 — o seed dá Produtor + Habilitado).
   Venda: [
     "Escolha o tipo de perfil e o comprador da venda",
-    "O tipo vem dos compradores elegíveis na matriz (CR-026 — interseção dos escopos); o comprador é um titular pesquisável daquele tipo, nunca o próprio logado.",
+    "O tipo vem dos compradores elegíveis na matriz (interseção dos escopos); o comprador é um titular pesquisável daquele tipo, nunca o próprio logado.",
   ],
   "Devolução": [
     "Escolha o lançamento a devolver",
@@ -5746,7 +5746,7 @@ function EnviarBrincosPage({
         const aprovador =
           destinoRegraVenda?.aprovacao?.aprovador === "SEAPI" ? "a SEAPI" : "o comprador";
         notify(
-          `Venda declarada — ${qtd} brincos para ${destino} aguardam aprovação de ${aprovador}: pendência aberta na Central com reserva na sua custódia (CR-039).`,
+          `Venda declarada — ${qtd} brincos para ${destino} aguardam aprovação de ${aprovador}: pendência aberta na Central com reserva na sua custódia.`,
         );
       } else {
         // RN-006 — crédito imediato: quando o comprador é o titular do papel produtor,
@@ -5761,7 +5761,7 @@ function EnviarBrincosPage({
           setProducerAdded(tags);
         }
         notify(
-          `${qtd} brincos vendidos para ${destino} — custódia creditada ao comprador no ato. Venda definitiva: a saída posterior é apenas por devolução/estorno (CR-039).`,
+          `${qtd} brincos vendidos para ${destino} — custódia creditada ao comprador no ato. Venda definitiva: a saída posterior é apenas por devolução/estorno.`,
         );
       }
     } else {
@@ -5942,8 +5942,8 @@ function EnviarBrincosPage({
                           {/* Venda: a exigência de leitura é RN-009 (o flag ORIGEM é
                               redundante) — o badge da matriz não a representa */}
                           {m === "Venda" && (
-                            <span title="A venda exige leitura individual sempre (RN-009) — o passo de leitura opera em modo leitor">
-                              <Badge tone="purple">Leitura individual (RN-009)</Badge>
+                            <span title="A venda exige leitura individual sempre — o passo de leitura opera em modo leitor">
+                              <Badge tone="purple">Leitura individual obrigatória</Badge>
                             </span>
                           )}
                         </div>
@@ -5990,26 +5990,31 @@ function EnviarBrincosPage({
                         <label className="scan-input compact">
                           <span>
                             {tipo === "Venda"
-                              ? "TIPO DE PERFIL — COMPRADORES ELEGÍVEIS PELA MATRIZ (CR-026)"
+                              ? "TIPO DE PERFIL — COMPRADORES ELEGÍVEIS PELA MATRIZ"
                               : "TIPO DE PERFIL — INTERSEÇÃO DOS ESCOPOS"}
                           </span>
-                          <select
-                            value={destinoTipo}
-                            onChange={(e) => {
-                              // Trocou o tipo: o ator escolhido não sobrevive (só valem
-                              // titulares do tipo vigente)
-                              setDestinoTipo(e.target.value);
-                              setDestino("");
-                              setBuscaDestino("");
-                            }}
-                          >
-                            <option value="">Selecione o tipo de perfil...</option>
-                            {candidatos.map((c) => (
-                              <option key={c.code} value={c.code}>
-                                {c.label}
-                              </option>
-                            ))}
-                          </select>
+                          {/* A caixa visual da casa é o .scan-input > div — o select
+                             precisa viver DENTRO dela para ficar idêntico ao input do
+                             destinatário ao lado (sem o div ele renderiza cru/nativo). */}
+                          <div>
+                            <select
+                              value={destinoTipo}
+                              onChange={(e) => {
+                                // Trocou o tipo: o ator escolhido não sobrevive (só valem
+                                // titulares do tipo vigente)
+                                setDestinoTipo(e.target.value);
+                                setDestino("");
+                                setBuscaDestino("");
+                              }}
+                            >
+                              <option value="">Selecione o tipo de perfil...</option>
+                              {candidatos.map((c) => (
+                                <option key={c.code} value={c.code}>
+                                  {c.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
                         </label>
                         <label className="scan-input compact">
                           <span>
