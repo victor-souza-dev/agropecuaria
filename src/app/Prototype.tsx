@@ -261,16 +261,10 @@ type PrototypeContext = {
   // Solicitações AO PNIB (CR-036) — entidade própria, distinta de NumSolicitacao (fábrica→SEAPI)
   solicitacoesPnib: SolicitacaoPnib[];
   setSolicitacoesPnib: React.Dispatch<React.SetStateAction<SolicitacaoPnib[]>>;
-  // CR-042 — anomalias de numeração (colisão de sobreposição × teto operacional do pool):
-  // fatia persistida própria, exibida na tab Anomalias da SEAPI sem alterar o modelo das
-  // anomalias de volume (RN-031)
+  // CR-042 — anomalias de numeração (colisão de sobreposição): fatia persistida própria,
+  // exibida na tab Anomalias da SEAPI sem alterar o modelo das anomalias de volume (RN-031)
   anomaliasNumeracao: AnomaliaNumeracao[];
   registraAnomaliaNumeracao: (entry: AnomaliaNumeracao) => void;
-  // CR-042/S-C — teto operacional do pool interno POR TIPO (config da Gestão de numeração):
-  // número-máximo que o pool pode alocar; ausente (chave fora do Record) = sem teto.
-  // Persistido sem SEED_VERSION (aditivo — default estado vazio). O PNIB ignora o teto.
-  tetoPool: Record<string, string>;
-  setTetoPool: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   segmentosProduzidos: SegmentoProduzido[];
   setSegmentosProduzidos: React.Dispatch<React.SetStateAction<SegmentoProduzido[]>>;
   estocadores: Estocador[];
@@ -360,8 +354,8 @@ type SolicitacaoPnib = {
 
 // CR-042 — anomalia SEAPI de numeração: um intervalo de faixa proposto (geração interna,
 // automação do pool ou retorno do PNIB) sobrepõe faixa existente do MESMO tipo (Interna ×
-// PNIB × legado em circulação) ou excede o teto operacional do pool. Modelo PRÓPRIO — não
-// altera o modelo das anomalias de volume (RN-031); aparece na tab Anomalias da SEAPI.
+// PNIB × legado em circulação). Modelo PRÓPRIO — não altera o modelo das anomalias de
+// volume (RN-031); aparece na tab Anomalias da SEAPI.
 type AnomaliaNumeracao = {
   quando: string;
   origem: "GERACAO_INTERNA" | "AUTOMACAO" | "RETORNO_PNIB";
@@ -749,24 +743,6 @@ function colisaoFaixaNoTipo(
     const rs = alvo(r.start);
     const re = alvo(r.end);
     if (i <= re && f >= rs) return { start: r.start, end: r.end, origem: r.origem };
-  }
-  return null;
-}
-
-// CR-042/S-C — teto operacional do pool (config da Gestão de numeração, por tipo): o pool
-// interno NÃO aloca acima do teto declarado. Ausente/vazio = sem teto (estado vazio default —
-// sem SEED_VERSION). O atendimento PNIB IGNORA o teto (fonte federal). Retorna a mensagem
-// honesta do bloqueio ou null quando o intervalo cabe.
-function excedeTetoPool(
-  codigoTipo: string,
-  fim: string,
-  tetoPool: Record<string, string>,
-): string | null {
-  const teto = (tetoPool[codigoTipo] ?? "").replace(/\D/g, "");
-  if (!teto) return null;
-  const f = fim.replace(/\D/g, "");
-  if (f.length > teto.length || f.padStart(teto.length, "0") > teto.padStart(teto.length, "0")) {
-    return `O pool interno atingiu o teto operacional ${formatarNumeroBrinco(codigoTipo, teto)} — solicite faixas ao PNIB ou revise o teto.`;
   }
   return null;
 }
@@ -2411,11 +2387,9 @@ export default function Prototype() {
       modo: "AVISAR",
     },
   ]);
-  // CR-042 — anomalias de numeração (colisão × teto do pool): nasce VAZIA (nenhuma anomalia
-  // semeada — honesto: o seed da régua não tem sobreposição) e o teto operacional do pool
-  // nasce SEM teto (Record vazio — default aditivo, sem SEED_VERSION)
+  // CR-042 — anomalias de numeração (colisão de sobreposição): nasce VAZIA (nenhuma anomalia
+  // semeada — honesto: o seed da régua não tem sobreposição)
   const [anomaliasNumeracao, setAnomaliasNumeracao] = useState<AnomaliaNumeracao[]>([]);
-  const [tetoPool, setTetoPool] = useState<Record<string, string>>({});
   const [pendencias, setPendencias] = useState<Pendencia[]>(pendenciasSeed());
   // Média mensal de pedidos por ator — baseline da guarda de volume (RN-031, dados demonstrativos)
   const mediaPedidosAtor: Record<string, number> = {
@@ -2482,7 +2456,6 @@ export default function Prototype() {
       guardaVolume,
       anomaliasVolume,
       anomaliasNumeracao,
-      tetoPool,
       segmentosProduzidos,
       estocadores,
       holderStocks,
@@ -2545,12 +2518,13 @@ export default function Prototype() {
           modo: "BLOQUEAR" | "AVISAR";
         }[],
       );
-    // CR-042 — fatias aditivas: registro antigo SEM elas hidrata com os defaults seguros
-    // (anomalias vazias, sem teto) — sem bump de SEED_VERSION
+    // CR-042 — fatia aditiva: registro antigo SEM ela hidrata com o default seguro
+    // (anomalias vazias) — sem bump de SEED_VERSION. Registro ANTIGO COM a fatia de teto
+    // do pool (removida — CR-042 revisado, decisão do operador): a propriedade
+    // desconhecida é simplesmente IGNORADA (a hidratação só lê as fatias conhecidas) e some
+    // do IndexedDB no próximo save, que não a compõe mais.
     if (estado.anomaliasNumeracao)
       setAnomaliasNumeracao(estado.anomaliasNumeracao as AnomaliaNumeracao[]);
-    if (estado.tetoPool && typeof estado.tetoPool === "object")
-      setTetoPool(estado.tetoPool as Record<string, string>);
     if (estado.segmentosProduzidos)
       setSegmentosProduzidos(estado.segmentosProduzidos as SegmentoProduzido[]);
     if (estado.estocadores) setEstocadores(estado.estocadores as Estocador[]);
@@ -2628,7 +2602,6 @@ export default function Prototype() {
     guardaVolume,
     anomaliasVolume,
     anomaliasNumeracao,
-    tetoPool,
     segmentosProduzidos,
     estocadores,
     holderStocks,
@@ -2709,7 +2682,7 @@ export default function Prototype() {
   }) {
     setAnomaliasVolume((current) => [entry, ...current]);
   }
-  // CR-042 — anomalias de numeração (colisão × teto): mais recente primeiro, mesmo padrão
+  // CR-042 — anomalias de numeração (colisão de sobreposição): mais recente primeiro, mesmo padrão
   function registraAnomaliaNumeracao(entry: AnomaliaNumeracao) {
     setAnomaliasNumeracao((current) => [entry, ...current]);
   }
@@ -2998,8 +2971,6 @@ export default function Prototype() {
               anomaliasVolume,
               anomaliasNumeracao,
               registraAnomaliaNumeracao,
-              tetoPool,
-              setTetoPool,
               pendencias,
               setPendencias,
               registraAnomaliaVolume,
@@ -3386,8 +3357,6 @@ export function ModulePage({ page }: { page: Page }) {
           solicitacoesPnib={context.solicitacoesPnib}
           setSolicitacoesPnib={context.setSolicitacoesPnib}
           registraAnomaliaNumeracao={context.registraAnomaliaNumeracao}
-          tetoPool={context.tetoPool}
-          setTetoPool={context.setTetoPool}
         />
       );
     case "automacoes": {
@@ -3409,7 +3378,6 @@ export function ModulePage({ page }: { page: Page }) {
           setAutomacoes={context.setAutomacoes}
           faixas={context.faixas}
           setFaixas={context.setFaixas}
-          tetoPool={context.tetoPool}
           registraAnomaliaNumeracao={context.registraAnomaliaNumeracao}
           solicitacoesPnib={context.solicitacoesPnib}
           setSolicitacoesPnib={context.setSolicitacoesPnib}
@@ -8566,17 +8534,15 @@ function HistoryPage({
           </div>
         </section>
 
-        {/* CR-042 — colisões de numeração (S-A/S-C): anomalias de sobreposição e teto
-            operacional do pool, registro PRÓPRIO — não mexe no modelo das anomalias de
-            volume (RN-031) exibidas acima. */}
+        {/* CR-042 — colisões de numeração (S-A): anomalias de sobreposição, registro
+            PRÓPRIO — não mexe no modelo das anomalias de volume (RN-031) exibidas acima. */}
         <section className="panel dash-mt">
           <div className="panel-head">
             <div>
               <h2>Colisões de numeração</h2>
               <p>
                 Intervalos de faixa bloqueados por sobreposição (geração interna, automação do
-                pool ou retorno do PNIB) ou pelo teto operacional — resolução manual com a
-                Secretaria/PNIB (CR-042).
+                pool ou retorno do PNIB) — resolução manual com a Secretaria/PNIB (CR-042).
               </p>
             </div>
             <Badge tone={context.anomaliasNumeracao.length > 0 ? "red" : "neutral"}>
@@ -8604,8 +8570,8 @@ function HistoryPage({
                         </div>
                         <strong>Nenhuma colisão de numeração</strong>
                         <span>
-                          Gerações internas, automações e retornos do PNIB sem sobreposição (e
-                          dentro do teto) não geram anomalia.
+                          Gerações internas, automações e retornos do PNIB sem sobreposição não
+                          geram anomalia.
                         </span>
                       </div>
                     </td>
@@ -8651,8 +8617,7 @@ function HistoryPage({
             <span>
               A barreira de sobreposição valida TODA criação de faixa contra todas as faixas do
               mesmo tipo (Interna × PNIB × legado em circulação) — colisão nunca entra na régua;
-              no retorno do PNIB a solicitação vai a ERRO com o motivo. O teto operacional
-              contém o pool interno; o atendimento PNIB o ignora (fonte federal).
+              no retorno do PNIB a solicitação vai a ERRO com o motivo.
             </span>
           </div>
         </section>
@@ -15385,10 +15350,8 @@ function NumberingPage({
   fabricas,
   solicitacoesPnib,
   setSolicitacoesPnib,
-  // CR-042 — barreira de sobreposição (S-A), teto operacional do pool (S-C) e anomalias
+  // CR-042 — barreira de sobreposição (S-A) e anomalias de numeração
   registraAnomaliaNumeracao,
-  tetoPool,
-  setTetoPool,
 }: {
   notify: (m: string) => void;
   role: Role;
@@ -15398,8 +15361,6 @@ function NumberingPage({
   solicitacoesPnib: SolicitacaoPnib[];
   setSolicitacoesPnib: React.Dispatch<React.SetStateAction<SolicitacaoPnib[]>>;
   registraAnomaliaNumeracao: (entry: AnomaliaNumeracao) => void;
-  tetoPool: Record<string, string>;
-  setTetoPool: React.Dispatch<React.SetStateAction<Record<string, string>>>;
 }) {
   const [dialog, setDialog] = useState<"pnib" | "interna" | "distribute" | null>(null);
   const [internaErro, setInternaErro] = useState("");
@@ -15429,8 +15390,8 @@ function NumberingPage({
   const [internaTipo, setInternaTipo] = useState<string>("SISBOV");
   const [internaQtd, setInternaQtd] = useState(1000);
   // CR-042 — override opcional do início da faixa interna: vazio = o pool aloca o próximo
-  // intervalo livre; preenchido = a SEAPI propõe o intervalo (a barreira de sobreposição e o
-  // teto operacional validam do mesmo jeito) — é o que permite forçar uma colisão na demo
+  // intervalo livre; preenchido = a SEAPI propõe o intervalo (a barreira de sobreposição
+  // valida do mesmo jeito) — é o que permite forçar uma colisão na demo
   const [internaInicio, setInternaInicio] = useState("");
   // CR-042 — retorno do PNIB HONESTO: dialog com o intervalo devolvido pelo programa
   // (default = próximo livre da régua; editável para a demo poder forçar uma colisão)
@@ -15486,7 +15447,7 @@ function NumberingPage({
     let fim: string;
     if (internaInicio.trim() !== "") {
       // CR-042 — início proposto pela SEAPI (override do pool): mesma barreira de
-      // sobreposição e teto operacional do caminho automático
+      // sobreposição do caminho automático
       const faixa = faixaDeInicio(internaTipo, internaInicio, internaQtd);
       if ("erro" in faixa) {
         setInternaErro(faixa.erro);
@@ -15521,21 +15482,6 @@ function NumberingPage({
         motivo,
       });
       notify("Geração bloqueada — sobreposição com faixa existente (anomalia registrada na SEAPI).");
-      return;
-    }
-    // CR-042/S-C — teto operacional do pool: o pool não aloca acima do teto declarado
-    const bloqueioTeto = excedeTetoPool(internaTipo, fim, tetoPool);
-    if (bloqueioTeto) {
-      setInternaErro(bloqueioTeto);
-      registraAnomaliaNumeracao({
-        quando: hoje,
-        origem: "GERACAO_INTERNA",
-        tipo: internaTipo,
-        inicio,
-        fim,
-        motivo: bloqueioTeto,
-      });
-      notify("Geração bloqueada — o pool atingiu o teto operacional (anomalia registrada na SEAPI).");
       return;
     }
     const nova = {
@@ -15592,8 +15538,7 @@ function NumberingPage({
   // régua local — o dialog de retorno permite informar/simular o intervalo devolvido
   // (default = o próximo livre da régua; editável para a demo poder forçar uma colisão).
   // Sem colisão → faixa criada com origem PNIB (fluxo atual); com colisão → solicitação
-  // vai a ERRO com o motivo da colisão + anomalia SEAPI. O teto operacional do pool NÃO
-  // se aplica aqui (o PNIB é fonte federal — ignora o teto).
+  // vai a ERRO com o motivo da colisão + anomalia SEAPI.
   function abrirRetornoPnib(s: SolicitacaoPnib) {
     if (s.status !== "PENDENTE") return;
     const alocacao = alocarProximaFaixaDoTipo("INTERNACIONAL", s.qty, ranges);
@@ -15715,17 +15660,6 @@ function NumberingPage({
       return b.ordem - a.ordem;
     })
     .map(({ r }) => r);
-  // CR-042/S-D residual — inventário do legado em circulação (modo "Antigo") e conferência
-  // do ponteiro do pool por tipo com faixa legada (read-only — derivado, nada persiste)
-  const faixasLegado = ranges.filter((r) => r.modoGeracao === "Antigo");
-  const ponteiroLegadoTexto = [...new Set(faixasLegado.map((r) => r.tipo))]
-    .map((t) => {
-      const aloc = alocarProximaFaixaDoTipo(t, 1, ranges);
-      return "erro" in aloc
-        ? `${labelTipoBrinco(t)}: régua do tipo esgotada`
-        : `${labelTipoBrinco(t)}: próximo do pool ${formatarNumeroBrinco(t, aloc.inicio)}`;
-    })
-    .join(" · ");
   return (
     <div className="page-container">
       <section className="header">
@@ -15784,54 +15718,6 @@ function NumberingPage({
 
       {abaGestao === "faixas" && (
       <>
-      {/* CR-042/S-C — teto operacional do pool (config por tipo): o pool interno não aloca
-          acima do teto declarado; vazio = sem teto (estado vazio default). O atendimento PNIB
-          ignora o teto (fonte federal). Persistido na fatia de mundo `tetoPool` (F5 preserva). */}
-      <section className="panel" style={{ marginBottom: 14 }}>
-        <div className="panel-head">
-          <div>
-            <h2>Teto operacional do pool</h2>
-            <p>
-              Número-máximo que o pool interno pode alocar por tipo — vazio = sem teto. O
-              atendimento do PNIB ignora o teto (fonte federal).
-            </p>
-          </div>
-        </div>
-        <div className="filters-body" style={{ padding: "2px 20px 16px" }}>
-          <div className="filter-row">
-            {TIPOS_BRINCO.map((e) => {
-              const valor = tetoPool[e.codigo] ?? "";
-              const cru = valor.replace(/\D/g, "");
-              const erroTeto =
-                cru.length > 0 && cru.length === e.digitos && !cru.startsWith(e.prefixo)
-                  ? `Deve começar com o prefixo ${e.prefixo}.`
-                  : null;
-              return (
-                <div key={e.codigo} className="filter-field period-field">
-                  <span className="period-label">{e.descricao}</span>
-                  <input
-                    inputMode="numeric"
-                    placeholder="sem teto"
-                    aria-label={`Teto operacional do pool — ${e.descricao}`}
-                    value={valor}
-                    title={`Ex.: ${tetoDe(e).slice(0, -3)}... (número completo, ${e.digitos} dígitos)`}
-                    onChange={(ev) => {
-                      const digitos = ev.target.value.replace(/\D/g, "").slice(0, e.digitos);
-                      setTetoPool((prev) => {
-                        const next = { ...prev };
-                        if (digitos === "") delete next[e.codigo];
-                        else next[e.codigo] = digitos;
-                        return next;
-                      });
-                    }}
-                  />
-                  {erroTeto && <span className="field-error">{erroTeto}</span>}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
       <form className="filters-card" onSubmit={(e) => e.preventDefault()}>
         <div className="filters-header">
           <button type="button" className="filters-toggle" onClick={() => setFiltersExpanded((v) => !v)}>
@@ -16034,71 +15920,13 @@ function NumberingPage({
           ))}
         </div>
       )}
-      {/* CR-042/S-D residual — auditoria do legado: inventário das faixas LEGADO em
-          circulação (modo "Antigo" — estado da régua herdado, Opção 3) como seção
-          informativa READ-ONLY: nada muda dados; o ponteiro do pool confere continuar
-          DEPOIS delas. */}
-      <section className="panel" style={{ marginTop: 14 }}>
-        <div className="panel-head">
-          <div>
-            <h2>Auditoria do legado</h2>
-            <p>Faixas LEGADO em circulação — herdadas da régua antiga e auditadas contra o pool.</p>
-          </div>
-          <Badge tone={faixasLegado.length > 0 ? "purple" : "neutral"}>
-            {faixasLegado.length} em circulação
-          </Badge>
-        </div>
-        {faixasLegado.length === 0 ? (
-          <p className="aging-note" style={{ padding: "0 20px 14px" }}>
-            Nenhuma faixa LEGADO registrada — a circulação herdada entra nesta auditoria quando
-            registrada na régua.
-          </p>
-        ) : (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Intervalo</th>
-                  <th>Quantidade</th>
-                  <th>Origem</th>
-                  <th>Situação</th>
-                  <th>Auditoria</th>
-                </tr>
-              </thead>
-              <tbody>
-                {faixasLegado.map((r) => (
-                  <tr key={r.start}>
-                    <td className="range-cell">
-                      <strong>
-                        <TagNumeroBrinco tipo={r.tipo} valor={r.start} />
-                      </strong>
-                      <span>
-                        até <TagNumeroBrinco tipo={r.tipo} valor={r.end} />
-                      </span>
-                    </td>
-                    <td>{r.qty.toLocaleString("pt-BR")}</td>
-                    <td>
-                      <Badge tone="purple">LEGADO</Badge>
-                    </td>
-                    <td>
-                      {r.situacao}
-                      {r.destino ? ` — ${r.destino}` : ""}
-                    </td>
-                    <td>
-                      <Badge tone="green">em circulação — auditada contra o pool</Badge>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        <p className="aging-note">
-          Opção 3: o legado É o estado da régua — o ponteiro do pool continua DEPOIS das faixas
-          antigas{ponteiroLegadoTexto ? ` (${ponteiroLegadoTexto})` : ""}. Conferência read-only —
-          nada é alterado nesta auditoria.
-        </p>
-      </section>
+      {/* CR-042 — auditoria do legado (S-D) removida por decisão do operador: a
+          retrocompatibilidade é inerente ao desenho — o pool interno parte sempre
+          DEPOIS das faixas já em circulação pela régua antiga. */}
+      <p className="aging-note" style={{ margin: "12px 4px 0" }}>
+        Faixas legado em circulação permanecem válidas — o pool interno parte sempre depois
+        delas (retrocompatível por desenho).
+      </p>
       </>
       )}
       {/* Solicitações ao PNIB (CR-036) — integração assíncrona: a solicitação nasce PENDENTE
@@ -16311,7 +16139,7 @@ function NumberingPage({
       {dialog === "interna" && (
         <ModalShell
           title="Gerar faixa interna"
-          subtitle="O sistema aloca o próximo intervalo livre do pool sequencial — um início pode ser informado para simular proposta específica (a validação de sobreposição e o teto valem igual)."
+          subtitle="O sistema aloca o próximo intervalo livre do pool sequencial — um início pode ser informado para simular proposta específica (a validação de sobreposição vale igual)."
           onClose={() => {
             setDialog(null);
             setInternaErro("");
@@ -17827,12 +17655,11 @@ function AutomacoesPage({
   registraEventoAutomacao,
   automacoes,
   setAutomacoes,
-  // CR-042 — execução honesta da automação: geração Interna passa pelas barreiras do pool
-  // (sobreposição × teto operacional); origem PNIB registra solicitação PENDENTE (o retorno
+  // CR-042 — execução honesta da automação: geração Interna passa pela barreira de
+  // sobreposição do pool; origem PNIB registra solicitação PENDENTE (o retorno
   // do programa é que credita — CR-036/CR-042)
   faixas,
   setFaixas,
-  tetoPool,
   registraAnomaliaNumeracao,
   solicitacoesPnib,
   setSolicitacoesPnib,
@@ -17845,7 +17672,6 @@ function AutomacoesPage({
   setAutomacoes: React.Dispatch<React.SetStateAction<Automacao[]>>;
   faixas: typeof numberingRanges;
   setFaixas: React.Dispatch<React.SetStateAction<typeof numberingRanges>>;
-  tetoPool: Record<string, string>;
   registraAnomaliaNumeracao: (entry: AnomaliaNumeracao) => void;
   solicitacoesPnib: SolicitacaoPnib[];
   setSolicitacoesPnib: React.Dispatch<React.SetStateAction<SolicitacaoPnib[]>>;
@@ -17914,7 +17740,7 @@ function AutomacoesPage({
     const hoje = new Date().toLocaleDateString("pt-BR");
     // CR-042 — execução HONESTA da automação (antes só simulava o contador): origem Interna
     // tenta alocar AGORA pelo mesmo pool da geração manual — barreira de sobreposição
-    // (S-A) e teto operacional (S-C) valem igual; bloqueio → anomalia SEAPI + evento
+    // (S-A) vale igual; bloqueio → anomalia SEAPI + evento
     // honesto, NENHUMA faixa criada. Origem PNIB NÃO cria faixas: registra solicitação
     // PENDENTE — as faixas só entram no retorno do programa (CR-036/CR-042).
     if (alvo.origem === "Interna") {
@@ -17947,20 +17773,6 @@ function AutomacoesPage({
         });
         registraEventoAutomacao(id, nomeAutomacao(alvo), "Execução manual — bloqueada", motivo);
         notify("Execução bloqueada — sobreposição com faixa existente (anomalia registrada na SEAPI).");
-        return;
-      }
-      const bloqueioTeto = excedeTetoPool(alvo.tipo, alocacao.fim, tetoPool);
-      if (bloqueioTeto) {
-        registraAnomaliaNumeracao({
-          quando: hoje,
-          origem: "AUTOMACAO",
-          tipo: alvo.tipo,
-          inicio: alocacao.inicio,
-          fim: alocacao.fim,
-          motivo: bloqueioTeto,
-        });
-        registraEventoAutomacao(id, nomeAutomacao(alvo), "Execução manual — bloqueada", bloqueioTeto);
-        notify("Execução bloqueada — o pool atingiu o teto operacional (anomalia registrada na SEAPI).");
         return;
       }
       setFaixas((prev) => [
