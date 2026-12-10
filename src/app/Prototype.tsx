@@ -3326,10 +3326,40 @@ export default function Prototype() {
                     ...current,
                   ];
                 });
+                // Ponte em runtime (bug 10/12/2026 — fila da fábrica): pedido com destino
+                // FÁBRICA também entra na fatia pedidosFabrica — a MESMA que a tela de
+                // Pedidos da fábrica (/fabrica/pedidos) lê. Antes o submit só gravava em
+                // `requests` (lista do solicitante): a fila era populada só pelas seeds
+                // (origem LOJA históricas) e pelo repasse da SEAPI, e a promessa do modal
+                // ("A fábrica receberá a solicitação imediatamente") não se cumpria.
+                // Status inicial PENDENTE (mesmo estado pré-aceite dos seeds de origem
+                // LOJA); id no padrão da casa (Math.max+1 da própria fatia — mesma técnica
+                // do repasse SEAPI no atendimento da SEAPI); solicitante = ator canônico
+                // do catálogo (origemTipoAtor da fila resolve o tipo e o envio declarado
+                // depois casa com a aba Recebimentos pelo mesmo nome — enviosFabricaDoTitular).
+                if (factory !== SEAPI_LABEL) {
+                  const municipio = ATOR_CATALOGO.find(
+                    (a) => a.nome === atorPorRole[role],
+                  )?.municipio;
+                  setPedidosFabrica((current) => [
+                    {
+                      id: Math.max(0, ...current.map((p) => p.id)) + 1,
+                      store: atorPorRole[role],
+                      city: municipio ? `${municipio}/RS` : "",
+                      origem: "LOJA",
+                      tipo: tipoBrinco ?? "INTERNACIONAL",
+                      qty: quantity,
+                      date: hoje,
+                      situacao: "PENDENTE",
+                      destinoSede: false,
+                    },
+                    ...current,
+                  ]);
+                }
                 notify(
                   factory === SEAPI_LABEL
                     ? "Solicitação enviada à SEAPI. Ao atender, a SEAPI escolherá o tipo de brinco e a fábrica — uma faixa dedicada será gerada automaticamente para o pedido."
-                    : "Solicitação enviada à fábrica.",
+                    : "Solicitação enviada à fábrica. Acompanhe a fila de fabricação pela fábrica — o status do seu pedido acompanha o atendimento.",
                 );
               },
             } satisfies PrototypeContext
@@ -21501,8 +21531,9 @@ function FactoryPage({
         </div>
         <div className="panel-foot">
           <span>
-            Pedidos da SEAPI (fabricação nova) chegam aqui após o atendimento na tela de Pedidos de
-            Brincos — numerações solicitadas à SEAPI ficam na página{" "}
+            Pedidos diretos das lojas chegam aqui no ato da solicitação; pedidos da SEAPI (fabricação
+            nova) chegam após o atendimento na tela de Pedidos de Brincos — numerações solicitadas à
+            SEAPI ficam na página{" "}
             <Link to={`/${role}/numeracao-solicitada`} className="text-btn">
               Solicitar faixa de numeração
             </Link>
