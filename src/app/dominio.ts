@@ -40,7 +40,10 @@ export type PerfilRegras = Record<string, { origem: RegraFluxo; destino: RegraFl
 
 export type PerfilCatalogo = { code: string; desc: string; holders: number; label?: string };
 
-// Movimentos regulados pela matriz de custódia (RN-012) — uma linha, única definição
+// Movimentos regulados pela matriz de custódia (RN-012) — uma linha, única definição.
+// CR-045: "Cancelado" é o 8º lançamento regulável — a perda DEFINITIVA (o brinco sai de
+// circulação para sempre; sem recebimento, sem volta). O V1 semeia a célula só para a
+// SEAPI (padrão do estorno CR-013/RN-005 — a SEAPI MAY delegar pela matriz).
 export const perfilMovimentos = [
   "Abastecimento",
   "Venda",
@@ -49,6 +52,7 @@ export const perfilMovimentos = [
   "Perda",
   "Animal Identificado",
   "Estorno",
+  "Cancelado",
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -205,14 +209,25 @@ export const PAPEIS_COM_RECEBIMENTO: Role[] = TIPOS_ATOR.filter((t) => t.recebe)
 
 // Lançamentos com ORIGEM ≠ BLOQUEIO na matriz do perfil — os tipos que o papel pode ENVIAR
 // (RN-033: derivação pelo papel; sem restrição registrada = LIVRE). Abastecimento (origem é a
-// fábrica) e Estorno (exclusivo da SEAPI na matriz) nunca aparecem para estocadores.
+// fábrica), Estorno (exclusivo da SEAPI na matriz) e Cancelado (declarado do próprio estoque,
+// CR-045 — fora da tela Enviar brincos, padrão do modal de Perda) nunca aparecem para estocadores.
 export function movimentosEnvioDoPerfil(
   perfil: string,
   regras: Record<string, PerfilRegras>,
 ): string[] {
   return perfilMovimentos
-    .filter((m) => m !== "Abastecimento" && m !== "Estorno")
+    .filter((m) => m !== "Abastecimento" && m !== "Estorno" && m !== "Cancelado")
     .filter((m) => (regras[perfil]?.[m]?.origem?.tipo ?? "LIVRE") !== "BLOQUEIO");
+}
+
+// CR-045 (D-3): a célula Cancelado · Enviar do perfil regula a declaração do cancelamento
+// na tela de estoque (RN-033: BLOQUEIO = ausente do acesso; o seed autoriza só a SEAPI,
+// que MAY delegar pela matriz — efeito prospectivo).
+export function podeDeclararCancelado(
+  perfil: string,
+  regras: Record<string, PerfilRegras>,
+): boolean {
+  return (regras[perfil]?.["Cancelado"]?.origem?.tipo ?? "LIVRE") !== "BLOQUEIO";
 }
 
 // Flag ORIGEM do perfil (CR-033): a célula Enviar do lançamento exige leitura do brinco —
@@ -349,12 +364,13 @@ export function consultaVendaDaLoja(
 // NÃO são incoerências: flags de leitor assimétricas (por célula — legítimas, CR-031/033);
 // assimetrias declarativas fora da matriz (Abastecimento×ENVIO_FABRICA — CR-013); postura
 // declarada BLOQUEIO dos dois lados do mesmo perfil (§7 da análise — interseção vazia é,
-// às vezes, a política correta); Perda/Animal Identificado (sem contraparte por construção
-// — PERFIS §3.5/3.6). A função é pura: mesmo estado, mesma lista — o painel exibe ao vivo.
+// às vezes, a política correta); Perda/Animal Identificado/Cancelado (sem contraparte por
+// construção — PERFIS §3.5/3.6; Cancelado é CR-045). A função é pura: mesmo estado, mesma lista — o painel exibe ao vivo.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// Movimentos sem contraparte (célula DESTINO não aplicável) — fora do motor
-const MOVIMENTOS_SEM_CONTRAPARTE = ["Perda", "Animal Identificado"];
+// Movimentos sem contraparte (célula DESTINO não aplicável) — fora do motor.
+// CR-045: Cancelado entra com a mesma natureza (saída na posse do titular — sem destinatário).
+const MOVIMENTOS_SEM_CONTRAPARTE = ["Perda", "Animal Identificado", "Cancelado"];
 
 export type ClasseCoerencia = "I1" | "I2" | "I3" | "I4";
 export type SeveridadeCoerencia = "bloqueio" | "advertencia";

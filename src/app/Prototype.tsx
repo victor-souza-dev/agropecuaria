@@ -16,6 +16,7 @@ import {
   movimentosEnvioDoPerfil,
   perfilMovimentos,
   perfilPorRole,
+  podeDeclararCancelado,
   podeEnviarPapel,
   temRecebimentoPapel,
   tiposDeAtorPara,
@@ -47,8 +48,11 @@ type Page =
 type Modal = null | {
   // "venda" saiu (09/12/2026): a venda é declarada inline no Enviar brincos — sem modal
   // de confirmação dedicado (o passo 4 Confirmação cumpre o papel — RN-010).
-  type: "transferir" | "perda" | "devolver" | "estornar" | "reset-demo";
+  // CR-045: "cancelar" abre o formulário do CANCELADO (seleção de pieces + justificativa);
+  // `alvo` amarra a piece clicada nos modais de perda (a declaração marca a custódia).
+  type: "transferir" | "perda" | "devolver" | "estornar" | "cancelar" | "reset-demo";
   id?: number;
+  alvo?: { s1: string; s2: string };
 };
 
 // RN-023/RN-030 — Central de Pendências (modelo conceitual): pendência = lançamento
@@ -217,6 +221,9 @@ type PrototypeContext = {
   // de mundo que o fluxo dedicado alimentava (a tela dedicada §8 foi removida).
   setProducerAdded: React.Dispatch<React.SetStateAction<string[]>>;
   moves: typeof initialMoves;
+  // CR-045 — o trilho do histórico: Perda (nova semântica) e Cancelado registram o
+  // lançamento na fatia `moves` (persistida — sobrevive ao F5)
+  setMoves: React.Dispatch<React.SetStateAction<typeof initialMoves>>;
   expanded: number | null;
   setExpanded: (id: number | null) => void;
   notify: (message: string) => void;
@@ -1425,6 +1432,9 @@ const producerStock = [
 // em trânsito (linha aberta marcada — não-disponível, padrão RN-033), com a trilha em
 // `reserva` (pedido, destino, desde); `data`/`faixaStart` amarram a piece ao segmento
 // produzido de origem (fonte da reintegração na recusa/devolução — D-7a).
+// CR-045 (D-1): `perdida` é a marca da PERDA recuperável — a linha fica ABERTA no declarante
+// (não-disponível, mesmo padrão RN-033/reserva) com `perdidaDesde` para a trilha ("perdido
+// desde..."); o achado remove a marca (volta a Disponível) e o cancelamento fecha a linha.
 type PecaCustodia = {
   titular: string;
   s1: string;
@@ -1435,6 +1445,8 @@ type PecaCustodia = {
   faixaStart?: string;
   reservada?: boolean;
   reserva?: { pedidoId: number; destino: string; desde: string };
+  perdida?: boolean;
+  perdidaDesde?: string;
 };
 
 const faixaPieces: Record<string, PecaCustodia[]> = {
@@ -1629,6 +1641,182 @@ function transferirCustodiaRecebida(
   return qty;
 }
 
+// ── CR-045 — PERDA recuperável (D-1) · ACHADO (D-2) · CANCELADO (D-3) ───────────────
+// Helpers de estado único sobre faixaPieces (mesmo padrão de corte das pieces da
+// reservarCustodiaFabrica: trechos parciais viram pieces novas nas bordas). O casamento
+// de titular é pelo nome tolerante (mesmoTitular) + alias do estoque central SEAPI.
+// Todas as operações ignoram pieces aplicadas (nota "aplicados") e reservadas em trânsito
+// (não-disponíveis — RN-033): perdido/cancelado só alcança o que está sob posse efetiva.
+
+// D-1 — PERDA recuperável: o trecho [ini..fim] na custódia do titular sai da DISPONIBILIDADE
+// e fica MARCADO Perdido (linha aberta no declarante, padrão RN-033/reserva). A custódia
+// NÃO fecha — o lançamento Perda registra a trilha e a piece carrega "perdido desde".
+function marcarPerdidaCustodia(
+  titular: string,
+  ini: string,
+  fim: string,
+): void {
+  const desde = hojeCurto();
+  for (const pieces of Object.values(faixaPieces)) {
+    const alvos = pieces
+      .filter(
+        (p) =>
+          !p.reservada &&
+          !p.perdida &&
+          !p.note.includes("aplicados") &&
+          mesmoTitular(p.titular, titular) &&
+          p.s1 <= fim &&
+          ini <= p.s2,
+      )
+      .sort((a, b) => (a.s1 < b.s1 ? -1 : a.s1 > b.s1 ? 1 : 0));
+    for (const p of alvos) {
+      const trechoIni = p.s1 < ini ? ini : p.s1;
+      const trechoFim = p.s2 > fim ? fim : p.s2;
+      if (Number(trechoFim) < Number(trechoIni)) continue;
+      const partes: PecaCustodia[] = [];
+      if (p.s1 < trechoIni) {
+        partes.push({
+          titular: p.titular,
+          s1: p.s1,
+          s2: somarSeqBrinco(trechoIni, -1),
+          qty: Number(trechoIni) - Number(p.s1),
+          note: p.note,
+          data: p.data,
+          faixaStart: p.faixaStart,
+        });
+      }
+      partes.push({
+        titular: p.titular,
+        s1: trechoIni,
+        s2: trechoFim,
+        qty: Number(trechoFim) - Number(trechoIni) + 1,
+        note: `${p.note} — perdido em ${desde}`,
+        data: p.data,
+        faixaStart: p.faixaStart,
+        perdida: true,
+        perdidaDesde: desde,
+      });
+      if (trechoFim < p.s2) {
+        partes.push({
+          titular: p.titular,
+          s1: somarSeqBrinco(trechoFim, 1),
+          s2: p.s2,
+          qty: Number(p.s2) - Number(trechoFim),
+          note: p.note,
+          data: p.data,
+          faixaStart: p.faixaStart,
+        });
+      }
+      pieces.splice(pieces.indexOf(p), 1, ...partes);
+    }
+  }
+}
+
+// D-2 — ACHADO: o brinco foi encontrado — a marca Perdido sai do trecho (a piece volta a
+// DISPOSIÇÃO do mesmo titular, sem passagem pela matriz). Devolve a quantidade achada
+// (0 = nenhum trecho perdido no intervalo) e registra a trilha na própria piece.
+function marcarAchadoCustodia(titular: string, ini: string, fim: string): number {
+  let achados = 0;
+  for (const pieces of Object.values(faixaPieces)) {
+    for (const p of [...pieces]) {
+      if (!p.perdida || !mesmoTitular(p.titular, titular)) continue;
+      if (p.s1 < ini || fim < p.s2) continue; // só o trecho integral é achável no ato
+      achados += p.qty;
+      p.perdida = false;
+      p.perdidaDesde = undefined;
+      p.note = `${p.note} — encontrado em ${hojeCurto()} (de volta à custódia de ${titular})`;
+    }
+  }
+  return achados;
+}
+
+// D-3 — CANCELADO: fecha a custódia do trecho DEFINITIVAMENTE (§A.2 fecha-sem-abrir) —
+// a piece sai do estado (sem recebimento, sem volta). Alcance: trecho Disponível OU
+// Perdido (o cancelamento fecha o perdido sem precisar do achado). Devolve a quantidade
+// cancelada (0 = nada a cancelar no intervalo).
+function cancelarCustodiaDefinitiva(titular: string, ini: string, fim: string): number {
+  let cancelados = 0;
+  for (const pieces of Object.values(faixaPieces)) {
+    const alvos = pieces
+      .filter(
+        (p) =>
+          !p.reservada &&
+          !p.note.includes("aplicados") &&
+          mesmoTitular(p.titular, titular) &&
+          p.s1 <= fim &&
+          ini <= p.s2,
+      )
+      .sort((a, b) => (a.s1 < b.s1 ? -1 : a.s1 > b.s1 ? 1 : 0));
+    for (const p of alvos) {
+      const trechoIni = p.s1 < ini ? ini : p.s1;
+      const trechoFim = p.s2 > fim ? fim : p.s2;
+      if (Number(trechoFim) < Number(trechoIni)) continue;
+      cancelados += Number(trechoFim) - Number(trechoIni) + 1;
+      const partes: PecaCustodia[] = [];
+      if (p.s1 < trechoIni) {
+        partes.push({
+          titular: p.titular,
+          s1: p.s1,
+          s2: somarSeqBrinco(trechoIni, -1),
+          qty: Number(trechoIni) - Number(p.s1),
+          note: p.note,
+          data: p.data,
+          faixaStart: p.faixaStart,
+          perdida: p.perdida,
+          perdidaDesde: p.perdidaDesde,
+        });
+      }
+      if (trechoFim < p.s2) {
+        partes.push({
+          titular: p.titular,
+          s1: somarSeqBrinco(trechoFim, 1),
+          s2: p.s2,
+          qty: Number(p.s2) - Number(trechoFim),
+          note: p.note,
+          data: p.data,
+          faixaStart: p.faixaStart,
+          perdida: p.perdida,
+          perdidaDesde: p.perdidaDesde,
+        });
+      }
+      pieces.splice(pieces.indexOf(p), 1, ...partes);
+    }
+  }
+  return cancelados;
+}
+
+// Linha NOVA do histórico para as saídas na posse do titular (CR-045 — Perda recuperável
+// e Cancelado): id derivado do máximo vigente, data/hora do ato, destino "—", justificativa
+// obrigatória no rastro (exibida no detalhe e na auditoria do lançamento).
+function registrarLancamentoSaida(
+  setMoves: React.Dispatch<React.SetStateAction<MovimentoHistorico[]>>,
+  dados: {
+    tipo: "Perda" | "Cancelado";
+    titular: string;
+    qtd: number;
+    items: string;
+    motivo: string;
+  },
+) {
+  setMoves((prev) => [
+    {
+      id: Math.max(1800, ...prev.map((m) => m.id)) + 1,
+      date: hojeCurto(),
+      time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+      type: dados.tipo,
+      from: dados.titular,
+      to: "—",
+      qty: dados.qtd,
+      read: "—",
+      state: "Concluído",
+      used: false,
+      items: dados.items,
+      motivo: dados.motivo,
+    },
+    ...prev,
+  ]);
+}
+
 // Reintegração do segmento (detalhe de implementação — D-7a): recusa/devolução devolvem os
 // brincos ao disponível da fábrica, e os PRONTOS precisam cobri-los de novo (ERR-055
 // derivado do estado). O segmento reintegrado carrega `reintegrado` — o saldo restante da
@@ -1718,7 +1906,26 @@ function faixasConcedidasDaFabrica(faixas: typeof numberingRanges, fabrica: stri
 // fila da fábrica). Seeds alinhados aos nomes antes mockados — faixaPieces/titularPorRole
 // continuam casando ("Identifica Brasil S.A.", "Brinco Sul Indústria").
 
-const initialMoves = [
+// Linha do histórico de lançamentos — forma única dos seeds; CR-045 acrescenta o tipo
+// "Cancelado" (declarado no runtime) e `motivo` (justificativa obrigatória de Perda/
+// Cancelado, exibida no detalhe e na auditoria do lançamento).
+type MovimentoHistorico = {
+  id: number;
+  date: string;
+  time: string;
+  type: string;
+  from: string;
+  to: string;
+  qty: number;
+  read: string;
+  state: string;
+  used: boolean;
+  items: string;
+  link?: string;
+  motivo?: string;
+};
+
+const initialMoves: MovimentoHistorico[] = [
   // Estocador municipal (Prefeitura de Bagé) — recebimento, transferências no município, perda e Animal Identificado
   {
     id: 1860,
@@ -2091,6 +2298,18 @@ const titularPorRole: Record<Role, string> = {
   fabrica: "Identifica Brasil S.A.",
   produtor: "João Pedro Fagundes",
 };
+
+// CR-045 — titular de custódia do logado nas operações do estado único (perda/achado/
+// cancelamento): a SEAPI custodia os pieces semeados como "Depósito central SEAPI"
+// (alias canônico do estoque central — mesmo titular); os demais pelo ator do catálogo.
+const titularCustodiaDoRole = (role: Role): string =>
+  role === "seapi" ? "Depósito central SEAPI" : atorPorRole[role];
+
+// Rótulo do titular NAS LINHAS do histórico (CR-045): os seeds usam as formas curtas
+// ("Agropecuária Pampa Sul") e o filtro da tela de Lançamentos casa com igualdade exata
+// — as linhas novas seguem a MESMA convenção; a SEAPI assina pelo estoque central real.
+const rotuloLancamentoDoRole = (role: Role): string =>
+  role === "seapi" ? "Depósito central SEAPI" : titularPorRole[role];
 
 const initialRequests: RequestRecord[] = [
   {
@@ -3074,6 +3293,8 @@ export default function Prototype() {
               producerAdded,
               setProducerAdded,
               openModal: setModal,
+              // CR-045 — Perda/Cancelado registram o lançamento no histórico (fatia `moves`)
+              setMoves,
               completeReceipt: (message: string, quantity: number, opts) => {
                 notify(message);
                 if (opts?.fabricaIds?.length) return; // trilha registrada por receberEnviosFabrica
@@ -3373,8 +3594,44 @@ export default function Prototype() {
       {modal?.type === "perda" && (
         <LossModal
           close={() => setModal(null)}
-          finish={finishMovement}
+          // CR-045 (D-1): a perda NÃO fecha a custódia — a piece clicada fica ABERTA no
+          // titular com a marca Perdido (não-disponível) e o lançamento entra no histórico.
+          finish={(mensagem) => {
+            const alvo = modal.alvo;
+            if (alvo) {
+              marcarPerdidaCustodia(titularCustodiaDoRole(role), alvo.s1, alvo.s2);
+              registrarLancamentoSaida(setMoves, {
+                tipo: "Perda",
+                titular: rotuloLancamentoDoRole(role),
+                qtd: Number(alvo.s2) > Number(alvo.s1) ? Number(alvo.s2) - Number(alvo.s1) + 1 : 1,
+                items: `${alvo.s1} a ${alvo.s2}`,
+                motivo: "Perda declarada pelo titular no estoque.",
+              });
+            }
+            finishMovement(mensagem);
+          }}
           exigeLeitor={leitorExigidoNaOrigem(perfilPorRole[role], "Perda", regras)}
+        />
+      )}
+      {/* CR-045 (D-3) — CANCELADO: formulário próprio (seleção de pieces Disponíveis OU
+          Perdidas + justificativa) com a validação pela célula da matriz. A confirmação
+          fecha a custódia DEFINITIVAMENTE (fecha-sem-abrir) e registra o lançamento. */}
+      {modal?.type === "cancelar" && (
+        <CanceladoModal
+          close={() => setModal(null)}
+          regras={regras}
+          perfil={perfilPorRole[role]}
+          ator={titularCustodiaDoRole(role)}
+          finish={(resultado) => {
+            registrarLancamentoSaida(setMoves, {
+              tipo: "Cancelado",
+              titular: rotuloLancamentoDoRole(role),
+              qtd: resultado.qtd,
+              items: resultado.items,
+              motivo: resultado.motivo,
+            });
+            finishMovement(resultado.mensagem);
+          }}
         />
       )}
       {modal?.type === "devolver" && (
@@ -3469,6 +3726,7 @@ export function ModulePage({ page }: { page: Page }) {
           regras={context.regras}
           moves={context.moves}
           notify={context.notify}
+          setMoves={context.setMoves}
           setSegmentosProduzidos={context.setSegmentosProduzidos}
           setProducerAdded={context.setProducerAdded}
         />
@@ -3489,7 +3747,7 @@ export function ModulePage({ page }: { page: Page }) {
       const sub = window.location.pathname.split("/").pop();
       if (sub === "estocador") {
         const nome = new URLSearchParams(window.location.search).get("nome") ?? "";
-        return <EstoqueTitularPage role={context.role} nome={nome} />;
+        return <EstoqueTitularPage role={context.role} nome={nome} regras={context.regras} />;
       }
       if (sub === "faixa") {
         const params = new URLSearchParams(window.location.search);
@@ -3505,6 +3763,8 @@ export function ModulePage({ page }: { page: Page }) {
           role={context.role}
           producerAdded={context.producerAdded}
           onModal={context.openModal}
+          notify={context.notify}
+          regras={context.regras}
           holderStocks={context.holderStocks}
           setHolderStocks={context.setHolderStocks}
         />
@@ -3765,11 +4025,13 @@ export function MovementItemsPage() {
     const status =
       movement.type === "Perda"
         ? "Perdido"
-        : movement.used && index < Math.min(5, movement.qty)
-          ? "Usado"
-          : movement.type === "Abastecimento" || movement.type === "Devolução"
-            ? "Disponível"
-            : "Transferido";
+        : movement.type === "Cancelado"
+          ? "Cancelado"
+          : movement.used && index < Math.min(5, movement.qty)
+            ? "Usado"
+            : movement.type === "Abastecimento" || movement.type === "Devolução"
+              ? "Disponível"
+              : "Transferido";
     return {
       number,
       status,
@@ -3806,7 +4068,7 @@ export function MovementItemsPage() {
           <strong>#LAN-2025-{movement.id}</strong>
           <Badge
             tone={
-              movement.type === "Perda"
+              movement.type === "Perda" || movement.type === "Cancelado"
                 ? "red"
                 : movement.type === "Venda"
                   ? "blue"
@@ -3873,6 +4135,7 @@ export function MovementItemsPage() {
             <option>Transferido</option>
             <option>Usado</option>
             <option>Perdido</option>
+            <option>Cancelado</option>
           </select>
           <span className="result-count">{filteredItems.length} itens encontrados</span>
         </div>
@@ -3902,7 +4165,7 @@ export function MovementItemsPage() {
                     <td>
                       <Badge
                         tone={
-                          item.status === "Usado" || item.status === "Perdido"
+                          item.status === "Usado" || item.status === "Perdido" || item.status === "Cancelado"
                             ? "red"
                             : item.status === "Disponível"
                               ? "green"
@@ -4001,7 +4264,7 @@ export function MovementDetailPage() {
             <h1>Lançamento #LAN-2025-{movement.id}</h1>
             <Badge
               tone={
-                movement.type === "Perda"
+                movement.type === "Perda" || movement.type === "Cancelado"
                   ? "red"
                   : movement.type === "Devolução"
                     ? "purple"
@@ -4052,6 +4315,13 @@ export function MovementDetailPage() {
                 <dt>Brincos</dt>
                 <dd>{movement.items}</dd>
               </div>
+              {/* CR-045 — justificativa obrigatória no rastro das saídas na posse do titular */}
+              {movement.motivo && (
+                <div>
+                  <dt>Justificativa</dt>
+                  <dd>{movement.motivo}</dd>
+                </div>
+              )}
               <div>
                 <dt>Registro de leitura</dt>
                 <dd>
@@ -4122,11 +4392,28 @@ export function AuditoriaMovimentacaoPage() {
       evento: "Lançamento registrado",
       detalhe: `${movement.type} · ${movement.qty.toLocaleString("pt-BR")} brincos · leitura de barras realizada`,
     });
+    // CR-045 — saída na posse do titular (Perda/Cancelado): a custódia não abre em ninguém
+    if (movement.motivo) {
+      auditoria.push({
+        quando: movement.date,
+        usuario: movement.from,
+        evento: `Justificativa do ${movement.type.toLowerCase()}`,
+        detalhe: movement.motivo,
+      });
+    }
     auditoria.push({
       quando: movement.date,
       usuario: "sistema",
-      evento: "Custódia encerrada na origem e aberta no destino",
-      detalhe: `${movement.from} (${tipoAtor(movement.from)}) → ${movement.to} (${tipoAtor(movement.to)})`,
+      evento:
+        movement.to === "—"
+          ? movement.type === "Cancelado"
+            ? "Cancelado — custódia fechada definitivamente (sem recebimento e sem volta)"
+            : "Saída na posse do titular — sem custódia de destino"
+          : "Custódia encerrada na origem e aberta no destino",
+      detalhe:
+        movement.to === "—"
+          ? `${movement.from} (${tipoAtor(movement.from)}) → —`
+          : `${movement.from} (${tipoAtor(movement.from)}) → ${movement.to} (${tipoAtor(movement.to)})`,
     });
     if (movement.used) {
       auditoria.push({
@@ -4214,9 +4501,11 @@ export function TagDetailPage() {
         ? "Produtor rural"
         : "Estocador";
   const status = piece
-    ? piece.note.includes("aplicados")
-      ? "Usado"
-      : "Disponível"
+    ? piece.perdida
+      ? "Perdido" // CR-045 (D-1) — linha aberta marcada no titular
+      : piece.note.includes("aplicados")
+        ? "Usado"
+        : "Disponível"
     : range?.status ?? "Disponível";
   const entradaCustodia = piece?.note ?? range?.source ?? "Recebimento em 16/06/2025";
   const faixaOrigemInicio = piece?.s1 ?? range?.start ?? number;
@@ -4235,7 +4524,10 @@ export function TagDetailPage() {
         <div className="tag-detail-hero-copy">
           <div>
             <h1>Brinco {formatarCodigoRecebimento(number)}</h1>
-            <Badge tone={status === "Usado" ? "red" : "green"}>{status}</Badge>
+            {/* CR-045: Perdido em amarelo — estado provisório (achado devolve à disposição) */}
+            <Badge tone={status === "Usado" ? "red" : status === "Perdido" ? "yellow" : "green"}>
+              {status}
+            </Badge>
           </div>
           <p>Sob custódia de {holder} — {entradaCustodia}</p>
         </div>
@@ -4756,12 +5048,18 @@ function StockPage({
   role,
   producerAdded,
   onModal,
+  notify,
+  regras,
   holderStocks,
   setHolderStocks,
 }: {
   role: Role;
   producerAdded: string[];
   onModal: (m: Modal) => void;
+  // CR-045 — o achado confirma no próprio estoque (toast de trilha) e a declaração do
+  // CANCELADO é regulada pela célula da matriz do perfil (RN-033: BLOQUEIO = ausente).
+  notify: (m: string) => void;
+  regras: Record<string, PerfilRegras>;
   holderStocks: TitularEstoqueRow[];
   setHolderStocks: React.Dispatch<React.SetStateAction<TitularEstoqueRow[]>>;
 }) {
@@ -4788,6 +5086,10 @@ function StockPage({
     .filter((h) => h.canal === "PORTAL")
     .reduce((n, h) => n + h.brincos, 0);
   const subFaixasTotal = holderStocks.reduce((n, h) => n + h.ranges, 0);
+  // CR-045 (D-3) — a declaração do CANCELADO é derivada da matriz (RN-033): o acesso ao
+  // formulário existe quando a célula Cancelado · Enviar do perfil não está bloqueada
+  // (seed: só a SEAPI — que MAY delegar pela matriz, efeito prospectivo).
+  const podeCancelar = podeDeclararCancelado(perfilPorRole[role], regras);
   // Estoque do titular — derivado dos pedaços por titular do estado único (faixaPieces, Opção 3)
   const titularAtual =
     holderStocks.find((h) => h.select === holder)?.titular ?? holder;
@@ -4798,6 +5100,7 @@ function StockPage({
     source: string;
     status: string;
     fabricante: string;
+    perdida?: boolean;
   }[] = [];
   for (const pieces of Object.values(faixaPieces)) {
     for (const p of pieces) {
@@ -4807,8 +5110,11 @@ function StockPage({
         end: p.s2,
         qty: p.qty,
         source: p.note,
-        status: p.note.includes("aplicados") ? "Usado" : "Disponível",
+        // CR-045 (D-1): a marca Perdido sobrepõe a Disponibilidade — a linha fica aberta
+        // no titular até o achado (volta a Disponível) ou o cancelamento (fecha).
+        status: p.perdida ? "Perdido" : p.note.includes("aplicados") ? "Usado" : "Disponível",
         fabricante: "Identifica Brasil S.A.",
+        perdida: p.perdida,
       });
     }
   }
@@ -4874,14 +5180,27 @@ function StockPage({
                 : `${titularesFiltrados.length} de ${holderStocks.length} titulares`}
             </span>
           ) : (
-            <div className="segmented">
-              <button className={mode === "range" ? "selected" : ""} onClick={() => setMode("range")}>
-                Por faixa
-              </button>
-              <button className={mode === "item" ? "selected" : ""} onClick={() => setMode("item")}>
-                Por brinco
-              </button>
-            </div>
+            <>
+              {/* CR-045 (D-3) — entrada do CANCELADO derivada da matriz (RN-033): só existe
+                  quando a célula Cancelado · Enviar do perfil não está bloqueada */}
+              {podeCancelar && (
+                <button
+                  className="btn danger"
+                  onClick={() => onModal({ type: "cancelar" })}
+                  title="A perda definitiva — os brincos saem de circulação para sempre, com justificativa"
+                >
+                  <Icon name="trash" size={14} /> Declarar cancelado
+                </button>
+              )}
+              <div className="segmented">
+                <button className={mode === "range" ? "selected" : ""} onClick={() => setMode("range")}>
+                  Por faixa
+                </button>
+                <button className={mode === "item" ? "selected" : ""} onClick={() => setMode("item")}>
+                  Por brinco
+                </button>
+              </div>
+            </>
           )}
         </div>
       </section>
@@ -4928,6 +5247,7 @@ function StockPage({
                 <select className="filter-field" value={situacaoEstoque} onChange={(e) => setSituacaoEstoque(e.target.value)}>
                   <option>Todas as situações</option>
                   <option>Disponível</option>
+                  <option>Perdido</option>
                   <option>Usado</option>
                 </select>
               </div>
@@ -5120,28 +5440,58 @@ function StockPage({
                   <strong>{s.qty}</strong>
                   <span>brincos</span>
                 </div>
+                {/* CR-045 (D-1): Perdido em amarelo (estado provisório — o achado devolve) ×
+                    Usado em vermelho (definitivo) */}
                 <Badge
                   tone={
-                    s.status === "Disponível" ? "green" : s.status === "Usado" ? "red" : "yellow"
+                    s.status === "Disponível"
+                      ? "green"
+                      : s.status === "Perdido"
+                        ? "yellow"
+                        : "red"
                   }
                 >
                   {s.status}
                 </Badge>
                 {role !== "produtor" && !isLegado && (
                   <div className="row-actions">
-                    <button
-                      title="Demonstração — na implementação, a disponibilidade vem da matriz de regras do perfil"
-                      onClick={() => onModal({ type: "transferir" })}
-                    >
-                      <Icon name="transfer" /> Transferir
-                    </button>
-                    <button
-                      className="danger-link"
-                      title="Demonstração — na implementação, a disponibilidade vem da matriz de regras do perfil"
-                      onClick={() => onModal({ type: "perda" })}
-                    >
-                      <Icon name="trash" /> Perda
-                    </button>
+                    {s.perdida ? (
+                      /* CR-045 (D-2) — ACHADO: o declarante confirma que o brinco foi
+                          encontrado e ele volta a Disponível na própria custódia, sem
+                          passagem pela matriz; a trilha fica na piece e no toast. */
+                      <button
+                        className="text-btn"
+                        title="O brinco foi encontrado — confirme o achado e ele volta a Disponível na sua custódia"
+                        onClick={() => {
+                          const achados = marcarAchadoCustodia(titularAtual, s.start, s.end);
+                          notify(
+                            achados > 0
+                              ? `Brinco perdido encontrado — ${achados.toLocaleString("pt-BR")} ${achados === 1 ? "brinco volta" : "brincos voltam"} à custódia de ${titularAtual} como Disponível.`
+                              : "Nenhum trecho perdido corresponde a este intervalo.",
+                          );
+                        }}
+                      >
+                        <Icon name="search" /> Brinco encontrado
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          title="Demonstração — na implementação, a disponibilidade vem da matriz de regras do perfil"
+                          onClick={() => onModal({ type: "transferir" })}
+                        >
+                          <Icon name="transfer" /> Transferir
+                        </button>
+                        {/* CR-045 (D-1): a perda marca a custódia — a piece clicada fica
+                            aberta no titular com a marca Perdido (não fecha a custódia) */}
+                        <button
+                          className="danger-link"
+                          title="Registra a perda — os brincos ficam marcados como Perdidos na sua custódia até o achado ou cancelamento"
+                          onClick={() => onModal({ type: "perda", alvo: { s1: s.start, s2: s.end } })}
+                        >
+                          <Icon name="trash" /> Perda
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
               </article>
@@ -5191,7 +5541,18 @@ function StockPage({
                     </td>
                     <td>{b.fabricante}</td>
                     <td>
-                      <Badge tone={b.status === "Usado" ? "red" : "green"}>{b.status}</Badge>
+                      {/* CR-045: Perdido em amarelo — estado provisório (achado devolve) */}
+                      <Badge
+                        tone={
+                          b.status === "Usado"
+                            ? "red"
+                            : b.status === "Perdido"
+                              ? "yellow"
+                              : "green"
+                        }
+                      >
+                        {b.status}
+                      </Badge>
                     </td>
                     <td>{b.entrada}</td>
                     <td>
@@ -5234,8 +5595,20 @@ const MAX_BRINCOS_POR_CAIXA = 1000;
 const DIGITOS_POR_PREFIXO: Record<string, number> = { "076": 15, "105": 14 };
 
 // Página dedicada do estoque de um titular (SEAPI) — substitui a visão de detalhe embutida
-function EstoqueTitularPage({ role, nome }: { role: Role; nome: string }) {
+function EstoqueTitularPage({
+  role,
+  nome,
+  regras,
+}: {
+  role: Role;
+  nome: string;
+  // CR-045 — a declaração do CANCELADO na custódia própria é regulada pela matriz (RN-033)
+  regras: Record<string, PerfilRegras>;
+}) {
   const navigate = useNavigate();
+  // Ações do titular na custódia própria (CR-045): achado (toast) e CANCELADO (modal) —
+  // o contexto da casca fornece notify/openModal sem prop-drilling pelo ModulePage.
+  const casca = useOutletContext<PrototypeContext>();
   const [mode, setMode] = useState<"range" | "item">("range");
   const [buscaEstoque, setBuscaEstoque] = useState("");
   const [situacaoEstoque, setSituacaoEstoque] = useState("Todas as situações");
@@ -5243,6 +5616,15 @@ function EstoqueTitularPage({ role, nome }: { role: Role; nome: string }) {
   const holder = nome || "Agropecuária Pampa Sul Ltda.";
   const isLegado = holder.startsWith("Prefeitura Municipal de Bagé");
   const titularAtual = holder.replace(/ — (PF|Produtor|Portal Antigo)$/, "");
+  // CR-045 — operações do titular SÓ na custódia própria: o cancelamento é da posse do
+  // declarante ("da sua custódia") e o achado é confirmado pelo declarante. A SEAPI
+  // custodia os pieces como "Depósito central SEAPI" (alias canônico do estoque central).
+  const ehMinhaCustodia =
+    role !== "fabrica" &&
+    (mesmoTitular(titularAtual, atorPorRole[role]) ||
+      (role === "seapi" && titularAtual === "Depósito central SEAPI"));
+  const podeCancelar =
+    ehMinhaCustodia && podeDeclararCancelado(perfilPorRole[role], regras) && !isLegado;
   const blocosDoTitular: {
     start: string;
     end: string;
@@ -5250,6 +5632,7 @@ function EstoqueTitularPage({ role, nome }: { role: Role; nome: string }) {
     source: string;
     status: string;
     fabricante: string;
+    perdida?: boolean;
   }[] = [];
   for (const pieces of Object.values(faixaPieces)) {
     for (const p of pieces) {
@@ -5259,8 +5642,10 @@ function EstoqueTitularPage({ role, nome }: { role: Role; nome: string }) {
         end: p.s2,
         qty: p.qty,
         source: p.note,
-        status: p.note.includes("aplicados") ? "Usado" : "Disponível",
+        // CR-045 (D-1): a marca Perdido sobrepõe a Disponibilidade — linha aberta no titular
+        status: p.perdida ? "Perdido" : p.note.includes("aplicados") ? "Usado" : "Disponível",
         fabricante: "Identifica Brasil S.A.",
+        perdida: p.perdida,
       });
     }
   }
@@ -5299,6 +5684,17 @@ function EstoqueTitularPage({ role, nome }: { role: Role; nome: string }) {
           <Link className="btn secondary voltar-pill" to={`/${role}/estoque`}>
             ← Voltar à rede
           </Link>
+          {/* CR-045 (D-3) — CANCELADO na custódia PRÓPRIA (o cancelamento é da posse do
+              declarante): entrada derivada da matriz (RN-033), seed só para a SEAPI */}
+          {podeCancelar && (
+            <button
+              className="btn danger"
+              onClick={() => casca.openModal({ type: "cancelar" })}
+              title="A perda definitiva — os brincos da sua custódia saem de circulação para sempre, com justificativa"
+            >
+              <Icon name="trash" size={14} /> Declarar cancelado
+            </button>
+          )}
           <div className="segmented">
             <button className={mode === "range" ? "selected" : ""} onClick={() => setMode("range")}>
               Por faixa
@@ -5364,6 +5760,7 @@ function EstoqueTitularPage({ role, nome }: { role: Role; nome: string }) {
               <select className="filter-field" value={situacaoEstoque} onChange={(e) => setSituacaoEstoque(e.target.value)}>
                 <option>Todas as situações</option>
                 <option>Disponível</option>
+                <option>Perdido</option>
                 <option>Usado</option>
               </select>
             </div>
@@ -5413,7 +5810,37 @@ function EstoqueTitularPage({ role, nome }: { role: Role; nome: string }) {
                   <strong>{s.qty}</strong>
                   <span>brincos</span>
                 </div>
-                <Badge tone={s.status === "Disponível" ? "green" : "red"}>{s.status}</Badge>
+                {/* CR-045 (D-1): Perdido em amarelo — estado provisório (achado devolve) */}
+                <Badge
+                  tone={
+                    s.status === "Disponível"
+                      ? "green"
+                      : s.status === "Perdido"
+                        ? "yellow"
+                        : "red"
+                  }
+                >
+                  {s.status}
+                </Badge>
+                {/* CR-045 — achado SÓ na custódia própria do declarante (D-2 — sem matriz) */}
+                {ehMinhaCustodia && s.perdida && !isLegado && (
+                  <div className="row-actions">
+                    <button
+                      className="text-btn"
+                      title="O brinco foi encontrado — confirme o achado e ele volta a Disponível na sua custódia"
+                      onClick={() => {
+                        const achados = marcarAchadoCustodia(titularAtual, s.start, s.end);
+                        casca.notify(
+                          achados > 0
+                            ? `Brinco perdido encontrado — ${achados.toLocaleString("pt-BR")} ${achados === 1 ? "brinco volta" : "brincos voltam"} à custódia de ${titularAtual} como Disponível.`
+                            : "Nenhum trecho perdido corresponde a este intervalo.",
+                        );
+                      }}
+                    >
+                      <Icon name="search" /> Brinco encontrado
+                    </button>
+                  </div>
+                )}
               </article>
             ))}
           </div>
@@ -5436,7 +5863,18 @@ function EstoqueTitularPage({ role, nome }: { role: Role; nome: string }) {
                     <td>{b.faixa}</td>
                     <td>{b.fabricante}</td>
                     <td>
-                      <Badge tone={b.status === "Usado" ? "red" : "green"}>{b.status}</Badge>
+                      {/* CR-045: Perdido em amarelo — estado provisório (achado devolve) */}
+                      <Badge
+                        tone={
+                          b.status === "Usado"
+                            ? "red"
+                            : b.status === "Perdido"
+                              ? "yellow"
+                              : "green"
+                        }
+                      >
+                        {b.status}
+                      </Badge>
                     </td>
                     <td>{b.entrada}</td>
                   </tr>
@@ -5717,7 +6155,7 @@ const enviarDescricaoCurta: Record<string, string> = {
     "Venda de brincos ao comprador — escolha o comprador, leia os brincos e confirme antes de concluir.",
   "Transferência": "Muda a custódia entre dois estocadores, sem venda — a exigência de leitura na declaração segue a regra do seu perfil na matriz.",
   "Devolução": "O brinco volta ao estoque de origem enquanto não foi aplicado a um animal.",
-  Perda: "Brinco perdido, extraviado ou inutilizado — sai de circulação com justificativa.",
+  Perda: "Brinco perdido ou extraviado — fica marcado como Perdido na sua custódia até o achado (volta a Disponível) ou o cancelamento (perda definitiva).",
 };
 
 // Passo 2 condicional por tipo (espírito do visibleSteps do stepper do MFE): o rótulo
@@ -5746,7 +6184,7 @@ const passo2Cabecalho: Record<string, [string, string]> = {
   ],
   "Perda": [
     "Descreva a justificativa da perda",
-    'Sem destinatário — o destino é "—": a perda fecha a custódia na posse de quem declarou.',
+    'Sem destinatário — o destino é "—": os brincos ficam na sua custódia, marcados como Perdidos, até o achado (volta a Disponível) ou o cancelamento.',
   ],
 };
 
@@ -5755,6 +6193,7 @@ function EnviarBrincosPage({
   regras,
   moves,
   notify,
+  setMoves,
   setSegmentosProduzidos,
   setProducerAdded,
 }: {
@@ -5762,6 +6201,8 @@ function EnviarBrincosPage({
   regras: Record<string, PerfilRegras>;
   moves: typeof initialMoves;
   notify: (m: string) => void;
+  // CR-045 — a Perda (semântica nova) registra o lançamento na fatia `moves`
+  setMoves: React.Dispatch<React.SetStateAction<typeof initialMoves>>;
   // CR-041/D-7a: a devolução de brincos recebidos da fábrica REINTEGRA o segmento nos
   // prontos da fábrica (fatia de mundo — os brincos existem de novo no disponível dela)
   setSegmentosProduzidos: React.Dispatch<React.SetStateAction<SegmentoProduzido[]>>;
@@ -5828,7 +6269,9 @@ function EnviarBrincosPage({
 
   // Custódia do remetente — números individuais disponíveis na posse do logado, derivados
   // de faixaPieces como o EstoqueTitularPage faz (peças do titular → flatMap; peças com
-  // note "aplicados" = Usado ficam FORA do envio). O casamento de titular é pela PRIMEIRA
+  // note "aplicados" = Usado ficam FORA do envio). CR-045 (RN-033): peças PERDIDAS também
+  // ficam fora — não-disponíveis até o achado ou cancelamento (a declaração do envio só
+  // alcança o que está sob posse efetiva). O casamento de titular é pela PRIMEIRA
   // PALAVRA do nome (padrão vigente de contagemEstoqueAtor): o seed de faixaPieces usa a
   // forma curta "Antônio C. Silveira" e o catálogo "Antônio Carlos Silveira" — primeira
   // palavra igual = mesmo titular (nível demo).
@@ -5846,6 +6289,7 @@ function EnviarBrincosPage({
       for (const p of pieces) {
         if (!ehMinhaCustodia(p.titular)) continue;
         if (p.note.includes("aplicados")) continue;
+        if (p.perdida) continue; // CR-045 — Perdido não entra em envio algum (RN-033)
         for (let i = 0; i < p.qty; i++) {
           // Number() derruba o zero à esquerda dos 076 — padStart recupera com o COMPRIMENTO
           // original do seed (15 p/ Internacional, 14 p/ SISBOV), sem inventar dígito.
@@ -6238,7 +6682,33 @@ function EnviarBrincosPage({
         );
       }
     } else {
-      notify(`Perda registrada com justificativa na trilha de auditoria — ${qtd} brincos saem de circulação.`);
+      // CR-045 (D-1/D-2) — PERDA recuperável: a custódia NÃO fecha. O trecho declarado
+      // (faixa lida + unidades avulsas) fica MARCADO Perdido na custódia do declarante
+      // (não-disponível até o achado ou cancelamento) e o lançamento entra no histórico.
+      // O titular da custódia resolve pelo alias canônico (SEAPI = "Depósito central SEAPI").
+      const custodiaDeclarante = titularCustodiaDoRole(role);
+      let qtdPerdida = 0;
+      const trechos: string[] = [];
+      if (temFaixa) {
+        marcarPerdidaCustodia(custodiaDeclarante, inicio, fim);
+        qtdPerdida += faixaQtd;
+        trechos.push(`${inicio} a ${fim}`);
+      }
+      for (const code of unidadesSelecionadas) {
+        marcarPerdidaCustodia(custodiaDeclarante, code, code);
+        qtdPerdida += 1;
+        trechos.push(code);
+      }
+      registrarLancamentoSaida(setMoves, {
+        tipo: "Perda",
+        titular: rotuloLancamentoDoRole(role),
+        qtd: qtdPerdida || qtd,
+        items: trechos.join(" · "),
+        motivo: motivo.trim(),
+      });
+      notify(
+        `Perda registrada — ${qtdPerdida} ${qtdPerdida === 1 ? "brinco fica" : "brincos ficam"} marcados como Perdidos na sua custódia (fora de venda e transferência). Encontrou? Confirme o achado no estoque.`,
+      );
     }
     resetarFluxo();
   }
@@ -6258,6 +6728,7 @@ function EnviarBrincosPage({
       const idx = pieces.findIndex(
         (p) =>
           !p.reservada &&
+          !p.perdida && // CR-045 — perdido não devolve (fora de toda seleção — RN-033)
           p.titular.split(" ")[0] === ator.split(" ")[0] &&
           p.s1 <= ini &&
           fim <= p.s2,
@@ -6319,7 +6790,7 @@ function EnviarBrincosPage({
         ? lancamentoEscolhido
           ? `#${lancamentoEscolhido.id} · ${lancamentoEscolhido.type} de ${lancamentoEscolhido.from}`
           : "—"
-        : "— (fecha a custódia na posse de quem declarou)";
+        : "— (fica na sua custódia, marcado como Perdido)";
 
   return (
     <div className="page-container">
@@ -9241,11 +9712,13 @@ function HistoryPage({
                       tone={
                         m.type === "Perda"
                           ? "red"
-                          : m.type === "Devolução"
-                            ? "purple"
-                            : m.type === "Venda"
-                              ? "blue"
-                              : "neutral"
+                          : m.type === "Cancelado"
+                            ? "red"
+                            : m.type === "Devolução"
+                              ? "purple"
+                              : m.type === "Venda"
+                                ? "blue"
+                                : "neutral"
                       }
                     >
                       {m.type}
@@ -9628,8 +10101,8 @@ function perfilRulesSeed(): Record<string, Record<string, { origem: RegraFluxo; 
   // TRANSFERÊNCIA produtor → produtor (RN-030): o produtor pode enviar brincos para OUTRO PRODUTOR
   // (ESCOPO restrito a produtores — a SEAPI pode ampliar/restringir pela matriz); continua recebendo de qualquer titular
   base["PRODUTOR"]["Transferência"].origem = { tipo: "ESCOPO", alvos: ["PRODUTOR"] };
-  // DEVOLUÇÃO/PERDA/ANIMAL IDENTIFICADO: operações de estocador — o produtor não executa
-  for (const movement of ["Devolução", "Perda", "Animal Identificado"]) {
+  // DEVOLUÇÃO/PERDA/CANCELADO/ANIMAL IDENTIFICADO: operações de estocador — o produtor não executa
+  for (const movement of ["Devolução", "Perda", "Animal Identificado", "Cancelado"]) {
     base["PRODUTOR"][movement] = { origem: { tipo: "BLOQUEIO" }, destino: { tipo: "BLOQUEIO" } };
   }
   // Escopo do legado (CAND-MONO-601): prefeitura e cooperativa remetem só a credenciados
@@ -9640,9 +10113,18 @@ function perfilRulesSeed(): Record<string, Record<string, { origem: RegraFluxo; 
     base[code]["Estorno"] = { origem: { tipo: "BLOQUEIO" }, destino: { tipo: "BLOQUEIO" } };
   }
   base["SEAPI"]["Estorno"].destino = { tipo: "LIVRE" };
+  // CANCELADO (CR-045 — perda definitiva): 8º lançamento da matriz. A declaração é da
+  // PRÓPRIA custódia (sem destinatário — a célula destino é "Não aplicável", padrão
+  // Perda/Animal Identificado), então a célula de quem declara é a ORIGEM. Seed padrão
+  // estorno (CR-013/RN-005): BLOQUEIO para todos no V1 e LIVRE só na SEAPI — que MAY
+  // delegar a outros perfis pela matriz (efeito prospectivo, RN-029).
+  for (const code of [...perfilOptions, "SEAPI", "FABRICA", "PRODUTOR"]) {
+    base[code]["Cancelado"] = { origem: { tipo: "BLOQUEIO" }, destino: { tipo: "BLOQUEIO" } };
+  }
+  base["SEAPI"]["Cancelado"].origem = { tipo: "LIVRE" };
   // FABRICA (RN-003): produz e declara o envio (a origem do abastecimento) — não movimenta brincos
   base["FABRICA"]["Abastecimento"] = { origem: { tipo: "LIVRE" }, destino: { tipo: "BLOQUEIO" } };
-  for (const movement of ["Venda", "Transferência", "Devolução", "Perda", "Animal Identificado", "Estorno"]) {
+  for (const movement of ["Venda", "Transferência", "Devolução", "Perda", "Animal Identificado", "Estorno", "Cancelado"]) {
     base["FABRICA"][movement] = { origem: { tipo: "BLOQUEIO" }, destino: { tipo: "BLOQUEIO" } };
   }
   // Leitor exigido pela matriz (flag por célula — mesmo modelo do APROVACAO): o recebimento da
@@ -9661,8 +10143,12 @@ function perfilRulesSeed(): Record<string, Record<string, { origem: RegraFluxo; 
 // lançamento não tem destinatário. Todo o resto é política de negócio: configurável pela SEAPI,
 // com o seed restritivo como ponto de partida editável (governança da matriz).
 function celulaNaoAplicavel(perfil: string, movement: string, side: "origem" | "destino"): string | null {
-  // PERDA / ANIMAL IDENTIFICADO não têm destinatário — é uma saída na posse do titular; não existe "receber"
-  if ((movement === "Perda" || movement === "Animal Identificado") && side === "destino")
+  // PERDA / ANIMAL IDENTIFICADO / CANCELADO (CR-045) não têm destinatário — é uma saída na
+  // posse do titular; não existe "receber"
+  if (
+    (movement === "Perda" || movement === "Animal Identificado" || movement === "Cancelado") &&
+    side === "destino"
+  )
     return "Não tem destinatário — o lançamento é uma saída na posse do titular. Não existe \"receber\".";
   return null;
 }
@@ -9748,11 +10234,13 @@ const movimentoDesc: Record<string, string> = {
   Devolução:
     "O brinco volta para o estoque de onde saiu: desfaz uma venda ou transferência enquanto o brinco ainda não foi aplicado a um animal, e volta a ficar disponível no estoque de origem.",
   Perda:
-    "O brinco se perdeu, foi extraviado ou inutilizado. Ele sai de circulação definitivamente, na posse de quem declarou — não existe \"receber\" uma perda. Fica registrado com justificativa na trilha do brinco.",
+    "O brinco se perdeu ou foi extraviado. A custódia NÃO fecha: a linha fica aberta na posse de quem declarou, marcada como Perdido — fora de venda, transferência e envio até ser encontrado ou cancelado. Quando o brinco é encontrado, o próprio titular confirma o achado e ele volta a Disponível, com o rastro na trilha.",
   "Animal Identificado":
     "O próprio titular consome o brinco — uso interno, amostra ou descarte administrativo. Sai do estoque sem destino a ninguém: não tem destinatário, apenas documentação obrigatória.",
   Estorno:
     "Correção de erro: desfaz um lançamento já executado (ex.: transferência registrada por engano) e devolve os brincos à custódia anterior. O rastro completo fica na trilha de auditoria.",
+  Cancelado:
+    "A perda definitiva: o brinco sai de circulação PARA SEMPRE — sem recebimento e sem volta, com justificativa obrigatória. Alcance de qualquer custódia Disponível e também de brincos em estado Perdido que não foram encontrados (perdi, procurei, não achei — cancele). Quem pode declarar segue a regra do seu perfil na matriz: na configuração inicial, só a SEAPI.",
 };
 
 function InfoTip({ texto }: { texto: string }) {
@@ -11507,12 +11995,17 @@ function ProfilesPanel({
         });
       }
     }
-    // Pares da interseção que nascem/morrem com a mudança (RN-033) — Perda e Animal
-    // Identificado não passam (sem contraparte por construção — mesmo recorte do motor).
-    // Mesma mecânica de sempre (paresVivosDoMovimento sobre vigente × draft, diff por
-    // chave) — agora como DADOS estruturados para a tabela de pares, sem prosa.
+    // Pares da interseção que nascem/morrem com a mudança (RN-033) — Perda, Animal
+    // Identificado e Cancelado (CR-045) não passam (sem contraparte por construção —
+    // mesmo recorte do motor). Mesma mecânica de sempre (paresVivosDoMovimento sobre
+    // vigente × draft, diff por chave) — agora como DADOS estruturados para a tabela de
+    // pares, sem prosa.
     let fluxos: ImpactoFluxos | null = null;
-    if (editor.movement !== "Perda" && editor.movement !== "Animal Identificado") {
+    if (
+      editor.movement !== "Perda" &&
+      editor.movement !== "Animal Identificado" &&
+      editor.movement !== "Cancelado"
+    ) {
       const paresAntes = paresVivosDoMovimento(rules, editor.movement);
       const paresDepois = paresVivosDoMovimento(regrasDraft, editor.movement);
       const pares: ParImpacto[] = [];
@@ -11884,16 +12377,9 @@ function ProfilesPanel({
               {selectedProfile.holders === 1 ? "estocador vinculado" : "estocadores vinculados"}
             </p>
           </div>
-          <button
-            className="btn primary"
-            onClick={() =>
-              notify(
-                "Regras do perfil salvas — efeito prospectivo: lançamentos já registrados não são revalidados.",
-              )
-            }
-          >
-            <Icon name="check" size={16} /> Salvar regras
-          </button>
+          {/* CR-045: o botão "Salvar regras" saiu — era redundante (só exibia um aviso; nada
+              era gravado aqui). As regras são gravadas AO SALVAR NO MODAL da célula (que
+              valida, registra o rastro RN-029 e notifica o efeito prospectivo). */}
         </div>
         <div className="table-wrap">
           <table className="history-table">
@@ -20966,6 +21452,11 @@ function FactoryPage({
   // TRANSIÇÃO Fase 2 (D1 — seleção manual de faixa/segmento no envio): até lá o envio
   // valida e consome contra o total derivado (FIFO — ver declararEnvio).
   const prontosParaEnvio = prontoTotalSegmentos(segmentosProduzidos);
+  // CR-044: prontos DISPONÍVEIS POR TIPO — a condição do envio direto do pedido pendente
+  // casa o TIPO do brinco do pedido com os segmentos prontos do tipo correspondente
+  // (SISBOV×SISBOV, Internacional×Internacional — sem misturar tipos na comparação).
+  const prontosDoTipo = (tipo: string) =>
+    segmentosProduzidos.filter((s) => s.tipo === tipo).reduce((t, s) => t + s.qty, 0);
   // Origem = TIPO DE ATOR do solicitante (catálogo único — dominio.ts TIPOS_ATOR): pedido
   // registrado pela SEAPI → o solicitante é a SEAPI; pedido da loja → o titular (store) é
   // o solicitante e o rótulo vem do perfilLabel do tipo cujo ator canônico é o store.
@@ -21131,7 +21622,12 @@ function FactoryPage({
     setFaixaSolicitada(null);
     // Pré-seleção FIFO (atalho D5 reversível) já no tamanho do pedido — ponto de partida;
     // a escolha final é do operador (D1), segmento a segmento na lista do modal.
-    const sugeridos = sugerirSelecaoFIFO(segmentosProduzidos, order.qty);
+    // CR-044: o recorte da sugestão considera APENAS os prontos do TIPO do pedido
+    // (sem misturar tipos no default — SISBOV×SISBOV, Internacional×Internacional).
+    const sugeridos = sugerirSelecaoFIFO(
+      segmentosProduzidos.filter((s) => s.tipo === order.tipo),
+      order.qty,
+    );
     // Faixa default = onde o FIFO começa (a mais antiga com prontos para o pedido) — o
     // comportamento de antes vira o default do seletor; o operador pode escolher outra.
     const primeiro = sugeridos.length > 0
@@ -21449,6 +21945,10 @@ function FactoryPage({
             <tbody>
               {orders.map((o) => {
                 const origemPedido = origemTipoAtor(o);
+                // CR-044: prontos Disponíveis na custódia da fábrica PARA O TIPO do pedido —
+                // condição de exibição/habilitação do envio direto no pendente (≥ qty).
+                const prontosPedido = prontosDoTipo(o.tipo);
+                const cobreEnvioDireto = prontosPedido >= o.qty;
                 return (
                 <tr key={o.id}>
                   <td className="route-cell">
@@ -21483,6 +21983,26 @@ function FactoryPage({
                     <div className="action-cell">
                       {o.situacao === "PENDENTE" && (
                         <>
+                          {/* CR-044: o envio direto no PENDENTE é CONDICIONAL — só habilita
+                              quando os prontos Disponíveis da custódia da fábrica PARA O TIPO
+                              do pedido cobrem a quantidade; senão desabilitado com o saldo
+                              honesto no title. A nota textual saiu da célula (decisão do
+                              operador 10/12 — só poluía a tabela): a informação de saldo vive
+                              no title da ação e dentro do modal (que é o MESMO do pós-aceite —
+                              seleção de faixa/segmento + ciclo D-4 idênticos; transição
+                              PENDENTE → ENVIADO direto, sem EM_PRODUCAO). */}
+                          <button
+                            className="btn small primary"
+                            disabled={!cobreEnvioDireto}
+                            title={
+                              cobreEnvioDireto
+                                ? `Prontos disponíveis: ${prontosPedido.toLocaleString("pt-BR")}`
+                                : `Prontos disponíveis: ${prontosPedido.toLocaleString("pt-BR")} · faltam ${(o.qty - prontosPedido).toLocaleString("pt-BR")} para este pedido — inicie a produção`
+                            }
+                            onClick={() => abrirDeclararEnvio(o)}
+                          >
+                            Declarar envio
+                          </button>
                           <button className="text-btn" onClick={() => iniciarProducao(o)}>
                             Iniciar produção
                           </button>
@@ -21495,21 +22015,6 @@ function FactoryPage({
                           >
                             Recusar
                           </button>
-                          {/* Nota honesta do pronto (decisão do aceite vigente): o envio direto
-                              dos prontos acontece APÓS o aceite — sem produção nova */}
-                          {prontosParaEnvio >= o.qty ? (
-                            <span className="aging-note" style={{ whiteSpace: "normal" }}>
-                              Brincos prontos: {prontosParaEnvio.toLocaleString("pt-BR")}{" "}
-                              disponíveis — após o aceite, declare o envio direto dos prontos,
-                              sem produzir.
-                            </span>
-                          ) : prontosParaEnvio > 0 ? (
-                            <span className="aging-note" style={{ whiteSpace: "normal" }}>
-                              Prontos disponíveis: {prontosParaEnvio.toLocaleString("pt-BR")} ·
-                              faltam {(o.qty - prontosParaEnvio).toLocaleString("pt-BR")} para
-                              este pedido — produza o restante.
-                            </span>
-                          ) : null}
                         </>
                       )}
                       {o.situacao === "EM_PRODUCAO" && (
@@ -22783,16 +23288,18 @@ function LossModal({
   return (
     <ModalShell
       title="Registrar perda"
-      subtitle="Esta saída não possui destinatário e exige justificativa."
+      subtitle="Sem destinatário — o brinco fica na sua custódia, marcado como Perdido."
       onClose={close}
     >
       <div className="modal-body">
-        <div className="danger-banner">
+        <div className="warning-box">
           <Icon name="alert" />
           <div>
-            <strong>Atenção: baixa de estoque</strong>
+            <strong>A custódia não fecha</strong>
             <span>
-              Os brincos informados deixarão de estar disponíveis para uso ou transferência.
+              Os brincos informados ficam MARCADOS como Perdidos na sua custódia — fora de
+              venda, transferência e envio até serem encontrados ou cancelados. Encontrou?
+              Confirme o achado no estoque e ele volta a Disponível.
             </span>
           </div>
         </div>
@@ -22804,7 +23311,7 @@ function LossModal({
                 <Badge tone="purple">Leitor exigido pela matriz</Badge> A célula Enviar do seu
                 perfil (Perda · Enviar) exige a leitura do brinco eletrônico — a leitura do leitor
                 (HID) deve cobrir os brincos antes da confirmação; use{" "}
-                <strong>Simular leitura</strong> para demonstrar (RN-012).
+                <strong>Simular leitura</strong> para demonstrar.
               </span>
             </div>
             <div className="envio-status" style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -22833,9 +23340,236 @@ function LossModal({
         <button
           className="btn danger"
           disabled={!reason.trim() || (exigeLeitor === true && !lido)}
-          onClick={() => finish("Perda registrada com justificativa na trilha de auditoria.")}
+          onClick={() =>
+            finish(
+              "Perda registrada — os brincos ficam marcados como Perdidos na sua custódia, com a justificativa na trilha. Encontrou? O achado devolve o brinco à disposição.",
+            )
+          }
         >
           Confirmar registro de perda
+        </button>
+      </div>
+    </ModalShell>
+  );
+}
+
+// CR-045 (D-3) — formulário do CANCELADO (perda definitiva): seleção das pieces
+// Disponíveis OU Perdidas da custódia do declarante, agrupadas por tipo do brinco,
+// com justificativa obrigatória e validação pela célula Cancelado · Enviar da matriz
+// (mesmo mecanismo de entrada da Perda — o bloqueio é honesto: mensagem cita a matriz).
+// A confirmação FECHA a custódia de cada piece selecionada (fecha-sem-abrir — sem
+// recebimento, sem volta) e devolve ao chamador os dados do lançamento para o histórico.
+function CanceladoModal({
+  close,
+  finish,
+  regras,
+  perfil,
+  ator,
+}: {
+  close: () => void;
+  finish: (resultado: { qtd: number; items: string; motivo: string; mensagem: string }) => void;
+  regras: Record<string, PerfilRegras>;
+  perfil: string;
+  ator: string;
+}) {
+  const [motivo, setMotivo] = useState("");
+  const [selecionadas, setSelecionadas] = useState<string[]>([]);
+  const [erro, setErro] = useState("");
+  const celularAberta = podeDeclararCancelado(perfil, regras);
+  // Pieces da custódia do declarante elegíveis ao cancelamento: Disponíveis OU Perdidas
+  // (não aplicados, não reservadas em trânsito — RN-033), agrupadas por tipo do brinco.
+  const elegiveis = Object.entries(faixaPieces)
+    .flatMap(([faixaStart, pieces]) =>
+      pieces
+        .filter(
+          (p) =>
+            !p.reservada &&
+            !p.note.includes("aplicados") &&
+            mesmoTitular(p.titular, ator),
+        )
+        .map((p) => ({ ...p, faixaStart })),
+    )
+    .sort((a, b) => (a.s1 < b.s1 ? -1 : a.s1 > b.s1 ? 1 : 0));
+  const porTipo = [
+    { tipo: "INTERNACIONAL (076)", prefixo: "076", pecas: elegiveis.filter((p) => p.s1.startsWith("076")) },
+    { tipo: "Nacional · SISBOV (105)", prefixo: "105", pecas: elegiveis.filter((p) => p.s1.startsWith("105")) },
+  ].filter((g) => g.pecas.length > 0);
+  const qtdSelecionada = elegiveis
+    .filter((p) => selecionadas.includes(p.s1))
+    .reduce((t, p) => t + p.qty, 0);
+  const perdidasSelecionadas = elegiveis.filter(
+    (p) => selecionadas.includes(p.s1) && p.perdida,
+  ).length;
+  function alternar(s1: string) {
+    setSelecionadas((cur) =>
+      cur.includes(s1) ? cur.filter((c) => c !== s1) : [...cur, s1],
+    );
+    setErro("");
+  }
+  function confirmar() {
+    if (!celularAberta) {
+      setErro(
+        "A célula Cancelado · Enviar do seu perfil está bloqueada na matriz de regras — o cancelamento não está disponível para este perfil. A SEAPI pode abri-la em Perfis e regras de fluxo (efeito prospectivo).",
+      );
+      return;
+    }
+    if (selecionadas.length === 0) {
+      setErro("Selecione ao menos uma faixa/intervalo da sua custódia para cancelar.");
+      return;
+    }
+    if (!motivo.trim()) {
+      setErro("A justificativa é obrigatória — o cancelamento é definitivo e fica na trilha.");
+      return;
+    }
+    const alvos = elegiveis.filter((p) => selecionadas.includes(p.s1));
+    let qtd = 0;
+    const trechos: string[] = [];
+    for (const p of alvos) {
+      const cancelados = cancelarCustodiaDefinitiva(ator, p.s1, p.s2);
+      qtd += cancelados;
+      trechos.push(`${p.s1} a ${p.s2}`);
+    }
+    finish({
+      qtd,
+      items: trechos.join(" · "),
+      motivo: motivo.trim(),
+      mensagem:
+        `Cancelado registrado — ${qtd.toLocaleString("pt-BR")} brincos saem DEFINITIVAMENTE de circulação, com a justificativa na trilha.` +
+        (perdidasSelecionadas > 0
+          ? ` ${perdidasSelecionadas === 1 ? "Intervalo perdido incluído" : `${perdidasSelecionadas} intervalos perdidos incluídos`} — o cancelamento fechou o estado Perdido.`
+          : ""),
+    });
+  }
+  return (
+    <ModalShell
+      title="Declarar cancelado"
+      subtitle="A perda definitiva — o brinco sai de circulação para sempre."
+      onClose={close}
+    >
+      <div className="modal-body">
+        <div className="danger-banner">
+          <Icon name="alert" />
+          <div>
+            <strong>Atenção: saída definitiva</strong>
+            <span>
+              O cancelamento fecha a custódia dos brincos selecionados — sem recebimento e sem
+              volta. Use para brincos irrecuperáveis, inclusive os em estado Perdido que não
+              foram encontrados.
+            </span>
+          </div>
+        </div>
+        {!celularAberta && (
+          <div className="warning-box">
+            <Icon name="alert" />
+            <div>
+              <strong>Célula bloqueada na matriz</strong>
+              <span>
+                A célula Cancelado · Enviar do seu perfil está bloqueada — a declaração não
+                executa. A SEAPI pode abrir a regra em Perfis e regras de fluxo (efeito
+                prospectivo).
+              </span>
+            </div>
+          </div>
+        )}
+        <div className="field">
+          <span>Brincos da sua custódia — Disponíveis ou Perdidos</span>
+          {porTipo.length === 0 ? (
+            <p className="aging-note" style={{ padding: "8px 0" }}>
+              Nenhum brinco elegível na sua custódia — só é cancelável o que está Disponível ou
+              Perdido sob a sua posse.
+            </p>
+          ) : (
+            porTipo.map((grupo) => (
+              <div key={grupo.prefixo} style={{ marginBottom: 10 }}>
+                <div
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: "#59697c",
+                    margin: "6px 0 4px",
+                  }}
+                >
+                  {grupo.tipo} · {grupo.pecas.length}{" "}
+                  {grupo.pecas.length === 1 ? "intervalo" : "intervalos"}
+                </div>
+                {grupo.pecas.map((p) => {
+                  const marcada = selecionadas.includes(p.s1);
+                  return (
+                    <label
+                      key={p.s1}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        padding: "6px 8px",
+                        borderRadius: 8,
+                        cursor: "pointer",
+                        background: marcada ? "#eef4ee" : "transparent",
+                      }}
+                    >
+                      <input type="checkbox" checked={marcada} onChange={() => alternar(p.s1)} />
+                      <span style={{ flex: 1 }}>
+                        <strong style={{ fontFamily: "monospace" }}>
+                          {formatarCodigoRecebimento(p.s1)} a {formatarCodigoRecebimento(p.s2)}
+                        </strong>
+                        <small style={{ display: "block", color: "#59697c" }}>
+                          {p.qty.toLocaleString("pt-BR")} brincos · {p.note}
+                        </small>
+                      </span>
+                      <Badge tone={p.perdida ? "yellow" : "green"}>
+                        {p.perdida ? "Perdido" : "Disponível"}
+                      </Badge>
+                    </label>
+                  );
+                })}
+              </div>
+            ))
+          )}
+          <small>
+            {qtdSelecionada > 0
+              ? `${qtdSelecionada.toLocaleString("pt-BR")} brincos selecionados`
+              : "Nenhum brinco selecionado"}
+          </small>
+        </div>
+        <label className="field">
+          <span>Justificativa obrigatória</span>
+          <textarea
+            value={motivo}
+            onChange={(e) => setMotivo(e.target.value)}
+            placeholder="Informe o motivo e o processo administrativo — o cancelamento é definitivo..."
+            maxLength={300}
+          />
+          <small>{motivo.length}/300 caracteres · permanente e auditável</small>
+        </label>
+        {erro && (
+          <div className="warning-box">
+            <Icon name="alert" />
+            <div>
+              <strong>Não foi possível declarar</strong>
+              <span>{erro}</span>
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="modal-actions">
+        <button className="btn secondary" onClick={close}>
+          Cancelar
+        </button>
+        <button
+          className="btn danger"
+          disabled={
+            selecionadas.length === 0 || !motivo.trim() || qtdSelecionada === 0
+          }
+          title={
+            selecionadas.length === 0
+              ? "Selecione os brincos a cancelar"
+              : !motivo.trim()
+                ? "A justificativa é obrigatória"
+                : "Fecha a custódia dos brincos selecionados — definitivo"
+          }
+          onClick={confirmar}
+        >
+          Confirmar cancelamento
         </button>
       </div>
     </ModalShell>
