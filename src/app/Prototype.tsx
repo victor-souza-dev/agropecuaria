@@ -261,6 +261,9 @@ type PrototypeContext = {
   // Solicitações AO PNIB (CR-036) — entidade própria, distinta de NumSolicitacao (fábrica→SEAPI)
   solicitacoesPnib: SolicitacaoPnib[];
   setSolicitacoesPnib: React.Dispatch<React.SetStateAction<SolicitacaoPnib[]>>;
+  // CR-043 — outbox PNIB (integração de saída): fila de sincronização persistida (nasce vazia)
+  outboxPnib: OutboxPnibItem[];
+  setOutboxPnib: React.Dispatch<React.SetStateAction<OutboxPnibItem[]>>;
   // CR-042 — anomalias de numeração (colisão de sobreposição): fatia persistida própria,
   // exibida na tab Anomalias da SEAPI sem alterar o modelo das anomalias de volume (RN-031)
   anomaliasNumeracao: AnomaliaNumeracao[];
@@ -322,6 +325,10 @@ type NumSolicitacao = {
   status: "AGUARDANDO" | "CONCEDIDA" | "CANCELADA";
   data: string;
   vinculada: string;
+  // Nome do ator que solicitou a faixa — nesse fluxo, sempre a fábrica
+  // (titularPorRole.fabrica). Opcional: registros antigos sem o campo são
+  // normalizados na hidratação (comSolicitante) e no render (fallback).
+  solicitante?: string;
   inicio?: string;
   fim?: string;
   // Origem do brinco da faixa concedida (RN-008/ADR-010 — TXT_FONTE PNIB × INTERNA);
@@ -340,16 +347,57 @@ type NumSolicitacao = {
 type SolicitacaoPnib = {
   id: number;
   qty: number;
-  // CR-042 — ERRO ganha gatilho real: o retorno do PNIB com intervalo colidente
-  // (sobreposição com faixa Interna/PNIB/legado do mesmo tipo) move a solicitação
-  // para ERRO com o motivo da colisão (antes ERRO era reservado, sem gatilho no fluxo)
-  status: "PENDENTE" | "ATENDIDA" | "ERRO";
+  // CR-042 — ERRO ganhou gatilho real no retorno colidente; CR-043 — a colisão NO RETORNO
+  // ganha desfecho estruturado (ATENDIDA_PARCIAL — dupla origem + outbox + lacuna do pool):
+  // o valor ERRO volta a ser reservado no fluxo do protótipo (nenhuma linha nova chega lá;
+  // linhas legadas continuam renderizando com o badge de erro)
+  status: "PENDENTE" | "ATENDIDA" | "ATENDIDA_PARCIAL" | "ERRO";
   dataSolicitacao: string;
   dataAtendimento?: string;
   faixaInicio?: string;
   faixaFim?: string;
   // CR-042 — motivo honesto do ERRO (colisão de numeração no retorno simulado)
   motivoErro?: string;
+  // CR-043 — colisão com desfecho estruturado: faixaInicio/faixaFim carregam o intervalo
+  // DEVOLVIDO pelo programa (inteiro); o trecho colidente vira dupla origem declarada na
+  // faixa interna (sincronizadaPnib) com aviso inicial no outbox, e a lacuna (qty − parte
+  // não-colidente) é gerada pelo pool interno (trechoInterno) — se o pool bloquear
+  // (teto/colisão), lacunaPendente registra a pendência de geração com honestidade.
+  trechoSincronizadoInicio?: string;
+  trechoSincronizadoFim?: string;
+  trechoInternoInicio?: string;
+  trechoInternoFim?: string;
+  lacunaPendente?: boolean;
+  motivoParcial?: string;
+};
+
+// CR-043 — item do OUTBOX PNIB (integração de SAÍDA — sincronização com o programa):
+// distinto do outbox transacional do gatilho "pedido recebido" (ADR-023 — outro conceito,
+// interno da automação). Nasce com dois tipos de carga: AVISO_INICIAL (os números colidentes
+// existem e estão em uso no RS — dupla origem declarada) e MOVIMENTACAO (sincronização
+// CONTÍNUA — toda movimentação de custódia de brincos de faixa sincronizada entra aqui).
+// O envio é SIMULADO localmente (a integração real não existe no protótipo): Enviar marca
+// ENVIADO; Falhar simula uma falha de integração para exercitar o reenvio manual.
+type OutboxPnibItem = {
+  id: string; // OB-0001 — sequence textual derivada do máximo atual
+  tipo: "AVISO_INICIAL" | "MOVIMENTACAO";
+  status: "PENDENTE" | "ENVIADO" | "FALHA";
+  payload: {
+    intervaloInicio?: string; // cru — trecho real (aviso: colidente; movimento: intersectado)
+    intervaloFim?: string;
+    motivo?: string; // texto honesto da carga
+    solicitacaoId?: number; // vínculo com a solicitação PNIB (aviso inicial → badge da linha)
+    faixaStart?: string; // faixa marcada de origem do trecho
+    movTipo?: string; // Abastecimento/Transferência/Venda/Devolução/Perda
+    de?: string;
+    para?: string;
+    data?: string;
+  };
+  criadoEm: string;
+  criadoHora?: string;
+  enviadoEm?: string;
+  tentativas: number;
+  motivoFalha?: string; // demo — simulação de falha de integração com motivo
 };
 
 // CR-042 — anomalia SEAPI de numeração: um intervalo de faixa proposto (geração interna,
@@ -575,6 +623,7 @@ function numSolicitacoesSeed(): NumSolicitacao[] {
       status: "AGUARDANDO",
       data: "19/06/2025",
       vinculada: "Pedido #47 — Agropecuária Pampa Sul",
+      solicitante: titularPorRole.fabrica,
     },
     {
       id: 2,
@@ -583,6 +632,7 @@ function numSolicitacoesSeed(): NumSolicitacao[] {
       status: "CONCEDIDA",
       data: "15/06/2025",
       vinculada: "Produção para estoque próprio",
+      solicitante: titularPorRole.fabrica,
       inicio: "076210077200001",
       fim: "076210077200400",
       origem: "Interna",
@@ -594,6 +644,7 @@ function numSolicitacoesSeed(): NumSolicitacao[] {
       status: "CONCEDIDA",
       data: "10/06/2025",
       vinculada: "Pedido #45 — Cooperativa Agropecuária Vale do Verde",
+      solicitante: titularPorRole.fabrica,
       inicio: "105430057060001",
       fim: "105430057060700",
       origem: "Interna",
@@ -605,8 +656,17 @@ function numSolicitacoesSeed(): NumSolicitacao[] {
       status: "CANCELADA",
       data: "02/06/2025",
       vinculada: "Produção para estoque próprio",
+      solicitante: titularPorRole.fabrica,
     },
   ];
+}
+
+// Normalização tolerante do solicitante (acréscimo 10/12/2026): registro persistido no
+// formato antigo SEM o campo hidrata com o titular canônico do fluxo — toda solicitação
+// de faixa é da fábrica (titularPorRole.fabrica). Sem bump de SEED_VERSION: fatia
+// aditiva, shape compatível (mesmo padrão do campo legado do teto/outbox).
+function comSolicitante(s: NumSolicitacao): NumSolicitacao {
+  return s.solicitante ? s : { ...s, solicitante: titularPorRole.fabrica };
 }
 
 type RequestRecord = {
@@ -745,6 +805,95 @@ function colisaoFaixaNoTipo(
     if (i <= re && f >= rs) return { start: r.start, end: r.end, origem: r.origem };
   }
   return null;
+}
+
+// CR-043 — TODAS as interseções do intervalo [inicio..fim] com as faixas do tipo (o primo
+// plural de colisaoFaixaNoTipo): o desfecho estruturado da colisão (CR-043) precisa de cada
+// trecho colidente para marcar as faixas e compor os avisos do outbox. Interseções são
+// disjuntas entre si (a régua é partição) — a soma dos tamanhos não conta brinco duas vezes.
+function colisoesFaixaNoTipo(
+  codigoTipo: string,
+  inicio: string,
+  fim: string,
+  ranges: { tipo: string; start: string; end: string; origem: string }[],
+): { faixaStart: string; inicio: string; fim: string; origem: string }[] {
+  const alvo = (v: string) => v.replace(/\D/g, "");
+  const i = alvo(inicio);
+  const f = alvo(fim);
+  if (!i || !f) return [];
+  const saidas: { faixaStart: string; inicio: string; fim: string; origem: string }[] = [];
+  for (const r of ranges) {
+    if (r.tipo !== codigoTipo) continue;
+    const rs = alvo(r.start);
+    const re = alvo(r.end);
+    if (i <= re && f >= rs) {
+      saidas.push({
+        faixaStart: r.start,
+        inicio: i < rs ? rs : i,
+        fim: f > re ? re : f,
+        origem: r.origem,
+      });
+    }
+  }
+  return saidas.sort((a, b) => (a.inicio < b.inicio ? -1 : a.inicio > b.inicio ? 1 : 0));
+}
+
+// CR-043 — tamanho de um trecho (cru, só dígitos): números de 14/15 dígitos cabem no Number
+// (2^53 ≈ 9e15) — mesma aritmética dos pieces (qty = fim − ini + 1).
+function tamanhoTrecho(inicio: string, fim: string): number {
+  return Number(fim) - Number(inicio) + 1;
+}
+
+// CR-043 — complemento do intervalo [inicio..fim] fora dos trechos colidentes (disjuntos e
+// ordenados): os segmentos LIVRES do retorno do PNIB que entram na régua como faixa PNIB
+// normal (a parte não-colidente).
+function trechosLivresDoIntervalo(
+  inicio: string,
+  fim: string,
+  colisoes: { inicio: string; fim: string }[],
+): { inicio: string; fim: string }[] {
+  const livres: { inicio: string; fim: string }[] = [];
+  let cursor = inicio;
+  for (const c of colisoes) {
+    if (c.inicio > cursor) livres.push({ inicio: cursor, fim: somarSeqBrinco(c.inicio, -1) });
+    if (c.fim >= cursor) cursor = somarSeqBrinco(c.fim, 1);
+  }
+  if (cursor <= fim) livres.push({ inicio: cursor, fim });
+  return livres;
+}
+
+// CR-043 — trechos de faixas MARCADAS (sincronizadaPnib) intersectando [inicio..fim]: base
+// da sincronização contínua — toda movimentação de custódia cujo intervalo toca um trecho
+// sincronizado gera entrada no outbox com o trecho REAL intersectado (payload honesto).
+function trechosSincronizados(
+  faixas: FaixaNumeracao[],
+  inicio: string,
+  fim: string,
+): { faixaStart: string; inicio: string; fim: string }[] {
+  const alvo = (v: string) => v.replace(/\D/g, "");
+  const i = alvo(inicio);
+  const f = alvo(fim);
+  if (!i || !f) return [];
+  const trechos: { faixaStart: string; inicio: string; fim: string }[] = [];
+  for (const fx of faixas) {
+    if (!fx.sincronizadaPnib) continue;
+    const s = alvo(fx.start);
+    const e = alvo(fx.end);
+    if (i <= e && f >= s) {
+      trechos.push({
+        faixaStart: fx.start,
+        inicio: i < s ? s : i,
+        fim: f > e ? e : f,
+      });
+    }
+  }
+  return trechos;
+}
+
+// CR-043 — próxima sequence do outbox (ids textuais OB-NNNN — derivados do máximo atual,
+// sem contador persistido separado).
+function maiorSeqOutbox(itens: OutboxPnibItem[]): number {
+  return itens.reduce((m, o) => Math.max(m, Number(o.id.replace(/\D/g, "")) || 0), 0);
 }
 
 // CR-042 — montagem de faixa a partir de um INÍCIO informado (retorno do PNIB simulado e
@@ -1506,7 +1655,32 @@ function reintegrarSegmento(
   ];
 }
 
-const numberingRanges = [
+// CR-043 — faixa da régua com TIPO EXPLÍITO: a marca de sincronização PNIB (opcional) vive
+// aqui — fatia aditiva (faixas antigas hidratam sem ela, padrão CR-042).
+type FaixaNumeracao = {
+  start: string;
+  end: string;
+  qty: number;
+  tipo: "INTERNACIONAL" | "SISBOV";
+  origem: "PNIB" | "Interna";
+  // "Em distribuição" existe no fluxo manual de distribuição (distribuição parcial da faixa)
+  situacao: "Disponível" | "Distribuída" | "Em distribuição";
+  destino: string | null;
+  dataCadastro: string;
+  fonteInterna: boolean;
+  criadoPor: string;
+  modoGeracao: string;
+  // CR-043 — dupla origem declarada: o PNIB devolveu números que JÁ existem nesta faixa
+  // (colisão CR-042 com desfecho estruturado CR-043). Os brincos nossos permanecem; o trecho
+  // colidente fica marcado e TODA movimentação de custódia que o intersectar entra no outbox
+  // PNIB (sincronização contínua). O pool interno segue evitando a faixa (partição da régua
+  // intacta — a marca não cria segunda faixa sobreposta).
+  sincronizadaPnib?: boolean;
+  sincronizadaPnibDesde?: string;
+  sincronizadaPnibTrecho?: { inicio: string; fim: string };
+};
+
+const numberingRanges: FaixaNumeracao[] = [
   // Semântica oficial (ADR-037 emendado, PEND-003): INTERNACIONAL 076+2100772+seq 5 = 15 dígitos ·
   // SISBOV 105+4300570+seq 4 = 14 dígitos. Situações válidas: Disponível × Distribuída (§A.4);
   // destino de faixa é FÁBRICA (CR-021) — os brincos produzidos é que seguem aos titulares;
@@ -2360,6 +2534,11 @@ export default function Prototype() {
   // Solicitações AO PNIB (CR-036) — fatia de mundo persistida: nasce PENDENTE e o "processar
   // retorno" (simulação da integração) cria as faixas e move para ATENDIDA
   const [solicitacoesPnib, setSolicitacoesPnib] = useState<SolicitacaoPnib[]>(solicitacoesPnibSeed);
+  // CR-043 — outbox PNIB (integração de SAÍDA): fatia de mundo persistida, nasce VAZIA
+  // (aditiva — sem SEED_VERSION, padrão CR-042). Recebe o aviso inicial na colisão do
+  // retorno PNIB e TODA movimentação de custódia de brincos de faixa sincronizada
+  // (sincronização contínua). Envio simulado localmente (sem integração real no demo).
+  const [outboxPnib, setOutboxPnib] = useState<OutboxPnibItem[]>([]);
   const [guardaVolume, setGuardaVolume] = useState<{
     modo: "BLOQUEAR" | "AVISAR" | "DESABILITAR";
     multiplicador: number;
@@ -2453,6 +2632,7 @@ export default function Prototype() {
       pedidosSda,
       numSolicitacoes,
       solicitacoesPnib,
+      outboxPnib,
       guardaVolume,
       anomaliasVolume,
       anomaliasNumeracao,
@@ -2497,9 +2677,16 @@ export default function Prototype() {
     if (estado.requests) setRequests(estado.requests as RequestRecord[]);
     if (estado.pedidosSda) setPedidosSda(estado.pedidosSda as PedidoSda[]);
     if (estado.numSolicitacoes)
-      setNumSolicitacoes(estado.numSolicitacoes as NumSolicitacao[]);
+      // Normalização tolerante: registros no formato antigo (sem `solicitante`) carregam
+      // com o titular canônico do fluxo — coerentes com a coluna "Solicitante" da SEAPI
+      setNumSolicitacoes(
+        (estado.numSolicitacoes as NumSolicitacao[]).map(comSolicitante),
+      );
     if (estado.solicitacoesPnib)
       setSolicitacoesPnib(estado.solicitacoesPnib as SolicitacaoPnib[]);
+    // CR-043 — fatia aditiva: registro antigo SEM outbox hidrata com o default seguro
+    // (outbox vazia — nada foi sincronizado ainda) — sem bump de SEED_VERSION.
+    if (estado.outboxPnib) setOutboxPnib(estado.outboxPnib as OutboxPnibItem[]);
     if (estado.guardaVolume)
       setGuardaVolume(
         estado.guardaVolume as {
@@ -2686,6 +2873,51 @@ export default function Prototype() {
   function registraAnomaliaNumeracao(entry: AnomaliaNumeracao) {
     setAnomaliasNumeracao((current) => [entry, ...current]);
   }
+
+  // CR-043 — sincronização CONTÍNUA com o PNIB: função CENTRAL da movimentação → outbox.
+  // Toda movimentação de custódia cujo intervalo intersecta faixa marcada sincronizadaPnib
+  // gera entrada MOVIMENTACAO com a carga real do movimento (tipo, de, para, trecho
+  // intersectado, data). Chamada nos pontos onde os moves são criados (recebimento comum,
+  // recebimento da fábrica e devolução) — nunca espalhado pelas telas.
+  function registrarSincronizacaoMovimento(mov: {
+    tipo: string;
+    de: string;
+    para: string;
+    inicio: string;
+    fim: string;
+    data: string;
+  }) {
+    const trechos = trechosSincronizados(faixas, mov.inicio, mov.fim);
+    if (trechos.length === 0) return;
+    setOutboxPnib((current) => {
+      let seq = maiorSeqOutbox(current);
+      const novos: OutboxPnibItem[] = trechos.map((t) => {
+        seq += 1;
+        return {
+          id: `OB-${String(seq).padStart(4, "0")}`,
+          tipo: "MOVIMENTACAO",
+          status: "PENDENTE",
+          payload: {
+            intervaloInicio: t.inicio,
+            intervaloFim: t.fim,
+            faixaStart: t.faixaStart,
+            movTipo: mov.tipo,
+            de: mov.de,
+            para: mov.para,
+            data: mov.data,
+            motivo: `Movimentação de brincos com numeração compartilhada com o PNIB — trecho ${formatarNumeroBrinco("INTERNACIONAL", t.inicio)} a ${formatarNumeroBrinco("INTERNACIONAL", t.fim)}.`,
+          },
+          criadoEm: hojeCurto(),
+          criadoHora: new Date().toLocaleTimeString("pt-BR", {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+          tentativas: 0,
+        };
+      });
+      return [...novos, ...current];
+    });
+  }
   function notify(message: string) {
     setToast(message);
     window.setTimeout(() => setToast(""), 4200);
@@ -2847,7 +3079,7 @@ export default function Prototype() {
                 if (opts?.fabricaIds?.length) return; // trilha registrada por receberEnviosFabrica
                 setMoves((prev) => [
                   {
-                    id: 1847,
+                    id: 1842,
                     date: "18/06/2025",
                     time: "15:42",
                     type: "Abastecimento",
@@ -2861,6 +3093,16 @@ export default function Prototype() {
                   },
                   ...prev,
                 ]);
+                // CR-043 — sincronização contínua: o recebimento registrado intersecta
+                // faixas sincronizadas? → entrada MOVIMENTACAO no outbox (mesma carga do move)
+                registrarSincronizacaoMovimento({
+                  tipo: "Abastecimento",
+                  de: "Identifica Brasil S.A.",
+                  para: titularPorRole[currentRole.id] ?? currentRole.detail,
+                  inicio: "076210077200001",
+                  fim: "076210077200240",
+                  data: "18/06/2025",
+                });
               },
               // CR-041/D-6a — recusa pós-envio: motivo obrigatório (ERR-064), só trânsito
               // recusa (ERR-065 — a linha deixa de existir na conclusão/recusa) e a origem
@@ -2955,6 +3197,19 @@ export default function Prototype() {
                     },
                     ...prev,
                   ]);
+                  // CR-043 — sincronização contínua por lançamento recebido: o intervalo
+                  // real de cada envio intersecta faixa sincronizada → MOVIMENTACAO no outbox
+                  const hojeMov = new Date().toLocaleDateString("pt-BR");
+                  for (const e of alvos) {
+                    registrarSincronizacaoMovimento({
+                      tipo: "Abastecimento",
+                      de: e.origem,
+                      para: destinatario,
+                      inicio: e.inicio,
+                      fim: e.fim,
+                      data: hojeMov,
+                    });
+                  }
                 }
               },
               // startSale/saleReset removidos (09/12/2026) — a venda é declarada inline
@@ -2979,6 +3234,8 @@ export default function Prototype() {
               setNumSolicitacoes,
               solicitacoesPnib,
               setSolicitacoesPnib,
+              outboxPnib,
+              setOutboxPnib,
               segmentosProduzidos,
               setSegmentosProduzidos,
               estocadores,
@@ -3038,6 +3295,20 @@ export default function Prototype() {
                   ],
                 })),
               createRequest: (quantity: number, factory: string, tipoBrinco?: string) => {
+                // Rodada 10/12/2026 — data REAL de hoje, dd/mm/aaaa construído com
+                // dia/mês/ano explícitos (sem depender do motor de locale do browser):
+                // o caminho antigo gravava a data do seed demo ("18/06/2025") hardcoded,
+                // então todo pedido novo nascia com data mais de um ano no passado.
+                const hoje = (() => {
+                  const d = new Date();
+                  return `${String(d.getDate()).padStart(2, "0")}/${String(
+                    d.getMonth() + 1,
+                  ).padStart(2, "0")}/${d.getFullYear()}`;
+                })();
+                const agora = `${hoje} às ${new Date().toLocaleTimeString("pt-BR", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}`;
                 setRequests((current) => {
                   const nextId = String(
                     Math.max(...current.map((request) => Number(request.id))) + 1,
@@ -3046,10 +3317,10 @@ export default function Prototype() {
                     {
                       id: nextId,
                       factory,
-                      date: "18/06/2025",
+                      date: hoje,
                       quantity,
                       status: "Pendente",
-                      updatedAt: "18/06/2025 às 15:42",
+                      updatedAt: agora,
                       tipoBrinco,
                     },
                     ...current,
@@ -3083,7 +3354,7 @@ export default function Prototype() {
           finish={() => {
             setMoves((prev) => [
               {
-                id: 1849,
+                id: 1843,
                 date: "18/06/2025",
                 time: "15:44",
                 type: "Devolução",
@@ -3098,6 +3369,15 @@ export default function Prototype() {
               },
               ...prev,
             ]);
+            // CR-043 — sincronização contínua: devolução registrada no intervalo do move
+            registrarSincronizacaoMovimento({
+              tipo: "Devolução",
+              de: "João Pedro Fagundes",
+              para: "Agropecuária Pampa Sul",
+              inicio: "076210077200381",
+              fim: "076210077200392",
+              data: "18/06/2025",
+            });
             finishMovement("Devolução registrada e vinculada ao lançamento original.");
           }}
         />
@@ -3357,6 +3637,8 @@ export function ModulePage({ page }: { page: Page }) {
           solicitacoesPnib={context.solicitacoesPnib}
           setSolicitacoesPnib={context.setSolicitacoesPnib}
           registraAnomaliaNumeracao={context.registraAnomaliaNumeracao}
+          outboxPnib={context.outboxPnib}
+          setOutboxPnib={context.setOutboxPnib}
         />
       );
     case "automacoes": {
@@ -3379,8 +3661,8 @@ export function ModulePage({ page }: { page: Page }) {
           faixas={context.faixas}
           setFaixas={context.setFaixas}
           registraAnomaliaNumeracao={context.registraAnomaliaNumeracao}
-          solicitacoesPnib={context.solicitacoesPnib}
-          setSolicitacoesPnib={context.setSolicitacoesPnib}
+          numSolicitacoes={context.numSolicitacoes}
+          setNumSolicitacoes={context.setNumSolicitacoes}
         />
       );
     }
@@ -3406,7 +3688,6 @@ export function ModulePage({ page }: { page: Page }) {
           numSolicitacoes={context.numSolicitacoes}
           setNumSolicitacoes={context.setNumSolicitacoes}
           segmentosProduzidos={context.segmentosProduzidos}
-          pedidosFabrica={context.pedidosFabrica}
         />
       );
     case "solicitar":
@@ -7701,11 +7982,15 @@ function SecaoRecebimentosLeitura({
   envios,
   boxes,
   recusar,
+  mostrarDestino = true,
 }: {
   role: Role;
   envios: EnvioTransito[];
   boxes: CaixaConferencia[];
   recusar?: (envioId: number, motivo: string) => { ok: boolean; erro?: string };
+  /** Visão do solicitante (loja): o destino é sempre o próprio ator — a coluna só existe
+      na visão da SEAPI, que acompanha envios para vários destinatários. */
+  mostrarDestino?: boolean;
 }) {
   const [recusando, setRecusando] = useState<EnvioTransito | null>(null);
   const [motivoRecusa, setMotivoRecusa] = useState("");
@@ -7753,7 +8038,7 @@ function SecaoRecebimentosLeitura({
               <tr>
                 <th>Lançamento</th>
                 <th>Origem (fábrica)</th>
-                <th>Destino</th>
+                {mostrarDestino && <th>Destino</th>}
                 <th>Enviado em</th>
                 <th>Quantidade</th>
                 <th>Faixa esperada</th>
@@ -7781,7 +8066,7 @@ function SecaoRecebimentosLeitura({
                     <td>
                       <strong>{env.origem}</strong>
                     </td>
-                    <td>{env.destino ?? "—"}</td>
+                    {mostrarDestino && <td>{env.destino ?? "—"}</td>}
                     <td>{env.dataEnvio}</td>
                     <td>
                       <strong>{env.quantidade.toLocaleString("pt-BR")}</strong> brincos
@@ -7849,7 +8134,7 @@ function SecaoRecebimentosLeitura({
           }}
         >
           <div className="modal-body form-grid">
-            <div className="allocation-note">
+            <div className="allocation-note wide">
               <Icon name="box" />
               <div>
                 <span>LANÇAMENTO EM TRÂNSITO</span>
@@ -7862,7 +8147,7 @@ function SecaoRecebimentosLeitura({
                 </small>
               </div>
             </div>
-            <label className="scan-input compact">
+            <label className="scan-input compact wide">
               <span>MOTIVO DA RECUSA *</span>
               <textarea
                 autoFocus
@@ -12771,7 +13056,7 @@ function NumeracaoFabricaPage() {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Solicitação</th>
+                  <th>Solicitante</th>
                   <th>Tipo</th>
                   <th>Brincos</th>
                   <th>Solicitada em</th>
@@ -12786,7 +13071,12 @@ function NumeracaoFabricaPage() {
                   return (
                     <tr key={s.id}>
                       <td>
-                        <strong>{s.vinculada}</strong>
+                        {/* Solicitante puro — o nome do ator fábrica que solicitou. O
+                            vínculo/composto antigo (ex.: "Pedido #47 — ...") segue acessível
+                            no detalhe da aprovação (subtitle do modal) para os registros
+                            históricos do seed. Fallback tolerante para registros criados sem
+                            o campo (hidratação + render normalizam). */}
+                        <strong>{s.solicitante ?? titularPorRole.fabrica}</strong>
                       </td>
                       <td>
                         <Badge tone={s.tipo === "SISBOV" ? "green" : "purple"}>
@@ -15352,6 +15642,9 @@ function NumberingPage({
   setSolicitacoesPnib,
   // CR-042 — barreira de sobreposição (S-A) e anomalias de numeração
   registraAnomaliaNumeracao,
+  // CR-043 — outbox PNIB (sincronização com o programa)
+  outboxPnib,
+  setOutboxPnib,
 }: {
   notify: (m: string) => void;
   role: Role;
@@ -15361,6 +15654,8 @@ function NumberingPage({
   solicitacoesPnib: SolicitacaoPnib[];
   setSolicitacoesPnib: React.Dispatch<React.SetStateAction<SolicitacaoPnib[]>>;
   registraAnomaliaNumeracao: (entry: AnomaliaNumeracao) => void;
+  outboxPnib: OutboxPnibItem[];
+  setOutboxPnib: React.Dispatch<React.SetStateAction<OutboxPnibItem[]>>;
 }) {
   const [dialog, setDialog] = useState<"pnib" | "interna" | "distribute" | null>(null);
   const [internaErro, setInternaErro] = useState("");
@@ -15408,9 +15703,76 @@ function NumberingPage({
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [filtersExpanded, setFiltersExpanded] = useState(true);
   // Abas da tela (07/12/2026): Faixas (régua — listagem, filtros, geração interna, distribuição)
-  // × Solicitações ao PNIB (integração externa CR-036). UI state — não persiste (padrão do projeto).
-  const [abaGestao, setAbaGestao] = useState<"faixas" | "pnib">("faixas");
+  // × Solicitações ao PNIB (integração externa CR-036) × Outbox PNIB (CR-043 — sincronização
+  // de saída com o programa). UI state — não persiste (padrão do projeto).
+  const [abaGestao, setAbaGestao] = useState<"faixas" | "pnib" | "outbox">("faixas");
   const pendentesPnib = solicitacoesPnib.filter((s) => s.status === "PENDENTE").length;
+  // CR-043 — contadores do outbox + estado de sincronização por solicitação (badge da linha)
+  const outboxPendentes = outboxPnib.filter((o) => o.status === "PENDENTE").length;
+  const outboxEnviados = outboxPnib.filter((o) => o.status === "ENVIADO").length;
+  const outboxFalhas = outboxPnib.filter((o) => o.status === "FALHA").length;
+  const estadoSyncSolicitacao = (s: SolicitacaoPnib): "SINCRONIZADA" | "PENDENTE" | null => {
+    const avisos = outboxPnib.filter(
+      (o) => o.tipo === "AVISO_INICIAL" && o.payload.solicitacaoId === s.id,
+    );
+    if (avisos.length === 0) return null;
+    return avisos.every((o) => o.status === "ENVIADO") ? "SINCRONIZADA" : "PENDENTE";
+  };
+  // CR-043 — ações do outbox (envio SIMULADO localmente — a integração real não existe no
+  // protótipo): Enviar marca ENVIADO; Falhar simula falha de integração com motivo honesto;
+  // Reenviar re-tenta um item em falha.
+  function enviarOutbox(id: string) {
+    const alvo = outboxPnib.find((o) => o.id === id);
+    if (!alvo || alvo.status !== "PENDENTE") return;
+    setOutboxPnib((current) =>
+      current.map((o) =>
+        o.id === id
+          ? {
+              ...o,
+              status: "ENVIADO",
+              enviadoEm: `${hojeCurto()} ${new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`,
+              tentativas: o.tentativas + 1,
+            }
+          : o,
+      ),
+    );
+    notify("Mensagem enviada ao PNIB (simulação local).");
+  }
+  function reenviarOutbox(id: string) {
+    const alvo = outboxPnib.find((o) => o.id === id);
+    if (!alvo || alvo.status !== "FALHA") return;
+    setOutboxPnib((current) =>
+      current.map((o) =>
+        o.id === id
+          ? {
+              ...o,
+              status: "ENVIADO",
+              enviadoEm: `${hojeCurto()} ${new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`,
+              tentativas: o.tentativas + 1,
+              motivoFalha: undefined,
+            }
+          : o,
+      ),
+    );
+    notify("Reenvio concluído — a mensagem voltou como enviada.");
+  }
+  function falharOutbox(id: string) {
+    const alvo = outboxPnib.find((o) => o.id === id);
+    if (!alvo || alvo.status !== "PENDENTE") return;
+    setOutboxPnib((current) =>
+      current.map((o) =>
+        o.id === id
+          ? {
+              ...o,
+              status: "FALHA",
+              tentativas: o.tentativas + 1,
+              motivoFalha: "Simulação de falha — o PNIB não respondeu no momento do envio.",
+            }
+          : o,
+      ),
+    );
+    notify("Falha simulada — a mensagem ficou pendente de reenvio.");
+  }
 
   const activeFilterCount = [
     filterOrigem !== "Todas as origens",
@@ -15484,11 +15846,11 @@ function NumberingPage({
       notify("Geração bloqueada — sobreposição com faixa existente (anomalia registrada na SEAPI).");
       return;
     }
-    const nova = {
+    const nova: FaixaNumeracao = {
       start: inicio,
       end: fim,
       qty: internaQtd,
-      tipo: internaTipo,
+      tipo: internaTipo as FaixaNumeracao["tipo"],
       origem: "Interna",
       situacao: "Disponível",
       destino: null,
@@ -15562,25 +15924,168 @@ function NumberingPage({
       return;
     }
     const hoje = new Date().toLocaleDateString("pt-BR");
-    const colisao = colisaoFaixaNoTipo("INTERNACIONAL", faixa.inicio, faixa.fim, ranges);
-    if (colisao) {
-      const motivo = `O programa devolveu o intervalo ${formatarNumeroBrinco("INTERNACIONAL", faixa.inicio)} → ${formatarNumeroBrinco("INTERNACIONAL", faixa.fim)} que se sobrepõe à faixa existente ${formatarNumeroBrinco("INTERNACIONAL", colisao.start)} → ${formatarNumeroBrinco("INTERNACIONAL", colisao.end)} (origem ${colisao.origem}) — resolva com a Secretaria.`;
-      setSolicitacoesPnib((current) =>
-        current.map((x) =>
-          x.id === s.id ? { ...x, status: "ERRO", motivoErro: motivo } : x,
-        ),
+    // CR-043 — colisão com DESFECHO ESTRUTURADO (evolui o ERRO terminal do CR-042): os
+    // brincos NOSSOS permanecem (nada é barrado); (a) o trecho colidente vira dupla origem
+    // declarada na faixa existente (marca sincronizadaPnib); (b) aviso inicial entra no
+    // outbox; (c) a parte não-colidente entra normal como faixa PNIB e a LACUNA (qty
+    // solicitada − qty entregue de fato) é gerada pelo pool interno com as barreiras do
+    // CR-042; (d) a solicitação vai a ATENDIDA_PARCIAL com motivo e os dois trechos.
+    const colisoes = colisoesFaixaNoTipo("INTERNACIONAL", faixa.inicio, faixa.fim, ranges);
+    if (colisoes.length > 0) {
+      const qtyColidente = colisoes.reduce((n, c) => n + tamanhoTrecho(c.inicio, c.fim), 0);
+      const lacuna = qtyColidente; // qty solicitada − qty não-colidente entregue de fato
+      const trechoColidenteTxt = `${formatarNumeroBrinco("INTERNACIONAL", colisoes[0].inicio)} a ${formatarNumeroBrinco("INTERNACIONAL", colisoes[colisoes.length - 1].fim)}`;
+      // Copy de negócio curta (sem IDs técnicos): o fato é que o programa devolveu números
+      // que já existem no RS — eles permanecem nossos e entram na sincronização com o PNIB.
+      const motivoColisao = `O programa devolveu o intervalo ${formatarNumeroBrinco("INTERNACIONAL", faixa.inicio)} → ${formatarNumeroBrinco("INTERNACIONAL", faixa.fim)} e ${qtyColidente.toLocaleString("pt-BR")} brincos dele já existem no RS (${trechoColidenteTxt}, faixa de origem ${colisoes[0].origem}).`;
+
+      // (a) marca de sincronização nos trechos colidentes (fatia aditiva na faixa existente)
+      setRanges((prev) =>
+        prev.map((fx) => {
+          const c = colisoes.find((k) => k.faixaStart === fx.start);
+          if (!c) return fx;
+          const anterior = fx.sincronizadaPnibTrecho;
+          const trecho = anterior
+            ? {
+                inicio: anterior.inicio < c.inicio ? anterior.inicio : c.inicio,
+                fim: anterior.fim > c.fim ? anterior.fim : c.fim,
+              }
+            : { inicio: c.inicio, fim: c.fim };
+          return {
+            ...fx,
+            sincronizadaPnib: true,
+            sincronizadaPnibDesde: fx.sincronizadaPnibDesde ?? hoje,
+            sincronizadaPnibTrecho: trecho,
+          };
+        }),
       );
+      // (b) outbox: AVISO_INICIAL por trecho colidente (idempotente por reprocessamento —
+      // o dedup da solicitação acima impede nova corrida do mesmo retorno)
+      setOutboxPnib((current) => {
+        let seq = maiorSeqOutbox(current);
+        const novos: OutboxPnibItem[] = colisoes.map((c) => {
+          seq += 1;
+          return {
+            id: `OB-${String(seq).padStart(4, "0")}`,
+            tipo: "AVISO_INICIAL",
+            status: "PENDENTE",
+            payload: {
+              intervaloInicio: c.inicio,
+              intervaloFim: c.fim,
+              solicitacaoId: s.id,
+              faixaStart: c.faixaStart,
+              motivo: `Estes números já existem e estão em uso no RS (faixa de origem ${c.origem}) — aviso inicial ao programa.`,
+            },
+            criadoEm: hoje,
+            criadoHora: new Date().toLocaleTimeString("pt-BR", {
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+            tentativas: 0,
+          };
+        });
+        return [...novos, ...current];
+      });
+      // anomalia SEAPI registrada na MESMA criação (histórico/gestão — o desfecho agora é
+      // estruturado, mas o evento de colisão federativa segue auditável na aba Anomalias)
       registraAnomaliaNumeracao({
         quando: hoje,
         origem: "RETORNO_PNIB",
         tipo: "INTERNACIONAL",
         inicio: faixa.inicio,
         fim: faixa.fim,
-        motivo,
+        motivo: `${motivoColisao} Os brincos permanecem nossos — a sincronização com o PNIB foi aberta e a diferença será gerada pelo pool interno.`,
       });
+      // (c) parte não-colidente → faixa PNIB normal + lacuna pelo pool interno (barreiras CR-042)
+      const livres = trechosLivresDoIntervalo(faixa.inicio, faixa.fim, colisoes);
+      const novasFaixas: FaixaNumeracao[] = livres.map((l) => ({
+        start: l.inicio,
+        end: l.fim,
+        qty: tamanhoTrecho(l.inicio, l.fim),
+        tipo: "INTERNACIONAL",
+        origem: "PNIB",
+        situacao: "Disponível",
+        destino: null,
+        dataCadastro: hoje,
+        fonteInterna: false,
+        criadoPor: "Autorização PNIB — retorno da solicitação",
+        modoGeracao: "Manual",
+      }));
+      let trechoInterno: { inicio: string; fim: string } | null = null;
+      let lacunaErro: string | null = null;
+      if (lacuna > 0) {
+        const alocacao = alocarProximaFaixaDoTipo("INTERNACIONAL", lacuna, ranges);
+        if ("erro" in alocacao) {
+          lacunaErro = alocacao.erro;
+        } else {
+          // Guarda defensiva da barreira S-A: o pool aloca após o máximo do tipo — colisão
+          // aqui seria anormal; se ocorrer, pendência honesta em vez de faixa sobreposta
+          const colisaoInterno = colisaoFaixaNoTipo(
+            "INTERNACIONAL",
+            alocacao.inicio,
+            alocacao.fim,
+            ranges,
+          );
+          if (colisaoInterno) {
+            lacunaErro = `A faixa da diferença se sobrepõe à faixa existente ${formatarNumeroBrinco("INTERNACIONAL", colisaoInterno.start)} → ${formatarNumeroBrinco("INTERNACIONAL", colisaoInterno.end)} (origem ${colisaoInterno.origem}) — resolva com a Secretaria.`;
+          } else {
+            trechoInterno = { inicio: alocacao.inicio, fim: alocacao.fim };
+            novasFaixas.push({
+              start: alocacao.inicio,
+              end: alocacao.fim,
+              qty: lacuna,
+              tipo: "INTERNACIONAL",
+              origem: "Interna",
+              situacao: "Disponível",
+              destino: null,
+              dataCadastro: hoje,
+              fonteInterna: true,
+              criadoPor: "Diferença do retorno do PNIB — pool interno",
+              modoGeracao: "Manual",
+            });
+          }
+        }
+      }
+      if (novasFaixas.length > 0) setRanges((prev) => [...prev, ...novasFaixas]);
+      if (lacunaErro) {
+        registraAnomaliaNumeracao({
+          quando: hoje,
+          origem: "RETORNO_PNIB",
+          tipo: "INTERNACIONAL",
+          inicio: "",
+          fim: "",
+          motivo: `A geração da diferença do retorno do PNIB (${lacuna.toLocaleString("pt-BR")} brincos) foi bloqueada — ${lacunaErro}`,
+        });
+      }
+      // (d) solicitação → ATENDIDA_PARCIAL com motivo de negócio curto e os dois trechos
+      const motivoParcial = lacunaErro
+        ? `${motivoColisao} A geração da diferença foi bloqueada — pendência registrada para a Secretaria.`
+        : `${motivoColisao} A diferença (${lacuna.toLocaleString("pt-BR")} brincos) foi gerada pelo pool interno (${formatarNumeroBrinco("INTERNACIONAL", trechoInterno?.inicio ?? "")} a ${formatarNumeroBrinco("INTERNACIONAL", trechoInterno?.fim ?? "")}).`;
+      setSolicitacoesPnib((current) =>
+        current.map((x) =>
+          x.id === s.id
+            ? {
+                ...x,
+                status: "ATENDIDA_PARCIAL",
+                dataAtendimento: hoje,
+                faixaInicio: faixa.inicio,
+                faixaFim: faixa.fim,
+                trechoSincronizadoInicio: colisoes[0].inicio,
+                trechoSincronizadoFim:
+                  colisoes[colisoes.length - 1].fim,
+                trechoInternoInicio: trechoInterno?.inicio,
+                trechoInternoFim: trechoInterno?.fim,
+                lacunaPendente: !!lacunaErro,
+                motivoParcial,
+              }
+            : x,
+        ),
+      );
       setRetornoPnib(null);
       notify(
-        "Retorno do PNIB com colisão de numeração — solicitação em ERRO e anomalia registrada para resolução com o programa.",
+        lacunaErro
+          ? "Retorno processado — os números que já existiam no RS permanecem nossos e entram na sincronização com o PNIB; a geração da diferença ficou pendente."
+          : `Retorno processado — os números que já existiam no RS permanecem nossos e entram na sincronização com o PNIB; a diferença de ${lacuna.toLocaleString("pt-BR")} brincos foi gerada pelo pool interno.`,
       );
       return;
     }
@@ -15713,6 +16218,12 @@ function NumberingPage({
           onClick={() => setAbaGestao("pnib")}
         >
           Solicitações ao PNIB{pendentesPnib > 0 ? ` (${pendentesPnib})` : ""}
+        </button>
+        <button
+          className={`dash-tab ${abaGestao === "outbox" ? "active" : ""}`}
+          onClick={() => setAbaGestao("outbox")}
+        >
+          Sincronização PNIB{outboxPendentes + outboxFalhas > 0 ? ` (${outboxPendentes + outboxFalhas})` : ""}
         </button>
       </div>
 
@@ -15962,7 +16473,9 @@ function NumberingPage({
               </tr>
             </thead>
             <tbody>
-              {solicitacoesPnib.map((s) => (
+              {solicitacoesPnib.map((s) => {
+                const estadoSync = estadoSyncSolicitacao(s);
+                return (
                 <tr key={s.id}>
                   <td className="range-cell">
                     {s.faixaInicio && s.faixaFim ? (
@@ -15973,6 +16486,29 @@ function NumberingPage({
                         <span>
                           até <TagNumeroBrinco tipo="INTERNACIONAL" valor={s.faixaFim} />
                         </span>
+                        {/* CR-043 — atendimento parcial: os dois trechos visíveis na linha */}
+                        {s.status === "ATENDIDA_PARCIAL" && (
+                          <>
+                            {s.trechoSincronizadoInicio && (
+                              <span className="aging-note">
+                                Já existiam no RS (sincronizados com o PNIB):{" "}
+                                <TagNumeroBrinco tipo="INTERNACIONAL" valor={s.trechoSincronizadoInicio} />{" "}
+                                a <TagNumeroBrinco tipo="INTERNACIONAL" valor={s.trechoSincronizadoFim ?? ""} />
+                              </span>
+                            )}
+                            {s.trechoInternoInicio ? (
+                              <span className="aging-note">
+                                Gerados pelo pool interno:{" "}
+                                <TagNumeroBrinco tipo="INTERNACIONAL" valor={s.trechoInternoInicio} />{" "}
+                                a <TagNumeroBrinco tipo="INTERNACIONAL" valor={s.trechoInternoFim ?? ""} />
+                              </span>
+                            ) : s.lacunaPendente ? (
+                              <span className="aging-note">
+                                Geração da diferença pendente — veja as anomalias
+                              </span>
+                            ) : null}
+                          </>
+                        )}
                       </>
                     ) : (
                       "—"
@@ -15984,6 +16520,8 @@ function NumberingPage({
                       <Badge tone="yellow">Pendente</Badge>
                     ) : s.status === "ERRO" ? (
                       // CR-042 — colisão de numeração no retorno: ERRO com o motivo visível
+                      // (legado pré-CR-043 — nenhuma linha nova chega a ERRO: a colisão tem
+                      // desfecho estruturado de atendimento parcial)
                       <span style={{ display: "grid", gap: 4 }}>
                         <Badge tone="red">Erro</Badge>
                         {s.motivoErro && (
@@ -15992,8 +16530,28 @@ function NumberingPage({
                           </span>
                         )}
                       </span>
+                    ) : s.status === "ATENDIDA_PARCIAL" ? (
+                      // CR-043 — atendimento parcial sincronizado: motivo visível + estado da
+                      // sincronização com o PNIB (badge da linha apontando pendente/enviada)
+                      <span style={{ display: "grid", gap: 4 }}>
+                        <Badge tone="blue">Atendida parcial</Badge>
+                        {estadoSync === "SINCRONIZADA" && (
+                          <Badge tone="green">Sincronizada com o PNIB</Badge>
+                        )}
+                        {estadoSync === "PENDENTE" && (
+                          <Badge tone="yellow">Sincronização com o PNIB pendente</Badge>
+                        )}
+                        {s.motivoParcial && (
+                          <span className="aging-note" style={{ maxWidth: 320, whiteSpace: "normal" }}>
+                            {s.motivoParcial}
+                          </span>
+                        )}
+                      </span>
                     ) : (
-                      <Badge tone="green">Atendida</Badge>
+                      <span style={{ display: "grid", gap: 4 }}>
+                        <Badge tone="green">Atendida</Badge>
+                        {estadoSync && <Badge tone="green">Sincronizada com o PNIB</Badge>}
+                      </span>
                     )}
                   </td>
                   <td>{s.dataSolicitacao}</td>
@@ -16008,7 +16566,8 @@ function NumberingPage({
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
               {solicitacoesPnib.length === 0 && (
                 <tr>
                   <td colSpan={6}>
@@ -16029,8 +16588,139 @@ function NumberingPage({
           Integração assíncrona: a solicitação fica pendente até o retorno do PNIB — nenhuma
           faixa é criada no registro. Nesta demonstração o retorno é simulado pela ação da linha
           e o intervalo devolvido é EDITÁVEL (default = o próximo livre da régua) — o programa
-          federal não obedece à régua local, e a colisão que ele devolver vai a ERRO com o
-          motivo + anomalia (CR-042). No sistema real o intervalo chega pela integração.
+          federal não obedece à régua local. Retorno sem sobreposição: a faixa PNIB é creditada
+          normalmente. Retorno com sobreposição: os brincos que já existiam aqui permanecem
+          nossos e passam a ser avisados ao PNIB, e a diferença é gerada pelo pool interno. No
+          sistema real o intervalo chega pela integração.
+        </p>
+      </section>
+      )}
+      {/* CR-043 — aba de sincronização com o PNIB (o nome interno do mecanismo é o outbox):
+          fila de sincronização de SAÍDA com o programa (avisos iniciais + movimentações de
+          custódia dos brincos de dupla origem). O envio é simulado localmente — honesto:
+          a integração real não existe no protótipo. Nomes visíveis: "Sincronização PNIB"
+          (nunca "outbox" na tela). */}
+      {abaGestao === "outbox" && (
+      <section className="panel">
+        <div className="panel-head">
+          <div>
+            <h2>Sincronização PNIB</h2>
+            <p>Mensagens enviadas ao programa sobre os brincos que o RS e o PNIB compartilham</p>
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <Badge tone={outboxPendentes > 0 ? "yellow" : "neutral"}>
+              {outboxPendentes} pendente{outboxPendentes === 1 ? "" : "s"}
+            </Badge>
+            <Badge tone="green">{outboxEnviados} enviado{outboxEnviados === 1 ? "" : "s"}</Badge>
+            <Badge tone={outboxFalhas > 0 ? "red" : "neutral"}>
+              {outboxFalhas} falha{outboxFalhas === 1 ? "" : "s"}
+            </Badge>
+          </div>
+        </div>
+        {outboxPnib.length === 0 ? (
+          <div className="empty" style={{ padding: "28px 20px" }}>
+            <div>
+              <Icon name="history" size={27} />
+            </div>
+            <strong>Nada a sincronizar</strong>
+            <span>
+              A sincronização com o PNIB começa quando o programa devolve números que já
+              existem no RS — a partir daí cada movimentação desses brincos é avisada ao
+              programa.
+            </span>
+          </div>
+        ) : (
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Tipo</th>
+                <th>Conteúdo</th>
+                <th>Status</th>
+                <th>Criado em</th>
+                <th>Enviado em</th>
+                <th>Tentativas</th>
+                <th className="th-actions">Ações</th>
+              </tr>
+            </thead>
+            <tbody>
+              {outboxPnib.map((o) => (
+                <tr key={o.id}>
+                  <td>
+                    <Badge tone={o.tipo === "AVISO_INICIAL" ? "blue" : "purple"}>
+                      {o.tipo === "AVISO_INICIAL" ? "Aviso inicial" : "Movimentação"}
+                    </Badge>
+                  </td>
+                  <td style={{ maxWidth: 420 }}>
+                    <strong>
+                      {o.payload.intervaloInicio && o.payload.intervaloFim && (
+                        <>
+                          <TagNumeroBrinco tipo="INTERNACIONAL" valor={o.payload.intervaloInicio} /> a{" "}
+                          <TagNumeroBrinco tipo="INTERNACIONAL" valor={o.payload.intervaloFim} />
+                          {" · "}
+                        </>
+                      )}
+                      {o.tipo === "MOVIMENTACAO" && (
+                        <span>
+                          {o.payload.movTipo} — de {o.payload.de} para {o.payload.para}
+                          {o.payload.data ? ` em ${o.payload.data}` : ""}
+                        </span>
+                      )}
+                    </strong>
+                    {o.payload.motivo && (
+                      <span className="aging-note" style={{ display: "block", whiteSpace: "normal" }}>
+                        {o.payload.motivo}
+                      </span>
+                    )}
+                  </td>
+                  <td>
+                    <span style={{ display: "grid", gap: 4 }}>
+                      {o.status === "PENDENTE" && <Badge tone="yellow">Pendente</Badge>}
+                      {o.status === "ENVIADO" && <Badge tone="green">Enviado</Badge>}
+                      {o.status === "FALHA" && (
+                        <>
+                          <Badge tone="red">Falha</Badge>
+                          {o.motivoFalha && (
+                            <span className="aging-note" style={{ maxWidth: 260, whiteSpace: "normal" }}>
+                              {o.motivoFalha}
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </span>
+                  </td>
+                  <td>{o.criadoEm}{o.criadoHora ? ` ${o.criadoHora}` : ""}</td>
+                  <td>{o.enviadoEm ?? "—"}</td>
+                  <td>{o.tentativas}</td>
+                  <td className="td-actions">
+                    <div className="action-cell">
+                      {o.status === "PENDENTE" && (
+                        <>
+                          <button className="text-btn" onClick={() => enviarOutbox(o.id)}>
+                            Enviar
+                          </button>
+                          <button className="text-btn danger-text" onClick={() => falharOutbox(o.id)}>
+                            Simular falha
+                          </button>
+                        </>
+                      )}
+                      {o.status === "FALHA" && (
+                        <button className="text-btn" onClick={() => reenviarOutbox(o.id)}>
+                          Reenviar
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        )}
+        <p className="aging-note">
+          Envio simulado nesta demonstração: "Enviar" marca a mensagem como enviada ao PNIB e
+          "Simular falha" reproduz uma falha de integração para exercitar o reenvio. No sistema
+          real, o envio é automático.
         </p>
       </section>
       )}
@@ -16115,7 +16805,8 @@ function NumberingPage({
                 Intervalo proposto: {formatarNumeroBrinco("INTERNACIONAL", retornoInicio)} a{" "}
                 {formatarNumeroBrinco("INTERNACIONAL", somarSeqBrinco(retornoInicio, retornoPnib.qty - 1))}
                 {" "}({retornoPnib.qty.toLocaleString("pt-BR")} brincos) — validado contra todas as
-                faixas do tipo (Interna × PNIB × legado) antes de creditar.
+                faixas do tipo. Se sobrepor números que já existem no RS, eles permanecem nossos
+                e passam a ser avisados ao PNIB; a diferença é gerada pelo pool interno.
               </p>
             )}
             {retornoErro && <span className="field-error wide">{retornoErro}</span>}
@@ -17655,14 +18346,15 @@ function AutomacoesPage({
   registraEventoAutomacao,
   automacoes,
   setAutomacoes,
-  // CR-042 — execução honesta da automação: geração Interna passa pela barreira de
-  // sobreposição do pool; origem PNIB registra solicitação PENDENTE (o retorno
-  // do programa é que credita — CR-036/CR-042)
+  // CR-043 — a automação DISTRIBUI por origem: Interna gera do pool (barreiras CR-042);
+  // PNIB atende com faixas PNIB Disponíveis em estoque. Atua sobre as solicitações de
+  // faixa pendentes das fábricas (NumSolicitacao — AGUARDANDO). A fábrica não conhece a
+  // origem (transparência — os números importam).
   faixas,
   setFaixas,
   registraAnomaliaNumeracao,
-  solicitacoesPnib,
-  setSolicitacoesPnib,
+  numSolicitacoes,
+  setNumSolicitacoes,
 }: {
   notify: (m: string) => void;
   role: Role;
@@ -17673,8 +18365,8 @@ function AutomacoesPage({
   faixas: typeof numberingRanges;
   setFaixas: React.Dispatch<React.SetStateAction<typeof numberingRanges>>;
   registraAnomaliaNumeracao: (entry: AnomaliaNumeracao) => void;
-  solicitacoesPnib: SolicitacaoPnib[];
-  setSolicitacoesPnib: React.Dispatch<React.SetStateAction<SolicitacaoPnib[]>>;
+  numSolicitacoes: NumSolicitacao[];
+  setNumSolicitacoes: React.Dispatch<React.SetStateAction<NumSolicitacao[]>>;
 }) {
   const [form, setForm] = useState<FormAutomacao | null>(null);
   const [buscaAtor, setBuscaAtor] = useState("");
@@ -17730,20 +18422,33 @@ function AutomacoesPage({
   const gerarAgora = (id: number) => {
     const alvo = automacoes.find((a) => a.id === id);
     if (!alvo) return;
-    const qtd =
-      alvo.quantidadeModo === "pedido"
-        ? Math.min(
-            alvo.qtdMax ?? 1500,
-            Math.max(alvo.qtdMin ?? 0, 1500)
-          )
-        : alvo.lote;
     const hoje = new Date().toLocaleDateString("pt-BR");
-    // CR-042 — execução HONESTA da automação (antes só simulava o contador): origem Interna
-    // tenta alocar AGORA pelo mesmo pool da geração manual — barreira de sobreposição
-    // (S-A) vale igual; bloqueio → anomalia SEAPI + evento
-    // honesto, NENHUMA faixa criada. Origem PNIB NÃO cria faixas: registra solicitação
-    // PENDENTE — as faixas só entram no retorno do programa (CR-036/CR-042).
+    // CR-043 — a automação DISTRIBUI por origem sobre as solicitações de faixa pendentes
+    // das fábricas (NumSolicitacao AGUARDANDO do tipo configurado — a mais antiga primeiro).
+    // A quantidade atendida é a DA SOLICITAÇÃO (não o lote da configuração — a configuração
+    // de quantidade permanece para o gatilho de estoque/agendamento no sistema real).
+    const pendente = numSolicitacoes
+      .filter((s) => s.status === "AGUARDANDO" && s.tipo === alvo.tipo)
+      .sort((a, b) => {
+        const ka = chaveDataCadastro(a.data);
+        const kb = chaveDataCadastro(b.data);
+        if (ka !== kb) return ka < kb ? -1 : ka > kb ? 1 : 0;
+        return a.id - b.id;
+      })[0];
+    if (!pendente) {
+      registraEventoAutomacao(
+        id,
+        nomeAutomacao(alvo),
+        "Execução manual — nada a distribuir",
+        "Nenhuma solicitação de faixa pendente das fábricas para o tipo configurado",
+      );
+      notify("Nenhuma solicitação pendente — nada a distribuir.");
+      return;
+    }
+    const fabrica = titularPorRole.fabrica;
     if (alvo.origem === "Interna") {
+      // Origem INTERNA — gera do pool a faixa que atende a solicitação (barreiras CR-042)
+      const qtd = pendente.qty;
       const alocacao = alocarProximaFaixaDoTipo(alvo.tipo, qtd, faixas);
       if ("erro" in alocacao) {
         // Bloqueio pré-alocação (régua esgotada/teto teórico do tipo) — sem intervalo
@@ -17754,7 +18459,7 @@ function AutomacoesPage({
           tipo: alvo.tipo,
           inicio: "",
           fim: "",
-          motivo: alocacao.erro,
+          motivo: `A distribuição automática da solicitação pendente foi bloqueada — ${alocacao.erro}`,
         });
         registraEventoAutomacao(id, nomeAutomacao(alvo), "Execução manual — bloqueada", alocacao.erro);
         notify(`Execução bloqueada — ${alocacao.erro}`);
@@ -17769,50 +18474,115 @@ function AutomacoesPage({
           tipo: alvo.tipo,
           inicio: alocacao.inicio,
           fim: alocacao.fim,
-          motivo,
+          motivo: `A distribuição automática da solicitação pendente foi bloqueada — ${motivo}`,
         });
         registraEventoAutomacao(id, nomeAutomacao(alvo), "Execução manual — bloqueada", motivo);
         notify("Execução bloqueada — sobreposição com faixa existente (anomalia registrada na SEAPI).");
         return;
       }
+      // Distribuição = geração + CONCESSÃO direta à fábrica (faixa Distribuída + custódia
+      // aberta nela + solicitação CONCEDIDA) — a fábrica não conhece a origem
       setFaixas((prev) => [
         ...prev,
         {
           start: alocacao.inicio,
           end: alocacao.fim,
           qty: qtd,
-          tipo: alvo.tipo,
+          tipo: alvo.tipo as FaixaNumeracao["tipo"],
           origem: "Interna",
-          situacao: "Disponível",
-          destino: null,
+          situacao: "Distribuída",
+          destino: fabrica,
           dataCadastro: hoje,
           fonteInterna: true,
-          criadoPor: `Automação — ${nomeAutomacao(alvo)}`,
+          criadoPor: `Distribuição automática (${nomeAutomacao(alvo)}) — solicitação de numeração`,
           modoGeracao: "Automática",
         },
       ]);
+      (faixaPieces[alocacao.inicio] ??= []).push({
+        titular: fabrica,
+        s1: alocacao.inicio,
+        s2: alocacao.fim,
+        qty: qtd,
+        note: `concedida em ${hoje} — distribuição automática (solicitação de numeração)`,
+      });
+      setNumSolicitacoes((current) =>
+        current.map((x) =>
+          x.id === pendente.id
+            ? {
+                ...x,
+                status: "CONCEDIDA",
+                inicio: alocacao.inicio,
+                fim: alocacao.fim,
+                origem: "Interna",
+              }
+            : x,
+        ),
+      );
       setAutomacoes((prev) =>
         prev.map((a) => (a.id === id ? { ...a, ultimaGeracao: hoje, ultimaQtd: qtd } : a)),
       );
-      registraEventoAutomacao(id, nomeAutomacao(alvo), "Execução manual — faixas geradas", `${fmtBR(qtd)} numerações (${formatarNumeroBrinco(alvo.tipo, alocacao.inicio)} a ${formatarNumeroBrinco(alvo.tipo, alocacao.fim)})`);
-      notify("Geração manual executada — faixa criada pelo pool conforme a automação.");
+      registraEventoAutomacao(id, nomeAutomacao(alvo), "Execução manual — distribuição Interna", `${fmtBR(qtd)} brincos gerados do pool para atender a solicitação pendente (${formatarNumeroBrinco(alvo.tipo, alocacao.inicio)} a ${formatarNumeroBrinco(alvo.tipo, alocacao.fim)}) — concedidos à fábrica`);
+      notify(`Distribuição executada — faixa gerada do pool e concedida à fábrica para atender a solicitação pendente (${formatarNumeroBrinco(alvo.tipo, alocacao.inicio)} a ${formatarNumeroBrinco(alvo.tipo, alocacao.fim)}).`);
       return;
     }
-    const novoIdSolic = Math.max(0, ...solicitacoesPnib.map((s) => s.id)) + 1;
-    setSolicitacoesPnib((current) => [
-      {
-        id: novoIdSolic,
-        qty: qtd,
-        status: "PENDENTE",
-        dataSolicitacao: hoje,
-      },
-      ...current,
-    ]);
-    setAutomacoes((prev) =>
-      prev.map((a) => (a.id === id ? { ...a, ultimaGeracao: hoje, ultimaQtd: qtd } : a)),
+    // Origem PNIB — atende com faixas PNIB DISPONÍVEIS EM ESTOQUE (já devolvidas pelo
+    // programa); SEM colisão de intervalos com o interno (é estoque já registrado). O PNIB
+    // fornece somente o padrão Internacional — guarda honesta para o tipo.
+    if (alvo.tipo !== "INTERNACIONAL") {
+      registraEventoAutomacao(id, nomeAutomacao(alvo), "Execução manual — sem estoque PNIB", "Origem PNIB fornece somente o padrão Internacional (076) — nada a distribuir para o tipo configurado");
+      notify("Origem PNIB fornece somente brincos Internacionais (076) — nada a distribuir para o tipo configurado.");
+      return;
+    }
+    const estoquePnib = faixas
+      .filter(
+        (r) =>
+          r.tipo === "INTERNACIONAL" &&
+          r.origem === "PNIB" &&
+          r.situacao === "Disponível" &&
+          r.qty >= pendente.qty,
+      )
+      .sort((a, b) => {
+        const ka = chaveDataCadastro(a.dataCadastro);
+        const kb = chaveDataCadastro(b.dataCadastro);
+        if (ka !== kb) return ka < kb ? -1 : ka > kb ? 1 : 0;
+        return 0;
+      });
+    if (estoquePnib.length === 0) {
+      registraEventoAutomacao(id, nomeAutomacao(alvo), "Execução manual — sem estoque PNIB", `Sem faixa PNIB disponível em estoque para os ${fmtBR(pendente.qty)} brincos da solicitação pendente — aguarda o retorno do programa`);
+      notify("Sem estoque PNIB disponível — a solicitação aguarda o retorno do programa.");
+      return;
+    }
+    const faixaPnib = estoquePnib[0];
+    setFaixas((prev) =>
+      prev.map((x) =>
+        x.start === faixaPnib.start ? { ...x, situacao: "Distribuída", destino: fabrica } : x,
+      ),
     );
-    registraEventoAutomacao(id, nomeAutomacao(alvo), "Execução manual — solicitação ao PNIB registrada", `${fmtBR(qtd)} numerações — aguardando o retorno do programa`);
-    notify("Solicitação ao PNIB registrada pela automação — as faixas entram no retorno do programa.");
+    (faixaPieces[faixaPnib.start] ??= []).push({
+      titular: fabrica,
+      s1: faixaPnib.start,
+      s2: faixaPnib.end,
+      qty: faixaPnib.qty,
+      note: `concedida em ${hoje} — distribuição automática (estoque PNIB, solicitação de numeração)`,
+    });
+    setNumSolicitacoes((current) =>
+      current.map((x) =>
+        x.id === pendente.id
+          ? {
+              ...x,
+              status: "CONCEDIDA",
+              inicio: faixaPnib.start,
+              fim: faixaPnib.end,
+              origem: "PNIB",
+            }
+          : x,
+      ),
+    );
+    setAutomacoes((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, ultimaGeracao: hoje, ultimaQtd: pendente.qty } : a)),
+    );
+    registraEventoAutomacao(id, nomeAutomacao(alvo), "Execução manual — distribuição PNIB (estoque do programa)", `Solicitação pendente atendida com a faixa PNIB disponível (${formatarNumeroBrinco("INTERNACIONAL", faixaPnib.start)} a ${formatarNumeroBrinco("INTERNACIONAL", faixaPnib.end)}) — concedida à fábrica`);
+    notify(`Distribuição executada — a solicitação pendente foi atendida com a faixa PNIB disponível em estoque (${formatarNumeroBrinco("INTERNACIONAL", faixaPnib.start)} a ${formatarNumeroBrinco("INTERNACIONAL", faixaPnib.end)}).`);
   };
 
   const excluir = (id: number) => {
@@ -17845,7 +18615,7 @@ function AutomacoesPage({
   return (
     <div className="page-container">
       <section className="header">
-        <h3>Automações de geração</h3>
+        <h3>Automações de distribuição</h3>
         <div className="header-actions">
           <Link className="btn secondary voltar-pill" to={`/${role}/automacoes/auditoria`}>
             <Icon name="history" size={15} /> Auditoria
@@ -17860,9 +18630,11 @@ function AutomacoesPage({
       </section>
 
       <div className="dash-note">
-        As automações geram faixas de numeração sem intervenção manual, conforme a
-        configuração definida pela SEAPI — origem (PNIB ou interna), tipo
-        (Internacional ou SISBOV), atores atendidos e gatilho de disparo.
+        As automações <strong>distribuem</strong> faixas de numeração às solicitações pendentes
+        das fábricas: cada automação é configurada com a <strong>origem que distribui</strong> —
+        a origem Interna gera do pool interno para atender; a origem PNIB atende com o estoque
+        já devolvido pelo programa. A fábrica não conhece a origem — os números importam, a
+        origem não.
       </div>
 
       <section className="panel dash-mt">
@@ -18057,7 +18829,7 @@ function AutomacoesPage({
             )}
             <div className="af-grid2">
               <label>
-                <span>Origem da numeração</span>
+                <span>Origem que distribui</span>
                 <div className="radio-pills">
                   {(["PNIB", "Interna"] as const).map((o) => (
                     <button
@@ -18076,6 +18848,10 @@ function AutomacoesPage({
                     </button>
                   ))}
                 </div>
+                <p className="form-hint">
+                  Esta automação atende as solicitações pendentes das fábricas com brincos{" "}
+                  {form.origem === "PNIB" ? "do estoque devolvido pelo programa" : "gerados pelo pool interno"}.
+                </p>
               </label>
               <label>
                 <span>Tipo de brinco</span>
@@ -18127,6 +18903,9 @@ function AutomacoesPage({
             <div className="af-section">
               <span className="af-section-title">Quantidade gerada</span>
               <div className="af-col">
+                <p className="form-hint" style={{ margin: 0 }}>
+                  A quantidade atendida é a da solicitação pendente da fábrica.
+                </p>
                 <div className="radio-pills">
                   <button
                     type="button"
@@ -18899,7 +19678,7 @@ function PedidosSdaPage({
 // ato da SEAPI; id derivado do máximo atual + vínculo informado pelo chamador.
 function novaNumSolicitacao(
   current: NumSolicitacao[],
-  dados: { qty: number; tipo: "INTERNACIONAL" | "SISBOV"; vinculada: string },
+  dados: { qty: number; tipo: "INTERNACIONAL" | "SISBOV"; vinculada: string; solicitante?: string },
 ): NumSolicitacao {
   return {
     id: Math.max(0, ...current.map((s) => s.id)) + 1,
@@ -18908,6 +19687,7 @@ function novaNumSolicitacao(
     status: "AGUARDANDO",
     data: "19/06/2025",
     vinculada: dados.vinculada,
+    solicitante: dados.solicitante,
   };
 }
 
@@ -18916,13 +19696,11 @@ function NumeracoesSolicitadasPage({
   numSolicitacoes,
   setNumSolicitacoes,
   segmentosProduzidos,
-  pedidosFabrica,
 }: {
   notify: (m: string) => void;
   numSolicitacoes: NumSolicitacao[];
   setNumSolicitacoes: React.Dispatch<React.SetStateAction<NumSolicitacao[]>>;
   segmentosProduzidos: SegmentoProduzido[];
-  pedidosFabrica: PedidoFabrica[];
 }) {
   function cancelarSolicitacao(id: number) {
     const solicitacao = numSolicitacoes.find((s) => s.id === id);
@@ -18935,25 +19713,6 @@ function NumeracoesSolicitadasPage({
   const [novaAberta, setNovaAberta] = useState(false);
   const [novaTipo, setNovaTipo] = useState<"INTERNACIONAL" | "SISBOV">("INTERNACIONAL");
   const [novaQtd, setNovaQtd] = useState("");
-  // Vínculo da solicitação = pedido da fila da fábrica escolhido por busca (mesmo padrão do
-  // seletor de ator do formulário de pedidos); sem seleção, a solicitação nasce como
-  // produção para estoque próprio — regra opcional mantida
-  const [buscaPedido, setBuscaPedido] = useState("");
-  const [pedidoSel, setPedidoSel] = useState<PedidoFabrica | null>(null);
-  // Rótulo canônico do pedido — o mesmo formato que a fila e a SEAPI já exibem
-  const rotuloPedido = (p: PedidoFabrica) => `Pedido #${p.id} — ${p.store}`;
-  // Só pedido em aberto recebe a numeração solicitada (ENVIADO/CONCLUIDO já saíram da
-  // produção; RECUSADO não segue) — pedido fechado não é candidato a vínculo
-  const pedidosAbertos = pedidosFabrica.filter(
-    (p) => p.situacao === "PENDENTE" || p.situacao === "EM_PRODUCAO",
-  );
-  const resultadosPedido = buscaPedido.trim()
-    ? pedidosAbertos.filter((p) =>
-        `#${p.id} ${p.store} ${p.city} ${p.qty} ${p.tipo} ${p.origem}`
-          .toLowerCase()
-          .includes(buscaPedido.trim().toLowerCase()),
-      )
-    : [];
   function criarSolicitacao() {
     const qtd = Number(novaQtd);
     if (!Number.isFinite(qtd) || qtd <= 0) {
@@ -18968,7 +19727,12 @@ function NumeracoesSolicitadasPage({
       novaNumSolicitacao(current, {
         qty: qtd,
         tipo: novaTipo,
-        vinculada: pedidoSel ? rotuloPedido(pedidoSel) : "Produção para estoque próprio",
+        // Solicitante do fluxo — sempre a fábrica (coluna "Solicitante" da SEAPI)
+        solicitante: titularPorRole.fabrica,
+        // Sem vínculo: toda solicitação nasce como produção para estoque próprio — o
+        // vínculo opcional com pedido foi removido (o atendimento ao pedido acontece
+        // pelo estoque, no envio). "—" preserva a coluna histórica para o seed.
+        vinculada: "—",
       }),
       ...current,
     ]);
@@ -18987,8 +19751,6 @@ function NumeracoesSolicitadasPage({
             onClick={() => {
               setNovaTipo("INTERNACIONAL");
               setNovaQtd("");
-              setPedidoSel(null);
-              setBuscaPedido("");
               setNovaAberta(true);
             }}
           >
@@ -19069,7 +19831,15 @@ function NumeracoesSolicitadasPage({
                         </Badge>
                       </td>
                       <td>{s.data}</td>
-                      <td>{s.vinculada}</td>
+                      <td>
+                        {/* O número composto do vínculo ("Pedido #47 — ...") sai da célula —
+                            o ator identifica o vínculo; o valor completo segue no registro e
+                            fica acessível no title (detalhe). Novos registros nascem sem
+                            vínculo (só o solicitante). */}
+                        <span title={s.vinculada}>
+                          {s.vinculada.replace(/^Pedido #\d+ — /, "")}
+                        </span>
+                      </td>
                       <td>
                         {s.status === "AGUARDANDO" ? (
                           <Badge tone="yellow">Aguardando SEAPI</Badge>
@@ -19131,85 +19901,6 @@ function NumeracoesSolicitadasPage({
                 />
               </div>
             </label>
-            <label className="scan-input">
-              <span>VINCULADA A (OPCIONAL) — BUSCAR PEDIDO DA FÁBRICA</span>
-              <div className="autocomplete-box">
-                <input
-                  placeholder={
-                    pedidosAbertos.length === 0
-                      ? "Sem pedidos em aberto na fila..."
-                      : "Digite nº, solicitante, cidade, quantidade ou tipo..."
-                  }
-                  value={pedidoSel ? rotuloPedido(pedidoSel) : buscaPedido}
-                  onChange={(e) => {
-                    setBuscaPedido(e.target.value);
-                    setPedidoSel(null);
-                  }}
-                />
-                {buscaPedido.trim() && !pedidoSel && (
-                  <div className="autocomplete-menu">
-                    {resultadosPedido.length === 0 ? (
-                      <div className="autocomplete-empty">
-                        Nenhum pedido encontrado para a busca "{buscaPedido}".
-                      </div>
-                    ) : (
-                      resultadosPedido.map((p) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          className="atendente-item"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => {
-                            setPedidoSel(p);
-                            setBuscaPedido("");
-                          }}
-                        >
-                          <span className="initials">{p.origem === "SEAPI" ? "SE" : "LJ"}</span>
-                          <span className="atendente-info">
-                            <strong>{rotuloPedido(p)}</strong>
-                            <small>
-                              {p.city} ·{" "}
-                              {p.tipo === "SISBOV"
-                                ? "Nacional · SISBOV (105)"
-                                : "Internacional (076)"}{" "}
-                              · {p.qty.toLocaleString("pt-BR")} brincos ·{" "}
-                              {situacaoFabricaLabel[p.situacao]}
-                            </small>
-                          </span>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                )}
-              </div>
-              {pedidosAbertos.length === 0 && (
-                <small className="aging-note" style={{ display: "block", marginTop: 6 }}>
-                  Nenhum pedido em aberto na fila — a solicitação segue sem vínculo (produção
-                  para estoque próprio).
-                </small>
-              )}
-            </label>
-            {pedidoSel && (
-              <div className="allocation-note">
-                <Icon name="box" size={16} />
-                <div>
-                  <span>PEDIDO SELECIONADO</span>
-                  <strong>{rotuloPedido(pedidoSel)}</strong>
-                  <small>
-                    {pedidoSel.city} · {pedidoSel.qty.toLocaleString("pt-BR")} brincos ·{" "}
-                    {situacaoFabricaLabel[pedidoSel.situacao]}
-                  </small>
-                </div>
-                <button
-                  type="button"
-                  className="text-btn"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => setPedidoSel(null)}
-                >
-                  Sem vínculo — produção para estoque próprio
-                </button>
-              </div>
-            )}
             <p className="modal-copy">
               Use para repor o estoque interno ou atender um pedido maior. A faixa concedida
               chega como numeração disponível para produção — os brincos fabricados com ela
@@ -20289,6 +20980,29 @@ function FactoryPage({
   const segmentosDisponiveisEnvio = [...segmentosProduzidos].sort((a, b) =>
     a.ini < b.ini ? -1 : a.ini > b.ini ? 1 : 0,
   );
+  // Faixa de origem escolhida no modal de envio (seleção explícita de faixa): pré-selecionada
+  // na mais antiga com prontos para o pedido (o comportamento FIFO de antes vira o default);
+  // trocar a faixa recalcula os segmentos visíveis e a validação para a escolhida. A lista
+  // mostra faixas/numerações — sem expor a origem do brinco (transparência da fábrica).
+  const [faixaEnvioSel, setFaixaEnvioSel] = useState<string | null>(null);
+  const faixasComProntosEnvio = faixasDaFabrica
+    .filter((f) => segmentosDisponiveisEnvio.some((s) => s.faixaStart === f.start))
+    .sort((a, b) => {
+      const maisAntiga = (fx: typeof a) =>
+        Math.min(
+          ...segmentosDisponiveisEnvio
+            .filter((s) => s.faixaStart === fx.start)
+            .map((s) => Number(chaveDataCadastro(s.data))),
+        );
+      const ka = maisAntiga(a);
+      const kb = maisAntiga(b);
+      if (ka !== kb) return ka < kb ? -1 : 1;
+      return a.start < b.start ? -1 : 1;
+    });
+  const segmentosFaixaEnvioSel = faixaEnvioSel
+    ? segmentosDisponiveisEnvio.filter((s) => s.faixaStart === faixaEnvioSel)
+    : [];
+  const somaProntosFaixaEnvio = segmentosFaixaEnvioSel.reduce((t, s) => t + s.qty, 0);
   const somaSelecionadaEnvio = segmentosProduzidos
     .filter((s) => segmentosEnvio.includes(s.id))
     .reduce((t, s) => t + s.qty, 0);
@@ -20339,13 +21053,13 @@ function FactoryPage({
     : 0;
   // Opções do menu do seletor de faixa: todas com saldo quando a busca está vazia; com
   // busca, filtra pelo intervalo (formatado e cru), tipo e origem — MESMA técnica do
-  // autocomplete de vínculo (resultadosPedido)
+  // autocomplete do seletor de ator da distribuição
   const resultadosFaixaProducao = faixaProducaoBusca.trim()
     ? faixasProducao.filter(({ faixa }) =>
         `${formatarNumeroBrinco(faixa.tipo, faixa.start)} ${formatarNumeroBrinco(
           faixa.tipo,
           faixa.end,
-        )} ${faixa.start} ${faixa.end} ${labelTipoBrinco(faixa.tipo)} ${faixa.origem}`
+        )} ${faixa.start} ${faixa.end} ${labelTipoBrinco(faixa.tipo)}`
           .toLowerCase()
           .includes(faixaProducaoBusca.trim().toLowerCase()),
       )
@@ -20364,8 +21078,20 @@ function FactoryPage({
   const pendentes = orders.filter((o) => o.situacao === "PENDENTE").length;
   const producao = orders.filter((o) => o.situacao === "EM_PRODUCAO").length;
   const enviados = orders.filter((o) => o.situacao === "ENVIADO" || o.situacao === "CONCLUIDO").length;
+  // Sugestão FIFO dentro da faixa escolhida (a escolha de faixa é do operador; a sugestão
+  // respeita o recorte dela — sem misturar faixas na seleção)
   function sugerirSelecaoEnvio(qtd: number) {
-    setSegmentosEnvio(sugerirSelecaoFIFO(segmentosProduzidos, qtd));
+    const recorte = faixaEnvioSel
+      ? segmentosProduzidos.filter((s) => s.faixaStart === faixaEnvioSel)
+      : segmentosProduzidos;
+    setSegmentosEnvio(sugerirSelecaoFIFO(recorte, qtd));
+  }
+  // Troca da faixa de origem no modal: recalcula a seleção para a faixa escolhida (FIFO
+  // dentro dela, se a quantidade já é válida) — os segmentos das outras faixas saem.
+  function trocarFaixaEnvio(faixaStart: string) {
+    setFaixaEnvioSel(faixaStart);
+    const daFaixa = segmentosProduzidos.filter((s) => s.faixaStart === faixaStart);
+    setSegmentosEnvio(sugerirSelecaoFIFO(daFaixa, qtdEnvioNum));
   }
   function abrirDeclararEnvio(order: PedidoFabrica) {
     setSelected(order.id);
@@ -20375,8 +21101,18 @@ function FactoryPage({
     setFaixaSolicitada(null);
     // Pré-seleção FIFO (atalho D5 reversível) já no tamanho do pedido — ponto de partida;
     // a escolha final é do operador (D1), segmento a segmento na lista do modal.
-    setSegmentosEnvio([]);
-    sugerirSelecaoEnvio(order.qty);
+    const sugeridos = sugerirSelecaoFIFO(segmentosProduzidos, order.qty);
+    // Faixa default = onde o FIFO começa (a mais antiga com prontos para o pedido) — o
+    // comportamento de antes vira o default do seletor; o operador pode escolher outra.
+    const primeiro = sugeridos.length > 0
+      ? segmentosProduzidos.find((s) => s.id === sugeridos[0])
+      : null;
+    setFaixaEnvioSel(primeiro?.faixaStart ?? null);
+    setSegmentosEnvio(
+      primeiro
+        ? sugeridos.filter((id) => segmentosProduzidos.find((s) => s.id === id)?.faixaStart === primeiro.faixaStart)
+        : [],
+    );
   }
   function declararEnvio() {
     if (!selectedOrder || erroEnvio || erroSelecaoEnvio) return;
@@ -20432,6 +21168,7 @@ function FactoryPage({
     setSelected(null);
     setQtdEnvio("");
     setSegmentosEnvio([]);
+    setFaixaEnvioSel(null);
   }
   function iniciarProducao(order: PedidoFabrica) {
     setOrders((current) =>
@@ -20728,6 +21465,21 @@ function FactoryPage({
                           >
                             Recusar
                           </button>
+                          {/* Nota honesta do pronto (decisão do aceite vigente): o envio direto
+                              dos prontos acontece APÓS o aceite — sem produção nova */}
+                          {prontosParaEnvio >= o.qty ? (
+                            <span className="aging-note" style={{ whiteSpace: "normal" }}>
+                              Brincos prontos: {prontosParaEnvio.toLocaleString("pt-BR")}{" "}
+                              disponíveis — após o aceite, declare o envio direto dos prontos,
+                              sem produzir.
+                            </span>
+                          ) : prontosParaEnvio > 0 ? (
+                            <span className="aging-note" style={{ whiteSpace: "normal" }}>
+                              Prontos disponíveis: {prontosParaEnvio.toLocaleString("pt-BR")} ·
+                              faltam {(o.qty - prontosParaEnvio).toLocaleString("pt-BR")} para
+                              este pedido — produza o restante.
+                            </span>
+                          ) : null}
                         </>
                       )}
                       {o.situacao === "EM_PRODUCAO" && (
@@ -20768,6 +21520,7 @@ function FactoryPage({
             setFaixaQtdAjuste("");
             setFaixaSolicitada(null);
             setSegmentosEnvio([]);
+            setFaixaEnvioSel(null);
           }}
         >
           <div className="modal-body atend-modal">
@@ -20817,69 +21570,85 @@ function FactoryPage({
                 <Icon name="alert" size={15} /> {erroSelecaoEnvio}
               </p>
             )}
-            {/* Seleção manual de faixa/segmento (Fase 2 — D1): o operador escolhe de qual
-                segmento pronto sai o envio — agrupados pela faixa concedida de origem, com
-                intervalo canônico, tipo e saldo. Múltiplos segmentos podem ser combinados. */}
+            {/* Seleção manual de faixa/segmento (Fase 2 — D1 + seleção explícita de faixa):
+                o operador escolhe A FAIXA de origem do envio (pré-selecionada na mais antiga
+                com prontos — o FIFO de antes é o default) e, dentro dela, os segmentos. */}
             <div className="scan-input">
-              <span>SEGMENTOS DE ORIGEM DO ENVIO — SELEÇÃO MANUAL (D1)</span>
+              <span>FAIXA DE ORIGEM DO ENVIO</span>
+              <div>
+                <select
+                  value={faixaEnvioSel ?? ""}
+                  onChange={(e) => trocarFaixaEnvio(e.target.value)}
+                  disabled={faixasComProntosEnvio.length === 0}
+                >
+                  {faixasComProntosEnvio.length === 0 && (
+                    <option value="">Nenhuma faixa com prontos disponíveis</option>
+                  )}
+                  {faixasComProntosEnvio.map((f) => {
+                    const prontosFaixa = segmentosDisponiveisEnvio
+                      .filter((s) => s.faixaStart === f.start)
+                      .reduce((t, s) => t + s.qty, 0);
+                    return (
+                      <option key={f.start} value={f.start}>
+                        {formatarNumeroBrinco(f.tipo, f.start)} a{" "}
+                        {formatarNumeroBrinco(f.tipo, f.end)} · {prontosFaixa.toLocaleString("pt-BR")}{" "}
+                        prontos
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+              {faixaEnvioSel && (
+                <p className="form-hint" style={{ margin: "4px 0 0" }}>
+                  Faixa escolhida tem {somaProntosFaixaEnvio.toLocaleString("pt-BR")} brincos
+                  prontos para envio.
+                </p>
+              )}
+            </div>
+            <div className="scan-input">
+              <span>SEGMENTOS DE ORIGEM DO ENVIO — SELEÇÃO MANUAL</span>
             </div>
             <div className="scope-targets" style={{ gridTemplateColumns: "1fr", marginTop: 5 }}>
               <span className="scope-targets-title">
                 Segmentos prontos — {segmentosEnvio.length} selecionado(s) ·{" "}
                 {somaSelecionadaEnvio.toLocaleString("pt-BR")} brincos na seleção
               </span>
-              {segmentosDisponiveisEnvio.length === 0 ? (
+              {segmentosFaixaEnvioSel.length === 0 ? (
                 <span style={{ fontSize: 12.5, color: "#6b7280" }}>
-                  Nenhum segmento produzido — registre produção com a numeração concedida antes
-                  de enviar.
+                  {faixasComProntosEnvio.length === 0
+                    ? "Nenhum segmento produzido — registre produção com a numeração concedida antes de enviar."
+                    : "A faixa escolhida não tem segmentos prontos — escolha outra faixa ou registre produção."}
                 </span>
               ) : (
                 <>
-                  {[
-                    ...new Map<string, SegmentoProduzido>(
-                      segmentosDisponiveisEnvio.map((s) => [s.faixaStart, s]),
-                    ).values(),
-                  ].map((g) => {
-                    const faixaOrigem = faixasDaFabrica.find((f) => f.start === g.faixaStart);
-                    return (
-                      <div key={g.faixaStart} style={{ display: "grid", gap: 6 }}>
-                        <span style={{ fontSize: 12.5, fontWeight: 700, color: "#374151" }}>
-                          Faixa concedida {formatarNumeroBrinco(g.tipo, g.faixaStart)}
-                          {faixaOrigem ? ` a ${formatarNumeroBrinco(g.tipo, faixaOrigem.end)}` : ""}
+                  {segmentosFaixaEnvioSel.map((s) => (
+                    <label key={s.id} className="scope-target">
+                      <input
+                        type="checkbox"
+                        checked={segmentosEnvio.includes(s.id)}
+                        onChange={(e) =>
+                          setSegmentosEnvio((cur) =>
+                            e.target.checked
+                              ? [...cur, s.id]
+                              : cur.filter((x) => x !== s.id),
+                          )
+                        }
+                      />
+                      <span style={{ display: "grid", gap: 2 }}>
+                        <span>
+                          {formatarNumeroBrinco(s.tipo, s.ini)} a{" "}
+                          {formatarNumeroBrinco(s.tipo, s.fim)}
                         </span>
-                        {segmentosDisponiveisEnvio
-                          .filter((s) => s.faixaStart === g.faixaStart)
-                          .map((s) => (
-                            <label key={s.id} className="scope-target">
-                              <input
-                                type="checkbox"
-                                checked={segmentosEnvio.includes(s.id)}
-                                onChange={(e) =>
-                                  setSegmentosEnvio((cur) =>
-                                    e.target.checked
-                                      ? [...cur, s.id]
-                                      : cur.filter((x) => x !== s.id),
-                                  )
-                                }
-                              />
-                              <span style={{ display: "grid", gap: 2 }}>
-                                <span>
-                                  {formatarNumeroBrinco(s.tipo, s.ini)} a{" "}
-                                  {formatarNumeroBrinco(s.tipo, s.fim)}
-                                </span>
-                                <span style={{ color: "#6b7280" }}>
-                                  {labelTipoBrinco(s.tipo)} · saldo{" "}
-                                  {s.qty.toLocaleString("pt-BR")} brincos · produzido em {s.data}
-                                  {selectedOrder && s.tipo !== selectedOrder.tipo
-                                    ? ` · tipo diferente do pedido (${labelTipoBrinco(selectedOrder.tipo)})`
-                                    : ""}
-                                </span>
-                              </span>
-                            </label>
-                          ))}
-                      </div>
-                    );
-                  })}
+                        <span style={{ color: "#6b7280" }}>
+                          {labelTipoBrinco(s.tipo)} · saldo{" "}
+                          {s.qty.toLocaleString("pt-BR")} brincos · produzido em {s.data}
+                          {selectedOrder && s.tipo !== selectedOrder.tipo
+                            ? ` · tipo diferente do pedido (${labelTipoBrinco(selectedOrder.tipo)})`
+                            : ""}
+                        </span>
+                      </span>
+                    </label>
+                  ))}
                   <button
                     type="button"
                     className="text-btn"
@@ -21176,7 +21945,7 @@ function FactoryPage({
                               <TagNumeroBrinco tipo={faixa.tipo} valor={faixa.end} />
                             </strong>
                             <small className="autocomplete-item-sub">
-                              origem {faixa.origem} · saldo restante{" "}
+                              saldo restante{" "}
                               {saldo.toLocaleString("pt-BR")} de{" "}
                               {faixa.qty.toLocaleString("pt-BR")} brincos
                             </small>
@@ -21698,8 +22467,10 @@ function PedidosSolicitantePage({
             <div className="table-container">
               <table className="data-table">
                 <thead>
+                  {/* Rodada 10/12/2026 — coluna "Pedido" removida: o identificador não diz
+                      nada ao solicitante na tabela; vive no detalhe (o chevron de Ações
+                      navega com o id preservado no aria-label/title e na URL). */}
                   <tr>
-                    <th>Pedido</th>
                     <th>Destino</th>
                     <th>Tipo</th>
                     <th>Quantidade</th>
@@ -21711,9 +22482,6 @@ function PedidosSolicitantePage({
                 <tbody>
                   {pedidosFiltrados.map((r) => (
                     <tr key={r.id}>
-                      <td>
-                        <strong>#PED-2026-{r.id}</strong>
-                      </td>
                       <td>{r.factory}</td>
                       <td>
                         {r.tipoBrinco
@@ -21823,6 +22591,8 @@ function PedidosSolicitantePage({
       {podeReceber && abaPedidos === "recebimentos" && (
         <SecaoRecebimentosLeitura
           role={role}
+          // Visão do solicitante: o destino é sempre o próprio ator — sem a coluna Destino
+          mostrarDestino={false}
           // CR-041/D-4 — fonte NOVA: o lançamento em trânsito da FÁBRICA destinado ao
           // titular logado (antes: fatia própria de envios a caminho). O destinatário
           // recusa na chegada (D-6a — motivo obrigatório).
