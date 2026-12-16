@@ -4153,8 +4153,8 @@ export function MovementItemsPage() {
                 </tr>
               </thead>
               <tbody>
-                {visibleItems.map((item) => (
-                  <tr key={item.number}>
+                {visibleItems.map((item, index) => (
+                  <tr key={`${item.number}-${index}`}>
                     <td className="item-sequence">{String(item.sequence).padStart(3, "0")}</td>
                     <td>
                       <div className="movement-tag">
@@ -5531,8 +5531,8 @@ function StockPage({
                 </tr>
               </thead>
               <tbody>
-                {brincosFiltrados.map((b) => (
-                  <tr key={b.number}>
+                {brincosFiltrados.map((b, index) => (
+                  <tr key={`${b.number}-${index}`}>
                     <td className="tag-number">
                       <Link to={`/${role}/estoque/brinco/${b.number}`}>{formatarCodigoRecebimento(b.number)}</Link>
                     </td>
@@ -5857,8 +5857,8 @@ function EstoqueTitularPage({
                 </tr>
               </thead>
               <tbody>
-                {brincosFiltrados.slice(0, 50).map((b) => (
-                  <tr key={b.number}>
+                {brincosFiltrados.slice(0, 50).map((b, index) => (
+                  <tr key={`${b.number}-${index}`}>
                     <td className="tag-number">{formatarCodigoRecebimento(b.number)}</td>
                     <td>{b.faixa}</td>
                     <td>{b.fabricante}</td>
@@ -6054,8 +6054,8 @@ function ProdutorFaixaDetailPage({ s1, s2 }: { s1: string; s2: string }) {
               </tr>
             </thead>
             <tbody>
-              {brincos.map((b) => (
-                <tr key={b.number}>
+              {brincos.map((b, index) => (
+                <tr key={`${b.number}-${index}`}>
                   <td className="tag-number">{formatarCodigoRecebimento(b.number)}</td>
                   <td>{padrao}</td>
                   <td>
